@@ -151,3 +151,29 @@ target_link_libraries(toggle_click_probe PRIVATE
     juce::juce_dsp
 )
 add_dependencies(toggle_click_probe OldSchoolBox)
+add_executable(live_timing_probe
+    tests/live_timing_probe.cpp
+    src/PluginProcessor.cpp
+    src/PluginEditor.cpp
+    src/ui/StepGrid.cpp
+    src/core/ParamLayout.cpp
+    src/core/VoiceBank.cpp
+)
+target_include_directories(live_timing_probe PRIVATE src ${CMAKE_CURRENT_BINARY_DIR}/OldSchoolBox_artefacts/JuceLibraryCode)
+target_compile_features(live_timing_probe PRIVATE cxx_std_17)
+target_compile_definitions(live_timing_probe PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_USE_OGGVORBIS=0
+    _USE_MATH_DEFINES
+    NOMINMAX
+    JucePlugin_Name="OldSchoolBox"
+)
+target_link_libraries(live_timing_probe PRIVATE
+    OldSchoolBoxAssets
+    juce::juce_audio_utils
+    juce::juce_dsp
+)
+add_dependencies(live_timing_probe OldSchoolBox)
