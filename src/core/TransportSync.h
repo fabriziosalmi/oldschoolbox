@@ -49,11 +49,18 @@ struct TransportSync
 
         void sortByOffset()
         {
-            if (count <= 1) return;
-            std::stable_sort(events.begin(), events.begin() + count,
-                [](const ScheduledEvent& a, const ScheduledEvent& b) {
-                    return a.sampleOffset < b.sampleOffset;
-                });
+            // Insertion sort: stable, zero temporary-buffer allocations, fast for <= 64 events.
+            for (int i = 1; i < count; ++i)
+            {
+                const ScheduledEvent key = events[static_cast<std::size_t>(i)];
+                int j = i - 1;
+                while (j >= 0 && events[static_cast<std::size_t>(j)].sampleOffset > key.sampleOffset)
+                {
+                    events[static_cast<std::size_t>(j + 1)] = events[static_cast<std::size_t>(j)];
+                    --j;
+                }
+                events[static_cast<std::size_t>(j + 1)] = key;
+            }
         }
     };
 

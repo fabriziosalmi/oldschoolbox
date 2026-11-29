@@ -22,7 +22,10 @@ public:
 
     void setAmount(float a)
     {
-        amount = std::clamp(a, 0.0f, 1.0f);
+        const float clamped = std::clamp(a, 0.0f, 1.0f);
+        if (clamped == amount)
+            return;
+        amount = clamped;
         updateCoeffs();
     }
 
@@ -44,23 +47,18 @@ public:
         const float coef = (detector > envelope) ? attackCoeff : releaseCoeff;
         envelope = detector + (envelope - detector) * coef;
 
-        const float thresholdDb = -6.0f - amount * 9.5f;
-        const float ratio       = 1.30f + amount * 3.30f;   // 1.3:1 to 4.6:1
-        const float kneeDb      = 5.0f + amount * 5.0f;
-        const float makeupDb    = amount * 5.4f;
-
         const float envDb = 20.0f * std::log10(std::max(envelope, 1.0e-6f));
         const float overDb = envDb - thresholdDb;
         float reductionDb = 0.0f;
 
-        if (overDb > kneeDb * 0.5f)
+        if (overDb > halfKnee)
         {
-            reductionDb = overDb * (1.0f - 1.0f / ratio);
+            reductionDb = overDb * ratioFactor;
         }
-        else if (overDb > -kneeDb * 0.5f)
+        else if (overDb > -halfKnee)
         {
-            const float kneePos = overDb + kneeDb * 0.5f;
-            reductionDb = (kneePos * kneePos / (2.0f * kneeDb)) * (1.0f - 1.0f / ratio);
+            const float kneePos = overDb + halfKnee;
+            reductionDb = (kneePos * kneePos / (2.0f * kneeDb)) * ratioFactor;
         }
 
         lastReductionDb = reductionDb;
@@ -87,6 +85,11 @@ private:
     float  lastReductionDb = 0.0f;
     float  scHpAlpha     = 0.985f;
     float  scHpL = 0.0f, scHpPrevL = 0.0f, scHpR = 0.0f, scHpPrevR = 0.0f;
+    float  thresholdDb   = -6.0f;
+    float  kneeDb        = 5.0f;
+    float  halfKnee      = 2.5f;
+    float  ratioFactor   = 1.0f - 1.0f / 1.30f;
+    float  makeupDb      = 0.0f;
 
     void updateCoeffs()
     {
@@ -96,5 +99,11 @@ private:
         attackCoeff = static_cast<float>(std::exp(-1.0 / (attackMs * sampleRate)));
         releaseCoeff = static_cast<float>(std::exp(-1.0 / (releaseMs * sampleRate)));
         rmsCoeff = static_cast<float>(std::exp(-1.0 / (rmsMs * sampleRate)));
+        thresholdDb = -6.0f - amount * 9.5f;
+        const float ratio = 1.30f + amount * 3.30f;
+        kneeDb      = 5.0f + amount * 5.0f;
+        halfKnee    = kneeDb * 0.5f;
+        ratioFactor = 1.0f - 1.0f / ratio;
+        makeupDb    = amount * 5.4f;
     }
 };

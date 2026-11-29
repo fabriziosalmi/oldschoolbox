@@ -354,13 +354,17 @@ public:
         hp2State = hpAlpha * (hp2State + hp1State - hp2Prev); hp2Prev = hp1State;
         float mid = hp2State;
 
-        // 3. Resonant Megaphone / Radio Bandpass (~1.6 kHz..2.8 kHz)
-        const float bpFreq = 1600.0f + grit * 1400.0f;
-        const float g = std::min(0.85f, 2.0f * std::sin(Dsp::PI_F * bpFreq / static_cast<float>(sampleRate)));
-        const float damp = 0.45f - grit * 0.18f;
-        const float hp = mid - bpLp - damp * bpBp;
-        bpBp += g * hp;
-        bpLp += g * bpBp;
+        // 3. Resonant Megaphone / Radio Bandpass (~1.6 kHz..2.8 kHz) — memoized when grit is unchanged
+        if (grit != cachedGrit)
+        {
+            cachedGrit = grit;
+            const float bpFreq = 1600.0f + grit * 1400.0f;
+            cachedBpG    = std::min(0.85f, 2.0f * std::sin(Dsp::PI_F * bpFreq / static_cast<float>(sampleRate)));
+            cachedBpDamp = 0.45f - grit * 0.18f;
+        }
+        const float hp = mid - bpLp - cachedBpDamp * bpBp;
+        bpBp += cachedBpG * hp;
+        bpLp += cachedBpG * bpBp;
         s = mid * (1.0f - grit * 0.55f) + bpBp * (0.45f + grit * 0.65f);
 
         // 4. Console overdrive + DC blocker
@@ -578,6 +582,7 @@ private:
     float srHold = 0.0f;
     int   srCounter = 0;
     float declickCoeff = 0.985f, declickTail = 0.0f, lastRawSample = 0.0f;
+    float cachedGrit = -1.0f, cachedBpG = 0.0f, cachedBpDamp = 0.45f;
 
     std::array<std::atomic<float>, PREVIEW_POINTS> previewWave {};
     std::atomic<float> playheadNorm { -1.0f };

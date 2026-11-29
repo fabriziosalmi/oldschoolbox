@@ -103,6 +103,8 @@ public:
         const float drv = std::clamp(driveAmt, 0.0f, 1.0f);
         const float driveGain = 1.0f + drv * 7.5f;         // up to ~8.5x saturation
         const float driveComp = 1.0f / (1.0f + drv * 0.58f); // balanced loudness across 0..100%
+        const float driveBias = drv * 0.08f;
+        const float driveBiasTanh = (drv > 0.002f) ? std::tanh(driveBias) : 0.0f;
 
         float blockPeak = 0.0f;
 
@@ -135,8 +137,10 @@ public:
             auto readInterp = [](const std::vector<float>& buf, int wPos, int sz, float del) -> float {
                 const int di = static_cast<int>(del);
                 const float fr = del - static_cast<float>(di);
-                const int r0 = (wPos - di + sz) % sz;
-                const int r1 = (r0 - 1 + sz) % sz;
+                int r0 = wPos - di;
+                if (r0 < 0) r0 += sz;
+                int r1 = r0 - 1;
+                if (r1 < 0) r1 += sz;
                 return buf[static_cast<size_t>(r0)] * (1.0f - fr) + buf[static_cast<size_t>(r1)] * fr;
             };
 
@@ -148,7 +152,7 @@ public:
             const float flWrR = std::tanh(hp2R + flTapR * 0.64f);
             flangeL[static_cast<size_t>(flangeWrite)] = std::isfinite(flWrL) ? flWrL : 0.0f;
             flangeR[static_cast<size_t>(flangeWrite)] = std::isfinite(flWrR) ? flWrR : 0.0f;
-            flangeWrite = (flangeWrite + 1) % flangeSize;
+            if (++flangeWrite >= flangeSize) flangeWrite = 0;
 
             float fL = (hp2L + flTapL * 0.85f) * 0.65f;
             float fR = (hp2R + flTapR * 0.85f) * 0.65f;
@@ -156,10 +160,10 @@ public:
             // 3. Distortion / Grit range (0..100%, asymmetric analog clip + subtle fold)
             if (drv > 0.002f)
             {
-                const float bL = fL * driveGain + drv * 0.08f;
-                const float bR = fR * driveGain + drv * 0.08f;
-                fL = (std::tanh(bL) - std::tanh(drv * 0.08f)) * driveComp;
-                fR = (std::tanh(bR) - std::tanh(drv * 0.08f)) * driveComp;
+                const float bL = fL * driveGain + driveBias;
+                const float bR = fR * driveGain + driveBias;
+                fL = (std::tanh(bL) - driveBiasTanh) * driveComp;
+                fR = (std::tanh(bR) - driveBiasTanh) * driveComp;
             }
 
             // 4. Beat-synced 3/16 Decaying Dub Delay with 300 Hz HPF + 5.8 kHz LP damping in feedback
@@ -180,7 +184,7 @@ public:
             const float dlWrR = std::tanh(fbLpR * 1.05f);
             delayL[static_cast<size_t>(delayWrite)] = std::isfinite(dlWrL) ? dlWrL : 0.0f;
             delayR[static_cast<size_t>(delayWrite)] = std::isfinite(dlWrR) ? dlWrR : 0.0f;
-            delayWrite = (delayWrite + 1) % delaySize;
+            if (++delayWrite >= delaySize) delayWrite = 0;
 
             // 5. Beat-synced 1/16 Rhythmic Gate on the decaying spiral wet return (anti-click smoothed)
             const float gatePhase = static_cast<float>(std::fmod(curPpq * 4.0, 1.0)); // 16th-note pulse
