@@ -148,6 +148,63 @@ namespace UpdateChecker
             static Result r;
             return r;
         }
+
+       #if ! JUCE_LINUX
+        class CheckerThread final : public juce::Thread, private juce::DeletedAtShutdown
+        {
+        public:
+            CheckerThread(juce::String ver, juce::String sub, std::function<void(const Result&)> cb)
+                : juce::Thread("OSBUpdateCheck"), currentVersion(std::move(ver)),
+                  assetSub(std::move(sub)), onComplete(std::move(cb))
+            {
+                startThread();
+            }
+
+            ~CheckerThread() override
+            {
+                signalThreadShouldExit();
+                stopThread(2000);
+            }
+
+            void run() override
+            {
+                if (threadShouldExit())
+                    return;
+
+                const juce::URL url(kLatestApiUrl);
+                auto stream = url.createInputStream(
+                    juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+                        .withConnectionTimeoutMs(1500)
+                        .withExtraHeaders("Accept: application/vnd.github+json\r\nUser-Agent: OldSchoolBox"));
+                if (stream == nullptr || threadShouldExit())
+                    return;
+
+                const auto body = stream->readEntireStreamAsString();
+                if (threadShouldExit())
+                    return;
+
+                const auto res = parseReleaseJson(body, currentVersion, assetSub);
+                if (!res.valid || threadShouldExit())
+                    return;
+
+                {
+                    const juce::ScopedLock sl(cacheLock());
+                    cachedResult() = res;
+                }
+
+                if (onComplete && !threadShouldExit() && juce::MessageManager::getInstanceWithoutCreating() != nullptr)
+                {
+                    auto cb = onComplete;
+                    juce::MessageManager::callAsync([fn = std::move(cb), res]() { fn(res); });
+                }
+            }
+
+        private:
+            juce::String currentVersion;
+            juce::String assetSub;
+            std::function<void(const Result&)> onComplete;
+        };
+       #endif
     } // namespace detail
 
     // Starts an async check once per process session. Calls onComplete on the
@@ -173,29 +230,8 @@ namespace UpdateChecker
         if (detail::checkStarted().exchange(true, std::memory_order_acq_rel))
             return;
 
-        const auto assetSub = expectedAssetSubstring();
-        juce::Thread::launch([currentVersion, assetSub, cb = std::move(onComplete)]() mutable {
-            const juce::URL url(kLatestApiUrl);
-            auto stream = url.createInputStream(
-                juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
-                    .withConnectionTimeoutMs(4000)
-                    .withExtraHeaders("Accept: application/vnd.github+json\r\nUser-Agent: OldSchoolBox"));
-            if (stream == nullptr)
-                return;
-
-            const auto body = stream->readEntireStreamAsString();
-            const auto res  = parseReleaseJson(body, currentVersion, assetSub);
-            if (!res.valid)
-                return;
-
-            {
-                const juce::ScopedLock sl(detail::cacheLock());
-                detail::cachedResult() = res;
-            }
-
-            if (cb)
-                juce::MessageManager::callAsync([fn = std::move(cb), res]() { fn(res); });
-        });
+        // Owned by juce::DeletedAtShutdown so it stops cleanly before MessageManager teardown.
+        new detail::CheckerThread(currentVersion, expectedAssetSubstring(), std::move(onComplete));
        #endif
     }
 } // namespace UpdateChecker

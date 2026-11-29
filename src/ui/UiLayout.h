@@ -10,7 +10,7 @@ namespace UiLayout
     static constexpr int PAD     = 8;
     static constexpr int GAP     = 8;
     static constexpr int TITLE_H = 28;
-    static constexpr int MASTER_H = 124;
+    static constexpr int MASTER_H = 154;
 
     inline constexpr int px(int gridUnits) noexcept { return gridUnits * UNIT; }
 
@@ -60,13 +60,13 @@ namespace UiLayout
         int divA[3] {}; // Face A dividers inside masterBay
         int divB[2] {}; // Face B dividers inside masterBay
 
-        static BottomBay compute(int totalW, int modY, int modH) noexcept
+        static BottomBay compute(int /*totalW*/, int modY, int modH) noexcept
         {
             BottomBay b {};
-            // 3 symmetric columns aligned 1:1 with Ch 1-4 | Center HUD | Ch 5-8
-            b.samplerABay = { 12.0f,  static_cast<float>(modY), 412.0f, static_cast<float>(modH) };
+            // Exact 1:1 X and Width parity with StepGrid::stripRect (4..428 | 432..848 | 852..1276)
+            b.samplerABay = { 4.0f,   static_cast<float>(modY), 424.0f, static_cast<float>(modH) };
             b.masterBay   = { 432.0f, static_cast<float>(modY), 416.0f, static_cast<float>(modH) };
-            b.samplerBBay = { 856.0f, static_cast<float>(modY), static_cast<float>(totalW - 868), static_cast<float>(modH) };
+            b.samplerBBay = { 852.0f, static_cast<float>(modY), 424.0f, static_cast<float>(modH) };
 
             // Center MASTER bay: Face A [DRIVE | COMP | WASH] + always-visible [MASTER OUT]
             b.driveSec     = { 436, modY + 6, 80, modH - 12 };
