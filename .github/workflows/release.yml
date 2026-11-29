@@ -42,7 +42,7 @@ jobs:
 
       - name: Package macOS Universal
         run: |
-          TAG="${GITHUB_REF_NAME:-manual}"
+          TAG="${GITHUB_REF_NAME:-manual}"; TAG="${TAG//\//-}"
           STAGE="dist/OldSchoolBox-${TAG}-macOS-universal"
           mkdir -p "${STAGE}"
           cp -R build/OldSchoolBox_artefacts/Release/VST3/OldSchoolBox.vst3 "${STAGE}/"
@@ -102,9 +102,13 @@ jobs:
           $vs = & $vswhere -latest -property installationPath
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object FullName -like '*${{ matrix.dumpbin_host }}*' | Select-Object -First 1
           $bins = @("build\OldSchoolBox_artefacts\Release\Standalone\OldSchoolBox.exe") + (Get-ChildItem -Recurse "build\OldSchoolBox_artefacts\Release\VST3" -Filter *.vst3 -File).FullName
+          if (-not $dumpbin) { Write-Host "dumpbin.exe not found"; exit 1 }
+          if ($bins.Count -lt 2) { Write-Host "Expected Standalone exe and VST3 binary, found: $bins"; exit 1 }
           $bad = $false
           foreach ($b in $bins) {
+            if (-not (Test-Path $b)) { Write-Host "Missing binary $b"; exit 1 }
             $deps = & $dumpbin.FullName /dependents $b | Out-String
+            Write-Host "== $b"; Write-Host $deps
             if ($deps -match '(?i)(msvcp140|vcruntime140|api-ms-win-crt)') { Write-Host "Dynamic CRT import in $b"; $deps; $bad = $true }
           }
           if ($bad) { exit 1 }
@@ -112,7 +116,7 @@ jobs:
       - name: Package Windows ${{ matrix.arch }}
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "manual" }
+          $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME -replace '/', '-' } else { "manual" }
           $stage = "dist\OldSchoolBox-$tag-Windows-${{ matrix.arch }}"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item -Recurse "build\OldSchoolBox_artefacts\Release\VST3\OldSchoolBox.vst3" "$stage\"
@@ -172,7 +176,7 @@ jobs:
 
       - name: Package Linux ${{ matrix.arch }}
         run: |
-          TAG="${GITHUB_REF_NAME:-manual}"
+          TAG="${GITHUB_REF_NAME:-manual}"; TAG="${TAG//\//-}"
           STAGE="dist/OldSchoolBox-${TAG}-Linux-${{ matrix.arch }}"
           mkdir -p "${STAGE}"
           cp -R build/OldSchoolBox_artefacts/Release/VST3/OldSchoolBox.vst3 "${STAGE}/"
