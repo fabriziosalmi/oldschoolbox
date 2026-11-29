@@ -656,6 +656,9 @@ int main(int argc, char** argv)
         proc.visualState.noteFire(0, 1.0f);
         proc.visualState.noteFire(7, 0.95f);
 
+        if (argc >= 4)
+            SpaceColours::activeTheme() = std::clamp(std::atoi(argv[3]), 0, SpaceColours::NUM_THEMES - 1);
+
         std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
         if (auto* osbEd = dynamic_cast<OldSchoolBoxEditor*>(ed.get()))
             osbEd->skipBootAnimation();
