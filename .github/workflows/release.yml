@@ -89,13 +89,14 @@ jobs:
       - name: Run Verification Probes
         shell: pwsh
         run: |
-          .\build\Release\state_probe.exe
-          .\build\Release\toggle_click_probe.exe
-          .\build\Release\acid303_probe.exe
-          .\build\Release\kick_probe.exe
-          .\build\Release\hats_probe.exe
-          .\build\Release\aa_probe.exe
-          .\build\Release\master_output_probe.exe
+          $probes = 'state_probe','toggle_click_probe','acid303_probe','kick_probe','hats_probe','aa_probe','master_output_probe'
+          foreach ($p in $probes) {
+            Write-Host "== $p"
+            & ".\build\Release\$p.exe"
+            $code = $LASTEXITCODE
+            Write-Host "== $p exit=$code"
+            if ($code -ne 0) { exit 1 }
+          }
 
       - name: Verify Static MSVC Runtime
         shell: pwsh
