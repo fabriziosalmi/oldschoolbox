@@ -128,6 +128,7 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     chaosBus.prepare(sampleRate);
     spiralFx.prepare(sampleRate);
     plateReverb.prepare(sampleRate);
+    bandIsolator.prepare(sampleRate);
     masterDrive.prepare(sampleRate);
     glueComp.prepare(sampleRate);
     masterLimiter.prepare(sampleRate);
@@ -643,6 +644,14 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             mainL[offset + i] = tightHpL * wet + xL * (1.0f - wet);
             mainR[offset + i] = tightHpR * wet + xR * (1.0f - wet);
         }
+    }
+
+    // ── Master 3-Band DJ Isolator (LOW <250 Hz / MID 250..2500 Hz / HIGH >2500 Hz, 5 ms anti-click) ──
+    {
+        const bool kLow  = apvts.getRawParameterValue(ParamId::ISO_KILL_LOW)->load()  > 0.5f;
+        const bool kMid  = apvts.getRawParameterValue(ParamId::ISO_KILL_MID)->load()  > 0.5f;
+        const bool kHigh = apvts.getRawParameterValue(ParamId::ISO_KILL_HIGH)->load() > 0.5f;
+        bandIsolator.processBlock(mainL + offset, mainR + offset, blockSize, kLow, kMid, kHigh);
     }
 
     // ── Master Bipolar DJ Isolator ("WASH") + Momentary KILL SUB (< 150 Hz) ──

@@ -268,6 +268,22 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     };
     addAndMakeVisible(killSubButton);
 
+    auto wireIsoBtn = [this](juce::TextButton& btn, const char* label, const char* tip,
+                             const char* paramId,
+                             std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>& att) {
+        btn.setButtonText(label);
+        btn.setTooltip(tip);
+        btn.setClickingTogglesState(true);
+        btn.setColour(juce::TextButton::buttonOnColourId, SpaceColours::neonRed.withAlpha(0.85f));
+        btn.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+        att = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+            processorRef.apvts, paramId, btn);
+        addAndMakeVisible(btn);
+    };
+    wireIsoBtn(isoHighButton, "HI",  "3-Band DJ Isolator: Kill HIGH (> 2.5 kHz, 5 ms anti-click)", ParamId::ISO_KILL_HIGH, isoHighAtt);
+    wireIsoBtn(isoMidButton,  "MID", "3-Band DJ Isolator: Kill MID (250 Hz..2.5 kHz, 5 ms anti-click)", ParamId::ISO_KILL_MID, isoMidAtt);
+    wireIsoBtn(isoLowButton,  "LOW", "3-Band DJ Isolator: Kill LOW (< 250 Hz, 5 ms anti-click)", ParamId::ISO_KILL_LOW, isoLowAtt);
+
     themeButton.setComponentID("themeBtn");
     themeButton.setButtonText(SpaceColours::theme().name);
     themeButton.setTooltip("Switch Hardware Theme (13 skins) — Click: Next | Shift+Click: Pick from Menu");
@@ -613,8 +629,7 @@ OldSchoolBoxView::~OldSchoolBoxView()
 
 juce::Rectangle<int> OldSchoolBoxView::patLenBoxRect() const
 {
-    const int modY = getHeight() - MASTER_H + 6;
-    return { 28, modY + 46, 200, 34 };
+    return { StepGrid::CORE_X + 104, TITLE_H + 557, 184, 20 };
 }
 
 void OldSchoolBoxView::toggleProHud(bool open)
@@ -648,8 +663,6 @@ void OldSchoolBoxView::layoutChaosControls()
     chaosStutButton.setVisible(inChaos);
     chaosSpiralButton.setVisible(inChaos);
     chaosWavButton.setVisible(inChaos);
-    for (auto& ck : chaosKnobs)
-        if (ck.knob) ck.knob->setVisible(inChaos);
 
     if (inChaos)
     {
@@ -663,17 +676,6 @@ void OldSchoolBoxView::layoutChaosControls()
         chaosRevButton.setBounds   (scr.getX() + 112, vibeY, 54, 22);
         chaosStutButton.setBounds  (scr.getX() + 172, vibeY, 64, 22);
         chaosSpiralButton.setBounds(scr.getX() + 242, vibeY, 96, 22);
-
-        const int kx0 = scr.getX() + 16;
-        const int kw  = scr.getWidth() - 32;
-        const float pitch = static_cast<float>(kw) / 5.0f;
-        const int ky = scr.getY() + 248;
-        for (size_t i = 0; i < chaosKnobs.size(); ++i)
-            if (chaosKnobs[i].knob)
-            {
-                const int kx = kx0 + static_cast<int>(std::round((static_cast<float>(i) + 0.5f) * pitch)) - CK_SZ / 2;
-                chaosKnobs[i].knob->setBounds(kx, ky, CK_SZ, CK_SZ);
-            }
     }
 }
 
@@ -1058,7 +1060,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
         g.setColour(th.sectionLine.withAlpha(0.55f));
         g.drawHorizontalLine(masterY, 0.0f, w);
 
-        // ── LEFT BAY (x = 12..424): PATTERN LENGTH + MIDI OUT + QUICK CHAOS SAMPLER ──
+        // ── LEFT BAY (x = 12..424): DEDICATED CHAOS SAMPLER SLOT ──
         {
             const auto b1 = juce::Rectangle<float>(12.0f, static_cast<float>(modY), 412.0f, static_cast<float>(modH));
             g.setColour(th.panelBg);
@@ -1068,51 +1070,9 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             g.setColour(th.sectionLine.withAlpha(0.60f));
             g.drawRoundedRectangle(b1, 4.0f, 0.8f);
 
-            const int selCh = stepGrid.getSelectedChannel();
-            const int curLen = processorRef.sequencer.getPatternLength(selCh);
-
-            g.setFont(SpaceArt::monoFont(9.5f, true));
-            g.setColour(SpaceColours::txtBright());
-            g.drawText("PATTERN LENGTH", 28, modY + 22, 200, 14, juce::Justification::centred);
-
-            const auto pBox = patLenBoxRect();
-            const int segW = pBox.getWidth() / 4;
-            static const char* kBarLbl[4] = { "1B", "2B", "3B", "4B" };
-            for (int i = 0; i < 4; ++i)
-            {
-                const auto r = juce::Rectangle<float>(static_cast<float>(pBox.getX() + i * segW + 2),
-                                                      static_cast<float>(pBox.getY()),
-                                                      static_cast<float>(segW - 4),
-                                                      static_cast<float>(pBox.getHeight()));
-                const bool active = (curLen == (i + 1) * 16);
-                const auto col = SpaceColours::themed(SpaceColours::neonGreen);
-                g.setColour(active ? col.withAlpha(0.24f) : (th.isLight ? juce::Colour(0xffe6e5df) : juce::Colour(0xff131614)));
-                g.fillRoundedRectangle(r, 3.0f);
-                g.setColour(active ? col : th.sectionLine);
-                g.drawRoundedRectangle(r, 3.0f, active ? 1.3f : 0.8f);
-                g.setFont(SpaceArt::monoFont(10.0f, true));
-                g.setColour(active ? (th.isLight ? col.darker(0.20f) : col) : SpaceColours::txtMid());
-                g.drawText(kBarLbl[i], r.toNearestInt(), juce::Justification::centred);
-            }
-
-            g.setFont(SpaceArt::monoFont(7.5f, false));
-            g.setColour(SpaceColours::txtDim());
-            g.drawText("CH " + juce::String(selCh + 1) + " : " + juce::String(curLen) + " STEPS (WHEEL +/-1)",
-                       28, pBox.getBottom() + 5, 200, 12, juce::Justification::centred);
-
-            // Consistent grey vertical divider between PATTERN LENGTH & Quick Sampler
-            g.setColour(th.sectionLine.withAlpha(0.75f));
-            g.drawVerticalLine(244, static_cast<float>(modY + 8), static_cast<float>(modY + modH - 8));
-
-            // Quick Chaos Sampler Status + Distinct Mini Magenta Meter!
             const auto magCol = SpaceColours::themed(SpaceColours::neonMagenta);
-
-            g.setFont(SpaceArt::monoFont(8.5f, true));
-            g.setColour(magCol);
-            g.drawText("SAMPLER", 258, modY + 12, 124, 12, juce::Justification::centred);
-
-            // Distinct compact 8-segment real audio sampler meter
-            const auto smR = juce::Rectangle<float>(392.0f, static_cast<float>(modY + 18), 16.0f, 82.0f);
+            // Distinct compact 8-segment real audio sampler meter on the left (aligned with channel slots above)
+            const auto smR = juce::Rectangle<float>(22.0f, static_cast<float>(modY + 18), 14.0f, 82.0f);
             g.setColour(juce::Colour(0xff090b0c));
             g.fillRoundedRectangle(smR, 3.0f);
             const float smpVal = std::clamp(processorRef.analyzer.getChaosPeak() * 1.35f, 0.0f, 1.0f);
@@ -1124,10 +1084,38 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                 const float sy = smR.getBottom() - 5.0f - static_cast<float>(i + 1) * sh - static_cast<float>(i) * 2.0f;
                 const auto c = (i >= 6) ? SpaceColours::themed(SpaceColours::neonCyan) : magCol;
                 g.setColour(i < lit ? c : c.withAlpha(0.10f));
-                g.fillRoundedRectangle(smR.getX() + 3.0f, sy, smR.getWidth() - 6.0f, sh, 1.5f);
+                g.fillRoundedRectangle(smR.getX() + 2.5f, sy, smR.getWidth() - 5.0f, sh, 1.5f);
             }
             g.setColour(magCol.withAlpha(0.35f));
             g.drawRoundedRectangle(smR, 3.0f, 0.8f);
+
+            g.setFont(SpaceArt::silkFont(8.5f, true));
+            g.setColour(magCol);
+            g.drawText("CHAOS", 44, modY + 6, 88, 14, juce::Justification::centred);
+
+            g.setColour(th.sectionLine.withAlpha(0.75f));
+            g.drawVerticalLine(140, static_cast<float>(modY + 8), static_cast<float>(modY + modH - 8));
+
+            g.setFont(SpaceArt::silkFont(8.2f, true));
+            g.setColour(magCol.brighter(0.20f));
+            g.drawText("CHAOS SAMPLER", 150, modY + 6, 260, 14, juce::Justification::centred);
+
+            for (const auto& ck : chaosKnobs)
+            {
+                if (ck.knob)
+                {
+                    const auto r = juce::Rectangle<int>(ck.knob->getX() - 5, ck.knob->getBottom() + 3,
+                                                        ck.knob->getWidth() + 10, 13);
+                    if (ck.knob->isShowingValue())
+                        SpaceArt::drawValueWithUnit(g, ck.knob->getCompactValueText(), r, 8.0f, juce::Colours::white);
+                    else
+                    {
+                        g.setFont(SpaceArt::silkFont(8.0f, true));
+                        g.setColour(magCol.brighter(0.28f));
+                        g.drawText(ck.label, r, juce::Justification::centred);
+                    }
+                }
+            }
         }
 
         // ── RIGHT BAY (x = 432..1268): SPACIOUS MASTER FX & PRESSURE + OUT L/R METER ──
@@ -1299,26 +1287,42 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
 
 void OldSchoolBoxView::paintOverChildren(juce::Graphics& g)
 {
-    // Draw the 5 Chaos Sampler knob labels ABOVE stepGrid's OLED background (with In-Place Label <-> Value!)
-    if (stepGrid.getCoreScreen() == StepGrid::CoreScreen::Chaos)
+    if (proHudOverlay.isVisible())
+        return;
+
+    // Draw compact PATTERN LENGTH strip centered below the Center Core HUD (y = TITLE_H + 558..584)
+    const auto& th = SpaceColours::theme();
+    const int selCh  = stepGrid.getSelectedChannel();
+    const int curLen = processorRef.sequencer.getPatternLength(selCh);
+    const auto pBox  = patLenBoxRect();
+
+    g.setFont(SpaceArt::silkFont(8.0f, true));
+    g.setColour(SpaceColours::txtMid());
+    g.drawText("PAT LEN", StepGrid::CORE_X + 12, pBox.getY(), 86, pBox.getHeight(), juce::Justification::centredRight);
+
+    const int segW = pBox.getWidth() / 4;
+    static const char* kBarLbl[4] = { "1B", "2B", "3B", "4B" };
+    for (int i = 0; i < 4; ++i)
     {
-        for (const auto& ck : chaosKnobs)
-        {
-            if (ck.knob && ck.knob->isVisible())
-            {
-                const auto r = juce::Rectangle<int>(ck.knob->getX() - 8, ck.knob->getBottom() + 4,
-                                                    ck.knob->getWidth() + 16, 13);
-                if (ck.knob->isShowingValue())
-                    SpaceArt::drawValueWithUnit(g, ck.knob->getCompactValueText(), r, 8.2f, juce::Colours::white);
-                else
-                {
-                    g.setFont(SpaceArt::silkFont(8.2f, true));
-                    g.setColour(SpaceColours::themed(SpaceColours::neonMagenta).brighter(0.28f));
-                    g.drawText(ck.label, r, juce::Justification::centred);
-                }
-            }
-        }
+        const auto r = juce::Rectangle<float>(static_cast<float>(pBox.getX() + i * segW + 2),
+                                              static_cast<float>(pBox.getY()),
+                                              static_cast<float>(segW - 4),
+                                              static_cast<float>(pBox.getHeight()));
+        const bool active = (curLen == (i + 1) * 16);
+        const auto col = SpaceColours::themed(SpaceColours::neonGreen);
+        g.setColour(active ? col.withAlpha(0.24f) : (th.isLight ? juce::Colour(0xffe6e5df) : juce::Colour(0xff131614)));
+        g.fillRoundedRectangle(r, 3.0f);
+        g.setColour(active ? col : th.sectionLine);
+        g.drawRoundedRectangle(r, 3.0f, active ? 1.3f : 0.8f);
+        g.setFont(SpaceArt::monoFont(9.0f, true));
+        g.setColour(active ? (th.isLight ? col.darker(0.20f) : col) : SpaceColours::txtMid());
+        g.drawText(kBarLbl[i], r.toNearestInt(), juce::Justification::centred);
     }
+
+    g.setFont(SpaceArt::monoFont(8.0f, false));
+    g.setColour(SpaceColours::txtDim());
+    g.drawText("CH" + juce::String(selCh + 1) + ": " + juce::String(curLen) + "S",
+               pBox.getRight() + 8, pBox.getY(), 110, pBox.getHeight(), juce::Justification::centredLeft);
 }
 
 void OldSchoolBoxView::resized()
@@ -1361,9 +1365,12 @@ void OldSchoolBoxView::resized()
     fillButton.setBounds (cx + 324, TITLE_H + 118, 82, 22);
     tightButton.setBounds(cx + 324, TITLE_H + 144, 82, 22);
 
-    // ── Bottom Left Bay: Quick CHAOS ON / EDIT (MIDI moved to Top Bar!) ──
-    chaosEnableButton.setBounds(268, modY + 34, 104, 26);
-    chaosOpenButton.setBounds  (268, modY + 68, 104, 24);
+    // ── Bottom Left Bay: Dedicated Chaos Sampler Slot (meter left + ON/EDIT + 5 knobs) ──
+    chaosEnableButton.setBounds(44, modY + 30, 88, 26);
+    chaosOpenButton.setBounds  (44, modY + 64, 88, 24);
+    for (size_t i = 0; i < chaosKnobs.size(); ++i)
+        if (chaosKnobs[i].knob)
+            chaosKnobs[i].knob->setBounds(152 + static_cast<int>(i) * 52, modY + 30, 42, 42);
 
     // ── Bottom Right Bay: Spacious MASTER FX + Master Output Fader + OUT L/R ──
     const int fxKy = modY + 26;
@@ -1379,7 +1386,10 @@ void OldSchoolBoxView::resized()
     if (spiralDriveKnob) spiralDriveKnob->setBounds(871, modY + 90, 22, 22);
 
     if (masterKnobs[3].knob) masterKnobs[3].knob->setBounds(914,  fxKy, 46, 46);       // COMP GLUE (vertical GR meter on right)
-    if (masterKnobs[7].knob) masterKnobs[7].knob->setBounds(1047, fxKy, MK_SZ, MK_SZ); // WASH
+    isoHighButton.setBounds(1008, modY + 22, 36, 16);
+    isoMidButton.setBounds (1008, modY + 40, 36, 16);
+    isoLowButton.setBounds (1008, modY + 58, 36, 16);
+    if (masterKnobs[7].knob) masterKnobs[7].knob->setBounds(1062, fxKy, MK_SZ, MK_SZ); // WASH
     monoSubButton.setBounds(1008, modY + 92, 64, 19);
     killSubButton.setBounds(1076, modY + 92, 58, 19);
 

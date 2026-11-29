@@ -119,5 +119,8 @@ namespace ParamId
     constexpr const char* SPIRAL_DRIVE  = "spiral_drive"; // Spiral FX distortion/grit range (0..1)
     constexpr const char* MONO_SUB      = "mono_sub";     // M/S mono-maker < 120 Hz
     constexpr const char* DJ_FILTER     = "dj_filter";    // bipolar DJ isolator (-1 LP .. 0 bypass .. +1 HP)
+    constexpr const char* ISO_KILL_LOW  = "iso_kill_low"; // 3-band DJ isolator LOW kill (< 250 Hz)
+    constexpr const char* ISO_KILL_MID  = "iso_kill_mid"; // 3-band DJ isolator MID kill (250..2500 Hz)
+    constexpr const char* ISO_KILL_HIGH = "iso_kill_high";// 3-band DJ isolator HIGH kill (> 2500 Hz)
     constexpr const char* MASTER_VOL    = "master_vol";   // Master output fader (0..1.25, 1.0 = 0 dB unity)
 }

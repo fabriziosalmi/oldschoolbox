@@ -50,6 +50,7 @@ public:
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    bool hitTest(int x, int y) override { return !(x >= CORE_X && x < CORE_X + CORE_W && y >= 550); }
     void timerCallback() override;
 
     static constexpr int NUM_CH        = Sequencer::NUM_CHANNELS;
@@ -68,7 +69,7 @@ public:
     static int preferredHeight() { return TOTAL_H; }
 
     // Exposed so OldSchoolBoxView can overlay Chaos controls inside the CHAOS screen cleanly
-    juce::Rectangle<int> mainScreenRect() const { return { CORE_X + 10, 206, CORE_W - 20, 352 }; }
+    juce::Rectangle<int> mainScreenRect() const { return { CORE_X + 10, 206, CORE_W - 20, 344 }; }
     void refreshThemeColors();
 
 private:

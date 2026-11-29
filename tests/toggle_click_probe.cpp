@@ -54,6 +54,9 @@ void setupKickOnly(OldSchoolBoxProcessor& p, float kickPan)
     setParam(p, ParamId::REVERB_MIX, 0.0f);
     setParam(p, ParamId::TIGHT, 0.0f);
     setParam(p, ParamId::MONO_SUB, 0.0f);
+    setParam(p, ParamId::ISO_KILL_LOW, 0.0f);
+    setParam(p, ParamId::ISO_KILL_MID, 0.0f);
+    setParam(p, ParamId::ISO_KILL_HIGH, 0.0f);
     p.currentBpm.store(128.0f);
     p.internalPlay.store(true);
 }
@@ -189,6 +192,12 @@ int main()
         { "MONO<120 off",     0.0f, param(ParamId::MONO_SUB, 1.0f), param(ParamId::MONO_SUB, 0.0f), nullptr },
         { "KILL SUB press",   0.5f, nullptr,         kill(true),                    nullptr },
         { "KILL SUB release", 0.5f, nullptr,         kill(true),                    kill(false) },
+        { "ISO LOW kill",     0.5f, nullptr,         param(ParamId::ISO_KILL_LOW,  1.0f), nullptr },
+        { "ISO LOW unkill",   0.5f, param(ParamId::ISO_KILL_LOW,  1.0f), param(ParamId::ISO_KILL_LOW,  0.0f), nullptr },
+        { "ISO MID kill",     0.5f, nullptr,         param(ParamId::ISO_KILL_MID,  1.0f), nullptr },
+        { "ISO MID unkill",   0.5f, param(ParamId::ISO_KILL_MID,  1.0f), param(ParamId::ISO_KILL_MID,  0.0f), nullptr },
+        { "ISO HIGH kill",    0.5f, nullptr,         param(ParamId::ISO_KILL_HIGH, 1.0f), nullptr },
+        { "ISO HIGH unkill",  0.5f, param(ParamId::ISO_KILL_HIGH, 1.0f), param(ParamId::ISO_KILL_HIGH, 0.0f), nullptr },
     };
 
     int failures = 0;
