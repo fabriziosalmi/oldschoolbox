@@ -4,6 +4,10 @@ project(OldSchoolBox VERSION 0.7.3)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Link the MSVC runtime statically so the Windows binaries start on machines
+# without the Visual C++ Redistributable (no MSVCP140/VCRUNTIME140 imports).
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 option(OSB_COPY_PLUGIN "Copy built plugins to local user plugin folders" ON)
 if(APPLE)
     set(OSB_PLUGIN_FORMATS VST3 AU Standalone)
