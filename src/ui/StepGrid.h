@@ -132,9 +132,11 @@ private:
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, NUM_CH> volAttachments;
     std::array<std::unique_ptr<DjKnob>, NUM_CH>                                               panKnobs;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, NUM_CH> panAttachments;
-    // Synced mirror knob for HATS PAN inside the 4x2 MIX console (stays 1:1 with Strip 3 via APVTS)
-    std::unique_ptr<DjKnob>                                                                   mixHatsPanKnob;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>                     mixHatsPanAttachment;
+    // Dedicated mirror knobs for the MIX screen (stay 1:1 with Strip Face B via APVTS without stealing strip knobs)
+    std::array<std::unique_ptr<DjKnob>, NUM_CH>                                               mixPanKnobs;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, NUM_CH> mixPanAttachments;
+    std::array<std::unique_ptr<DjKnob>, 6>                                                    mixSecKnobs;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 6>      mixSecAttachments;
     std::array<ParamKnobGroup, NUM_CH>                                                        channelParams;
 
     // Per-channel view page & 4-slot quick jam pattern presets
