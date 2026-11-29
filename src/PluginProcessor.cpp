@@ -129,6 +129,7 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     spiralFx.prepare(sampleRate);
     plateReverb.prepare(sampleRate);
     bandIsolator.prepare(sampleRate);
+    chaosillator.prepare(sampleRate);
     masterDrive.prepare(sampleRate);
     glueComp.prepare(sampleRate);
     masterLimiter.prepare(sampleRate);
@@ -309,6 +310,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     constexpr int STACK_MAX = 2048;
     float tmpL[STACK_MAX], tmpR[STACK_MAX];
     float spiralInL[STACK_MAX], spiralInR[STACK_MAX];
+    float xyBusL[STACK_MAX], xyBusR[STACK_MAX];
+    const int xyTarget = chaosillator.target.load(std::memory_order_relaxed);
 
     // True 1-sample-accurate sub-block splitting: split audio rendering at every scheduled
     // sequencer event's exact sampleOffset (identical timing at 32 or 2048 samples!)
@@ -338,6 +341,11 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     const int blockSize = std::max(1, nextSplit - offset);
     std::memset(spiralInL, 0, static_cast<size_t>(blockSize) * sizeof(float));
     std::memset(spiralInR, 0, static_cast<size_t>(blockSize) * sizeof(float));
+    if (xyTarget != Chaosillator::TargetMaster)
+    {
+        std::memset(xyBusL, 0, static_cast<size_t>(blockSize) * sizeof(float));
+        std::memset(xyBusR, 0, static_cast<size_t>(blockSize) * sizeof(float));
+    }
 
     for (int voice = 0; voice < OsbBus::COUNT; ++voice)
     {
@@ -426,12 +434,15 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             }
         }
 
-        // ── Sum into main output (+ tap PERC 1 & PERC 2 into Spiral FX send) ──
+        // ── Sum into main output (or exclusive Chaosillator bus) (+ tap PERC 1 & PERC 2 into Spiral FX send) ──
         const bool toSpiral = (voice == OsbBus::PERC1 || voice == OsbBus::PERC2);
+        const bool toXy     = chaosillator.matchesVoice(voice);
+        float* dstL = toXy ? xyBusL : (mainL + offset);
+        float* dstR = toXy ? xyBusR : (mainR + offset);
         for (int i = 0; i < blockSize; ++i)
         {
-            mainL[offset + i] += tmpL[i];
-            mainR[offset + i] += tmpR[i];
+            dstL[i] += tmpL[i];
+            dstR[i] += tmpR[i];
             if (toSpiral)
             {
                 spiralInL[i] += tmpL[i];
@@ -458,24 +469,37 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     // ── Underground Chaos Sample Bus (mixed into master pre-FX, ducked by Kick + tapped to Spiral FX) ──
     if ((chaosOn || chaosBus.isPlaying()) && chaosVol > 0.001f)
     {
+        const bool chaosToXy = chaosillator.matchesChaos();
+        float* dstL = chaosToXy ? xyBusL : (mainL + offset);
+        float* dstR = chaosToXy ? xyBusR : (mainR + offset);
         for (int i = 0; i < blockSize; ++i)
         {
             float cL = 0.0f, cR = 0.0f;
             chaosBus.process(cL, cR, chaosGrit, chaosVol, fxDuckBuf[i]);
             analyzer.feedChaosSample(cL, cR);
-            mainL[offset + i] += cL;
-            mainR[offset + i] += cR;
+            dstL[i] += cL;
+            dstR[i] += cR;
             spiralInL[i] += cL;
             spiralInR[i] += cR;
         }
     }
 
-    // ── Spiral FX (Jet Flanger + 3/16 Gated Decaying Dub Delay + Distortion for Percs & Samples) ──
+    const double chunkPpq = activePpq + (static_cast<double>(offset) * static_cast<double>(activeBpm)) / (60.0 * currentSampleRate);
+
+    // ── Exclusive non-master Chaosillator routing (single channel / DRUMS / BASS / CHAOS) ──
+    if (xyTarget != Chaosillator::TargetMaster)
     {
-        const double chunkPpq = activePpq + (static_cast<double>(offset) * static_cast<double>(activeBpm)) / (60.0 * currentSampleRate);
-        spiralFx.process(spiralInL, spiralInR, mainL + offset, mainR + offset, fxDuckBuf,
-                         blockSize, activeBpm, chunkPpq, spiralDrive);
+        chaosillator.processBlock(xyBusL, xyBusR, blockSize, activeBpm, chunkPpq);
+        for (int i = 0; i < blockSize; ++i)
+        {
+            mainL[offset + i] += xyBusL[i];
+            mainR[offset + i] += xyBusR[i];
+        }
     }
+
+    // ── Spiral FX (Jet Flanger + 3/16 Gated Decaying Dub Delay + Distortion for Percs & Samples) ──
+    spiralFx.process(spiralInL, spiralInR, mainL + offset, mainR + offset, fxDuckBuf,
+                     blockSize, activeBpm, chunkPpq, spiralDrive);
 
     // ── Master Delay (4-pt Hermite Cubic tape delay + authentic Dub Throw send gate + 300 Hz HPF) ──
     const bool  throwActive   = dubThrowUi || autoDubThrow;
@@ -645,6 +669,10 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             mainR[offset + i] = tightHpR * wet + xR * (1.0f - wet);
         }
     }
+
+    // ── Exclusive Master Chaosillator (when target == MASTER) ──
+    if (xyTarget == Chaosillator::TargetMaster)
+        chaosillator.processBlock(mainL + offset, mainR + offset, blockSize, activeBpm, chunkPpq);
 
     // ── Master 3-Band DJ Isolator (LOW <250 Hz / MID 250..2500 Hz / HIGH >2500 Hz, 5 ms anti-click) ──
     {

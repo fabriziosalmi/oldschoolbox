@@ -1079,18 +1079,22 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
 
         // Minimal numbered channel indicator + geometric engine glyph (+ optional Trigger Halo!)
         const int vizM = SpaceColours::vizMode();
-        const float trigGlow = muted ? 0.0f : channelTriggerGlow[idx(ch)];
+        const float trigGlow = muted ? 0.0f : std::max(channelTriggerGlow[idx(ch)], liveLevel);
         const auto badge = juce::Rectangle<float>(sr.getX() + 7.0f, sr.getY() + 7.0f, 16.0f, 16.0f);
-        if (vizM >= SpaceColours::VIZ_SUBTLE && trigGlow > 0.04f)
+        if (trigGlow > 0.06f)
         {
-            const float mul = (vizM == SpaceColours::VIZ_RAVE) ? 0.45f : 0.24f;
-            g.setColour(chCol.withAlpha(trigGlow * mul));
+            const float haloAlpha = (vizM >= SpaceColours::VIZ_RAVE) ? 0.50f : 0.32f;
+            g.setColour(chCol.withAlpha(trigGlow * haloAlpha));
             g.fillRoundedRectangle(badge.expanded(2.5f), 4.5f);
-            // Crisp beat-synced micro-pulse along top bevel of strip
-            g.setColour(chCol.withAlpha(trigGlow * (vizM == SpaceColours::VIZ_RAVE ? 0.55f : 0.28f)));
-            g.drawHorizontalLine(static_cast<int>(sr.getY()) + 1, sr.getX() + 6.0f, sr.getRight() - 6.0f);
+            if (vizM >= SpaceColours::VIZ_SUBTLE)
+            {
+                g.setColour(chCol.withAlpha(trigGlow * (vizM == SpaceColours::VIZ_RAVE ? 0.55f : 0.28f)));
+                g.drawHorizontalLine(static_cast<int>(sr.getY()) + 1, sr.getX() + 6.0f, sr.getRight() - 6.0f);
+            }
         }
-        g.setColour(muted ? chCol.withAlpha(0.22f) : chCol.withAlpha(selected ? 0.92f : 0.72f));
+        const auto badgeCol = muted ? chCol.withAlpha(0.22f)
+                                    : chCol.brighter(trigGlow * 0.45f).withAlpha(selected ? 0.96f : (0.68f + trigGlow * 0.30f));
+        g.setColour(badgeCol);
         g.fillRoundedRectangle(badge, 3.0f);
         g.setFont(SpaceArt::uiFont(10.0f, true));
         g.setColour(juce::Colour(0xff0d0e12));
@@ -1105,19 +1109,6 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
         // Constant-stroke 1.25px geometric engine glyph (909 sine/snap/hat/tom | FM/Noise | 303 SAW/SQR)
         SpaceArt::drawChannelGlyph(g, ch, badge.getRight() + 92.0f, sr.getY() + 10.0f, 16.0f, 10.0f,
                                    muted ? SpaceColours::txtDim() : chCol);
-
-        // Live trigger LED dot neatly aligned before [LFO]
-        {
-            const float lx = sr.getRight() - 170.0f;
-            const float ly = sr.getY() + 12.0f;
-            if (liveLevel > 0.08f)
-            {
-                g.setColour(chCol.withAlpha(liveLevel * 0.45f));
-                g.fillEllipse(lx - 3.0f, ly - 3.0f, 12.0f, 12.0f);
-            }
-            g.setColour(liveLevel > 0.08f ? chCol : (th.isLight ? juce::Colour(0xffc7c5bc) : juce::Colour(0xff252933)));
-            g.fillEllipse(lx, ly, 6.0f, 6.0f);
-        }
 
         // Optional [909 kick] / [303 acid] tag (neatly spaced after the geometric engine glyph)
         if (kChannelBadge[ch][0] != '\0')

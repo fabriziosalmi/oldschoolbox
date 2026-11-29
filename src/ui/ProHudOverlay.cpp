@@ -1,5 +1,6 @@
 #include "ProHudOverlay.h"
 #include "SpaceArt.h"
+#include "../core/ParamIds.h"
 #include <algorithm>
 #include <cmath>
 
@@ -10,11 +11,28 @@ const char* kChNames[Sequencer::NUM_CHANNELS] = {
 };
 } // namespace
 
-ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo)
-    : sequencer(seq), undoRef(undo)
+ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
+                             ChaosSampleBus& chaos, Chaosillator& xy,
+                             juce::AudioProcessorValueTreeState& apvts)
+    : sequencer(seq), undoRef(undo), chaosBus(chaos), chaosillator(xy), apvtsRef(apvts)
 {
     setOpaque(true);
     setWantsKeyboardFocus(false);
+
+    tabSeqProBtn.setButtonText("SEQ PRO");
+    tabSeqProBtn.setWantsKeyboardFocus(false);
+    tabSeqProBtn.onClick = [this] { setActiveTab(Tab::Seq); };
+    addAndMakeVisible(tabSeqProBtn);
+
+    tabSamplerProBtn.setButtonText("SAMPLER PRO");
+    tabSamplerProBtn.setWantsKeyboardFocus(false);
+    tabSamplerProBtn.onClick = [this] { setActiveTab(Tab::Sampler); };
+    addAndMakeVisible(tabSamplerProBtn);
+
+    tabChaosXyBtn.setButtonText("CHAOS X-Y");
+    tabChaosXyBtn.setWantsKeyboardFocus(false);
+    tabChaosXyBtn.onClick = [this] { setActiveTab(Tab::ChaosXy); };
+    addAndMakeVisible(tabChaosXyBtn);
 
     for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
     {
@@ -88,6 +106,114 @@ ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo)
     };
     addAndMakeVisible(acidScaleBtn);
 
+    // CHAOS PRO controls
+    chaosBankBtn.setWantsKeyboardFocus(false);
+    chaosBankBtn.setTooltip("Cycle Tekno DNA sample bank (or Custom WAV)");
+    chaosBankBtn.onClick = [this] {
+        if (auto* p = apvtsRef.getParameter(ParamId::CHAOS_BANK))
+        {
+            const int maxB = chaosBus.hasCustomSample() ? ChaosSampleBus::CUSTOM_BANK_IDX : (ChaosSampleBus::NUM_FACTORY_BANKS - 1);
+            const int cur = static_cast<int>(apvtsRef.getRawParameterValue(ParamId::CHAOS_BANK)->load());
+            const int next = (cur + 1) % (maxB + 1);
+            p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(next)));
+            chaosBus.syncPreviewBank(next);
+            refreshHeaderControls();
+            repaint();
+        }
+    };
+    addAndMakeVisible(chaosBankBtn);
+
+    chaosTrigBtn.setButtonText("TRIG");
+    chaosTrigBtn.setWantsKeyboardFocus(false);
+    chaosTrigBtn.setTooltip("Audition Chaos sample from START marker");
+    chaosTrigBtn.onClick = [this] { chaosBus.requestManualTrigger(); };
+    addAndMakeVisible(chaosTrigBtn);
+
+    chaosLoopBtn.setWantsKeyboardFocus(false);
+    chaosLoopBtn.setTooltip("Cycle loop mode (OFF / 1/4 / 1/2 / 1B / 2B)");
+    chaosLoopBtn.onClick = [this] {
+        const int next = (chaosBus.loopMode.load(std::memory_order_relaxed) + 1) % 5;
+        chaosBus.loopMode.store(next, std::memory_order_relaxed);
+        refreshHeaderControls();
+        repaint();
+    };
+    addAndMakeVisible(chaosLoopBtn);
+
+    chaosRevBtn.setButtonText("REV");
+    chaosRevBtn.setWantsKeyboardFocus(false);
+    chaosRevBtn.setTooltip("Toggle reverse playback");
+    chaosRevBtn.onClick = [this] {
+        const bool next = !chaosBus.userReverse.load(std::memory_order_relaxed);
+        chaosBus.userReverse.store(next, std::memory_order_relaxed);
+        refreshHeaderControls();
+        repaint();
+    };
+    addAndMakeVisible(chaosRevBtn);
+
+    chaosStutBtn.setButtonText("STUT");
+    chaosStutBtn.setWantsKeyboardFocus(false);
+    chaosStutBtn.setTooltip("Hold for 1/16 beat-repeat stutter roll");
+    chaosStutBtn.onStateChange = [this] {
+        chaosBus.stutterHeld.store(chaosStutBtn.isDown(), std::memory_order_relaxed);
+    };
+    addAndMakeVisible(chaosStutBtn);
+
+    chaosWavBtn.setButtonText("LOAD WAV");
+    chaosWavBtn.setWantsKeyboardFocus(false);
+    chaosWavBtn.setTooltip("Load custom WAV/AIFF (max 8s)");
+    chaosWavBtn.onClick = [this] {
+        if (onRequestChaosLoadWav) onRequestChaosLoadWav();
+    };
+    addAndMakeVisible(chaosWavBtn);
+
+    xyTargetBtn.setWantsKeyboardFocus(false);
+    xyTargetBtn.setTooltip("Chaosillator routing target (Click: Next | Shift+Click: Pick)");
+    xyTargetBtn.onClick = [this] {
+        if (juce::ModifierKeys::getCurrentModifiers().isShiftDown())
+        {
+            juce::PopupMenu m;
+            for (int t = 0; t < Chaosillator::TargetCount; ++t)
+                m.addItem(t + 1, Chaosillator::targetName(t), true,
+                          chaosillator.target.load(std::memory_order_relaxed) == t);
+            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&xyTargetBtn),
+                [this](int r) {
+                    if (r > 0)
+                    {
+                        chaosillator.target.store(r - 1, std::memory_order_relaxed);
+                        refreshHeaderControls();
+                        repaint();
+                    }
+                });
+            return;
+        }
+        const int next = (chaosillator.target.load(std::memory_order_relaxed) + 1) % Chaosillator::TargetCount;
+        chaosillator.target.store(next, std::memory_order_relaxed);
+        refreshHeaderControls();
+        repaint();
+    };
+    addAndMakeVisible(xyTargetBtn);
+
+    xyModeBtn.setWantsKeyboardFocus(false);
+    xyModeBtn.setTooltip("Chaosillator X-Y FX Mode (FILT / DUB / CRUSH / GATE)");
+    xyModeBtn.onClick = [this] {
+        const int next = (chaosillator.mode.load(std::memory_order_relaxed) + 1) % Chaosillator::ModeCount;
+        chaosillator.mode.store(next, std::memory_order_relaxed);
+        refreshHeaderControls();
+        repaint();
+    };
+    addAndMakeVisible(xyModeBtn);
+
+    xyHoldBtn.setButtonText("HOLD");
+    xyHoldBtn.setWantsKeyboardFocus(false);
+    xyHoldBtn.setTooltip("Latch Chaosillator X-Y pad position on release");
+    xyHoldBtn.onClick = [this] {
+        const bool next = !chaosillator.hold.load(std::memory_order_relaxed);
+        chaosillator.hold.store(next, std::memory_order_relaxed);
+        refreshHeaderControls();
+        repaint();
+    };
+    addAndMakeVisible(xyHoldBtn);
+
     closeBtn.setButtonText("EXIT PRO [ESC]");
     closeBtn.setWantsKeyboardFocus(false);
     closeBtn.setTooltip("Return to standard cockpit (Tab or Esc)");
@@ -116,11 +242,40 @@ void ProHudOverlay::setSelectedChannel(int ch)
     repaint();
 }
 
+void ProHudOverlay::setActiveTab(Tab t)
+{
+    if (t == activeTab) return;
+    activeTab = t;
+    refreshHeaderControls();
+    resized();
+    repaint();
+}
+
 void ProHudOverlay::refreshHeaderControls()
 {
+    const bool isSeq     = (activeTab == Tab::Seq);
+    const bool isSampler = (activeTab == Tab::Sampler);
+    const bool isXy      = (activeTab == Tab::ChaosXy);
+
+    tabSeqProBtn.setColour(juce::TextButton::buttonColourId,
+        isSeq ? SpaceColours::neonCyan.withAlpha(0.85f) : SpaceColours::bg.brighter(0.08f));
+    tabSeqProBtn.setColour(juce::TextButton::textColourOffId,
+        isSeq ? juce::Colours::black : SpaceColours::txtMid());
+
+    tabSamplerProBtn.setColour(juce::TextButton::buttonColourId,
+        isSampler ? SpaceColours::neonMagenta.withAlpha(0.85f) : SpaceColours::bg.brighter(0.08f));
+    tabSamplerProBtn.setColour(juce::TextButton::textColourOffId,
+        isSampler ? juce::Colours::black : SpaceColours::txtMid());
+
+    tabChaosXyBtn.setColour(juce::TextButton::buttonColourId,
+        isXy ? SpaceColours::neonPurple.withAlpha(0.85f) : SpaceColours::bg.brighter(0.08f));
+    tabChaosXyBtn.setColour(juce::TextButton::textColourOffId,
+        isXy ? juce::Colours::white : SpaceColours::txtMid());
+
     for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
     {
         auto& btn = chButtons[static_cast<size_t>(ch)];
+        btn.setVisible(isSeq);
         const bool sel = (ch == selectedChannel);
         const auto col = SpaceColours::channelColor(ch);
         btn.setColour(juce::TextButton::buttonColourId,
@@ -129,11 +284,50 @@ void ProHudOverlay::refreshHeaderControls()
                       sel ? juce::Colours::black : SpaceColours::txtMid());
     }
 
+    lenBtn.setVisible(isSeq);
+    rndBtn.setVisible(isSeq);
+    clrBtn.setVisible(isSeq);
     lenBtn.setButtonText("LEN: " + juce::String(sequencer.getPatternLength(selectedChannel)) + "S");
     acidScaleBtn.setButtonText(Sequencer::acidScaleName(sequencer.acidScale.load(std::memory_order_relaxed)));
-    const bool isBass = (selectedChannel >= 6);
+    const bool isBass = isSeq && (selectedChannel >= 6);
     acidRndBtn.setVisible(isBass);
     acidScaleBtn.setVisible(isBass);
+
+    // Sampler Pro controls
+    chaosBankBtn.setVisible(isSampler);
+    chaosTrigBtn.setVisible(isSampler);
+    chaosLoopBtn.setVisible(isSampler);
+    chaosRevBtn.setVisible(isSampler);
+    chaosStutBtn.setVisible(isSampler);
+    chaosWavBtn.setVisible(isSampler);
+    if (isSampler)
+    {
+        const int b = static_cast<int>(apvtsRef.getRawParameterValue(ParamId::CHAOS_BANK)->load());
+        chaosBankBtn.setButtonText(ChaosSampleBus::bankName(b));
+        const int lm = chaosBus.loopMode.load(std::memory_order_relaxed);
+        chaosLoopBtn.setButtonText(ChaosSampleBus::loopModeName(lm));
+        chaosLoopBtn.setColour(juce::TextButton::buttonColourId,
+            lm > 0 ? SpaceColours::neonMagenta.withAlpha(0.75f) : SpaceColours::bg.brighter(0.08f));
+        const bool rev = chaosBus.userReverse.load(std::memory_order_relaxed);
+        chaosRevBtn.setColour(juce::TextButton::buttonColourId,
+            rev ? SpaceColours::neonCyan.withAlpha(0.75f) : SpaceColours::bg.brighter(0.08f));
+    }
+
+    // Chaosillator X-Y controls
+    xyTargetBtn.setVisible(isXy);
+    xyModeBtn.setVisible(isXy);
+    xyHoldBtn.setVisible(isXy);
+    if (isXy)
+    {
+        const int tgt = chaosillator.target.load(std::memory_order_relaxed);
+        xyTargetBtn.setButtonText("TARGET: " + juce::String(Chaosillator::targetName(tgt)));
+        xyModeBtn.setButtonText("FX: " + juce::String(Chaosillator::modeName(chaosillator.mode.load(std::memory_order_relaxed))));
+        const bool hld = chaosillator.hold.load(std::memory_order_relaxed);
+        xyHoldBtn.setColour(juce::TextButton::buttonColourId,
+            hld ? SpaceColours::neonYellow.withAlpha(0.85f) : SpaceColours::bg.brighter(0.08f));
+        xyHoldBtn.setColour(juce::TextButton::textColourOffId,
+            hld ? juce::Colours::black : SpaceColours::txtMid());
+    }
 }
 
 void ProHudOverlay::resized()
@@ -141,64 +335,94 @@ void ProHudOverlay::resized()
     const auto bounds = getLocalBounds();
     const int pad = 12;
 
-    // Top control bar
     const int hdrY = 10;
     const int hdrH = 26;
     int x = pad;
-    const int chW = 62;
-    for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
-    {
-        chButtons[static_cast<size_t>(ch)].setBounds(x, hdrY, chW, hdrH);
-        x += chW + 4;
-    }
 
-    x += 12;
-    lenBtn.setBounds(x, hdrY, 72, hdrH); x += 78;
-    rndBtn.setBounds(x, hdrY, 46, hdrH); x += 50;
-    clrBtn.setBounds(x, hdrY, 46, hdrH); x += 56;
-    acidRndBtn.setBounds(x, hdrY, 52, hdrH); x += 56;
-    acidScaleBtn.setBounds(x, hdrY, 64, hdrH);
-
+    tabSeqProBtn.setBounds(x, hdrY, 68, hdrH); x += 72;
+    tabSamplerProBtn.setBounds(x, hdrY, 94, hdrH); x += 98;
+    tabChaosXyBtn.setBounds(x, hdrY, 82, hdrH); x += 92;
     closeBtn.setBounds(bounds.getRight() - pad - 116, hdrY, 116, hdrH);
 
-    // Main 64-step + lane stack
-    gridArea = bounds.reduced(pad, 0).withTop(hdrY + hdrH + 14).withBottom(bounds.getBottom() - 12);
-    const bool isBass = (selectedChannel >= 6);
-    const int totalH = gridArea.getHeight();
-    int curY = gridArea.getY() + 18; // leave 18px for step numbers 1..64
-
-    const int availH = std::max(160, totalH - 18);
-    if (isBass)
+    if (activeTab == Tab::Seq)
     {
-        const int stepH  = static_cast<int>(availH * 0.19f);
-        const int velH   = static_cast<int>(availH * 0.19f);
-        const int probH  = static_cast<int>(availH * 0.15f);
-        const int micH   = static_cast<int>(availH * 0.16f);
-        const int noteH  = static_cast<int>(availH * 0.10f);
-        const int flagH  = std::max(14, (availH - stepH - velH - probH - micH - noteH - 28) / 4);
+        const int chW = 54;
+        for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+        {
+            chButtons[static_cast<size_t>(ch)].setBounds(x, hdrY, chW, hdrH);
+            x += chW + 3;
+        }
+        x += 6;
+        lenBtn.setBounds(x, hdrY, 66, hdrH); x += 70;
+        rndBtn.setBounds(x, hdrY, 40, hdrH); x += 44;
+        clrBtn.setBounds(x, hdrY, 40, hdrH); x += 46;
+        acidRndBtn.setBounds(x, hdrY, 44, hdrH); x += 48;
+        acidScaleBtn.setBounds(x, hdrY, 56, hdrH);
 
-        stepRowRect    = { gridArea.getX(), curY, gridArea.getWidth(), stepH }; curY += stepH + 6;
-        velRowRect     = { gridArea.getX(), curY, gridArea.getWidth(), velH  }; curY += velH  + 6;
-        probRowRect    = { gridArea.getX(), curY, gridArea.getWidth(), probH }; curY += probH + 6;
-        microRowRect   = { gridArea.getX(), curY, gridArea.getWidth(), micH  }; curY += micH  + 8;
-        bassNoteRect   = { gridArea.getX(), curY, gridArea.getWidth(), noteH }; curY += noteH + 3;
-        bassSlideRect  = { gridArea.getX(), curY, gridArea.getWidth(), flagH }; curY += flagH + 2;
-        bassAccentRect = { gridArea.getX(), curY, gridArea.getWidth(), flagH }; curY += flagH + 2;
-        bassOctUpRect  = { gridArea.getX(), curY, gridArea.getWidth(), flagH }; curY += flagH + 2;
-        bassOctDownRect= { gridArea.getX(), curY, gridArea.getWidth(), flagH };
+        gridArea = bounds.reduced(pad, 0).withTop(hdrY + hdrH + 14).withBottom(bounds.getBottom() - 12);
+        const bool isBass = (selectedChannel >= 6);
+        const int totalH = gridArea.getHeight();
+        int curY = gridArea.getY() + 18;
+        const int availH = std::max(160, totalH - 18);
+        if (isBass)
+        {
+            const int stepH = static_cast<int>(availH * 0.19f);
+            const int velH  = static_cast<int>(availH * 0.19f);
+            const int probH = static_cast<int>(availH * 0.15f);
+            const int micH  = static_cast<int>(availH * 0.16f);
+            const int noteH = static_cast<int>(availH * 0.10f);
+            const int flagH = std::max(14, (availH - stepH - velH - probH - micH - noteH - 28) / 4);
+
+            stepRowRect    = { gridArea.getX(), curY, gridArea.getWidth(), stepH }; curY += stepH + 6;
+            velRowRect     = { gridArea.getX(), curY, gridArea.getWidth(), velH  }; curY += velH  + 6;
+            probRowRect    = { gridArea.getX(), curY, gridArea.getWidth(), probH }; curY += probH + 6;
+            microRowRect   = { gridArea.getX(), curY, gridArea.getWidth(), micH  }; curY += micH  + 8;
+            bassNoteRect   = { gridArea.getX(), curY, gridArea.getWidth(), noteH }; curY += noteH + 3;
+            bassSlideRect  = { gridArea.getX(), curY, gridArea.getWidth(), flagH }; curY += flagH + 2;
+            bassAccentRect = { gridArea.getX(), curY, gridArea.getWidth(), flagH }; curY += flagH + 2;
+            bassOctUpRect  = { gridArea.getX(), curY, gridArea.getWidth(), flagH }; curY += flagH + 2;
+            bassOctDownRect= { gridArea.getX(), curY, gridArea.getWidth(), flagH };
+        }
+        else
+        {
+            const int stepH = static_cast<int>(availH * 0.25f);
+            const int velH  = static_cast<int>(availH * 0.25f);
+            const int probH = static_cast<int>(availH * 0.23f);
+            const int micH  = std::max(40, availH - stepH - velH - probH - 24);
+
+            stepRowRect  = { gridArea.getX(), curY, gridArea.getWidth(), stepH }; curY += stepH + 8;
+            velRowRect   = { gridArea.getX(), curY, gridArea.getWidth(), velH  }; curY += velH  + 8;
+            probRowRect  = { gridArea.getX(), curY, gridArea.getWidth(), probH }; curY += probH + 8;
+            microRowRect = { gridArea.getX(), curY, gridArea.getWidth(), micH  };
+            bassNoteRect = bassSlideRect = bassAccentRect = bassOctUpRect = bassOctDownRect = {};
+        }
+        chaosWaveRect = chaosXyRect = chaosGateRect = {};
     }
-    else
+    else if (activeTab == Tab::Sampler)
     {
-        const int stepH = static_cast<int>(availH * 0.25f);
-        const int velH  = static_cast<int>(availH * 0.25f);
-        const int probH = static_cast<int>(availH * 0.23f);
-        const int micH  = std::max(40, availH - stepH - velH - probH - 24);
+        chaosBankBtn.setBounds(x, hdrY, 156, hdrH); x += 162;
+        chaosTrigBtn.setBounds(x, hdrY, 64,  hdrH); x += 70;
+        chaosLoopBtn.setBounds(x, hdrY, 96,  hdrH); x += 102;
+        chaosRevBtn.setBounds (x, hdrY, 60,  hdrH); x += 66;
+        chaosStutBtn.setBounds(x, hdrY, 68,  hdrH); x += 74;
+        chaosWavBtn.setBounds (x, hdrY, 108, hdrH);
 
-        stepRowRect  = { gridArea.getX(), curY, gridArea.getWidth(), stepH }; curY += stepH + 8;
-        velRowRect   = { gridArea.getX(), curY, gridArea.getWidth(), velH  }; curY += velH  + 8;
-        probRowRect  = { gridArea.getX(), curY, gridArea.getWidth(), probH }; curY += probH + 8;
-        microRowRect = { gridArea.getX(), curY, gridArea.getWidth(), micH  };
-        bassNoteRect = bassSlideRect = bassAccentRect = bassOctUpRect = bassOctDownRect = {};
+        gridArea = bounds.reduced(pad, 0).withTop(hdrY + hdrH + 16).withBottom(bounds.getBottom() - 14);
+        const int waveH = static_cast<int>(gridArea.getHeight() * 0.72f);
+        chaosWaveRect = { gridArea.getX(), gridArea.getY(), gridArea.getWidth(), waveH };
+        chaosXyRect   = {};
+        chaosGateRect = { gridArea.getX(), chaosWaveRect.getBottom() + 18, gridArea.getWidth(),
+                          std::max(44, gridArea.getBottom() - (chaosWaveRect.getBottom() + 18)) };
+    }
+    else // Tab::ChaosXy
+    {
+        xyTargetBtn.setBounds(x, hdrY, 156, hdrH); x += 162;
+        xyModeBtn.setBounds  (x, hdrY, 110, hdrH); x += 116;
+        xyHoldBtn.setBounds  (x, hdrY, 76,  hdrH);
+
+        gridArea = bounds.reduced(pad, 0).withTop(hdrY + hdrH + 14).withBottom(bounds.getBottom() - 14);
+        chaosXyRect = gridArea;
+        chaosWaveRect = chaosGateRect = {};
     }
 }
 
@@ -237,17 +461,25 @@ void ProHudOverlay::paint(juce::Graphics& g)
 {
     const auto& th = SpaceColours::theme();
     g.fillAll(th.bg.darker(0.18f));
+    if (activeTab == Tab::Seq)
+        paintSeqPro(g);
+    else if (activeTab == Tab::Sampler)
+        paintSamplerPro(g);
+    else
+        paintChaosXy(g);
+}
 
+void ProHudOverlay::paintSeqPro(juce::Graphics& g)
+{
+    const auto& th = SpaceColours::theme();
     const auto chCol = SpaceColours::channelColor(selectedChannel);
     const int patLen = sequencer.getPatternLength(selectedChannel);
     const int curStep = sequencer.currentSteps[static_cast<size_t>(selectedChannel)].load(std::memory_order_relaxed);
     const bool playing = sequencer.isPlaying.load(std::memory_order_relaxed);
 
-    // Subtle CRT frame around the workspace
     g.setColour(chCol.withAlpha(0.35f));
     g.drawRoundedRectangle(gridArea.toFloat().expanded(4.0f, 4.0f), 6.0f, 1.2f);
 
-    // Step header labels (1, 5, 9, ... + Bar 1..4)
     g.setFont(SpaceArt::monoFont(9.0f, true));
     for (int s = 0; s < Sequencer::MAX_STEPS; ++s)
     {
@@ -272,7 +504,6 @@ void ProHudOverlay::paint(juce::Graphics& g)
     drawRowLabel(probRowRect,  "PROB %",   SpaceColours::neonYellow);
     drawRowLabel(microRowRect, "uTIM",     SpaceColours::neonPurple);
 
-    // Micro-timing center zero line
     if (!microRowRect.isEmpty())
     {
         const int cy = microRowRect.getCentreY();
@@ -299,7 +530,6 @@ void ProHudOverlay::paint(juce::Graphics& g)
         const bool on = sequencer.getStep(selectedChannel, s);
         const float dimAlpha = inLoop ? 1.0f : 0.28f;
 
-        // 1. 64-Step pads
         {
             const auto r = stepColRect(s, stepRowRect).toFloat();
             const bool beat = ((s & 3) == 0);
@@ -314,31 +544,26 @@ void ProHudOverlay::paint(juce::Graphics& g)
             }
         }
 
-        // 2. Velocity lane (0..127)
         {
             const auto r = stepColRect(s, velRowRect);
             g.setColour(th.panelBg.withAlpha(0.65f));
             g.fillRect(r);
             const float norm = static_cast<float>(sequencer.getVelocity(selectedChannel, s)) / 127.0f;
             const int h = std::max(1, static_cast<int>(std::round(norm * r.getHeight())));
-            const auto bar = r.withTop(r.getBottom() - h);
             g.setColour(SpaceColours::neonCyan.withAlpha((on ? 0.85f : 0.25f) * dimAlpha));
-            g.fillRect(bar);
+            g.fillRect(r.withTop(r.getBottom() - h));
         }
 
-        // 3. Probability lane (0..100%)
         {
             const auto r = stepColRect(s, probRowRect);
             g.setColour(th.panelBg.withAlpha(0.65f));
             g.fillRect(r);
             const float norm = static_cast<float>(sequencer.getProbability(selectedChannel, s)) / 100.0f;
             const int h = std::max(1, static_cast<int>(std::round(norm * r.getHeight())));
-            const auto bar = r.withTop(r.getBottom() - h);
             g.setColour(SpaceColours::neonYellow.withAlpha((on ? 0.82f : 0.22f) * dimAlpha));
-            g.fillRect(bar);
+            g.fillRect(r.withTop(r.getBottom() - h));
         }
 
-        // 4. Bipolar Micro-timing lane (-50..+50)
         {
             const auto r = stepColRect(s, microRowRect);
             g.setColour(th.panelBg.withAlpha(0.55f));
@@ -358,7 +583,6 @@ void ProHudOverlay::paint(juce::Graphics& g)
             }
         }
 
-        // 5. Bass Acid lanes
         if (isBass)
         {
             const auto nr = stepColRect(s, bassNoteRect);
@@ -382,8 +606,168 @@ void ProHudOverlay::paint(juce::Graphics& g)
     }
 }
 
+void ProHudOverlay::paintSamplerPro(juce::Graphics& g)
+{
+    const auto& th = SpaceColours::theme();
+    const auto magCol = SpaceColours::themed(SpaceColours::neonMagenta);
+
+    const auto wr = chaosWaveRect.toFloat();
+    g.setColour(th.panelBg.darker(0.25f));
+    g.fillRoundedRectangle(wr, 6.0f);
+    g.setColour(magCol.withAlpha(0.45f));
+    g.drawRoundedRectangle(wr, 6.0f, 1.2f);
+
+    const float cy = wr.getCentreY();
+    const float halfH = wr.getHeight() * 0.43f;
+    g.setColour(SpaceColours::txtDim().withAlpha(0.25f));
+    g.drawHorizontalLine(static_cast<int>(cy), wr.getX() + 8.0f, wr.getRight() - 8.0f);
+
+    const int nPts = ChaosSampleBus::PREVIEW_POINTS;
+    const float innerW = wr.getWidth() - 16.0f;
+    const float x0 = wr.getX() + 8.0f;
+    const float colW = innerW / static_cast<float>(nPts);
+
+    for (int i = 0; i < nPts; ++i)
+    {
+        const float amp = std::abs(chaosBus.getPreviewSample(i));
+        const float bh  = std::max(2.0f, amp * halfH * 2.0f);
+        const float bx  = x0 + static_cast<float>(i) * colW;
+        g.setColour(magCol.withAlpha(0.32f + amp * 0.55f));
+        g.fillRect(bx, cy - bh * 0.5f, std::max(2.0f, colW - 1.5f), bh);
+    }
+
+    const float startNorm = chaosBus.sliceStartNorm.load(std::memory_order_relaxed);
+    const float sx = x0 + startNorm * innerW;
+    g.setColour(SpaceColours::neonYellow);
+    g.drawVerticalLine(static_cast<int>(sx), wr.getY() + 6.0f, wr.getBottom() - 6.0f);
+    g.setFont(SpaceArt::monoFont(9.5f, true));
+    g.drawText("START " + juce::String(static_cast<int>(std::round(startNorm * 100.0f))) + "%",
+               static_cast<int>(sx) + 4, chaosWaveRect.getY() + 6, 90, 16, juce::Justification::centredLeft);
+
+    const float ph = chaosBus.getPlayheadNorm();
+    if (ph >= 0.0f && ph <= 1.0f)
+    {
+        const float px = x0 + ph * innerW;
+        g.setColour(SpaceColours::neonCyan);
+        g.drawVerticalLine(static_cast<int>(px), wr.getY() + 4.0f, wr.getBottom() - 4.0f);
+    }
+
+    g.setFont(SpaceArt::silkFont(8.5f, true));
+    g.setColour(SpaceColours::txtDim());
+    g.drawText("CLICK OR DRAG WAVEFORM TO SET START SLICE & AUDITION",
+               chaosWaveRect.getX(), chaosWaveRect.getBottom() - 20, chaosWaveRect.getWidth() - 12, 16,
+               juce::Justification::centredRight);
+
+    const int lastStep = chaosBus.getLastStep();
+    const bool gateOpen = chaosBus.isGateOpen();
+    g.setFont(SpaceArt::silkFont(8.5f, true));
+    g.setColour(magCol);
+    g.drawText("EUCLIDEAN GATE (16 STEPS)", chaosGateRect.getX(), chaosGateRect.getY() - 16, 220, 14, juce::Justification::centredLeft);
+
+    const float gw = static_cast<float>(chaosGateRect.getWidth()) / 16.0f;
+    for (int s = 0; s < 16; ++s)
+    {
+        const auto sr = juce::Rectangle<float>(static_cast<float>(chaosGateRect.getX()) + static_cast<float>(s) * gw + 2.0f,
+                                               static_cast<float>(chaosGateRect.getY()),
+                                               gw - 4.0f,
+                                               static_cast<float>(chaosGateRect.getHeight()));
+        const bool isCur = (s == lastStep);
+        g.setColour(isCur ? (gateOpen ? SpaceColours::neonCyan.withAlpha(0.85f) : magCol.withAlpha(0.45f))
+                          : th.panelBg.brighter(0.08f));
+        g.fillRoundedRectangle(sr, 4.0f);
+        g.setColour(isCur ? juce::Colours::white : th.sectionLine.withAlpha(0.55f));
+        g.drawRoundedRectangle(sr, 4.0f, isCur ? 1.4f : 0.8f);
+        g.setFont(SpaceArt::monoFont(10.0f, true));
+        g.setColour(isCur ? juce::Colours::black : SpaceColours::txtMid());
+        g.drawText(juce::String(s + 1), sr.toNearestInt(), juce::Justification::centred);
+    }
+}
+
+void ProHudOverlay::paintChaosXy(juce::Graphics& g)
+{
+    const auto& th = SpaceColours::theme();
+    const auto xr = chaosXyRect.toFloat();
+    const bool liveOn = chaosillator.isLiveActive();
+    const auto xyCol = liveOn ? SpaceColours::neonCyan : SpaceColours::neonPurple;
+    g.setColour(th.panelBg.darker(0.32f));
+    g.fillRoundedRectangle(xr, 6.0f);
+    g.setColour(xyCol.withAlpha(liveOn ? 0.85f : 0.45f));
+    g.drawRoundedRectangle(xr, 6.0f, liveOn ? 1.8f : 1.2f);
+
+    // 8x8 CRT crosshair grid
+    g.setColour(xyCol.withAlpha(0.12f));
+    for (int gIdx = 1; gIdx < 8; ++gIdx)
+    {
+        const float gx = xr.getX() + xr.getWidth()  * (static_cast<float>(gIdx) * 0.125f);
+        const float gy = xr.getY() + xr.getHeight() * (static_cast<float>(gIdx) * 0.125f);
+        g.drawVerticalLine(static_cast<int>(gx), xr.getY() + 8.0f, xr.getBottom() - 8.0f);
+        g.drawHorizontalLine(static_cast<int>(gy), xr.getX() + 8.0f, xr.getRight() - 8.0f);
+    }
+
+    const float pxNorm = chaosillator.padX.load(std::memory_order_relaxed);
+    const float pyNorm = chaosillator.padY.load(std::memory_order_relaxed);
+    const float cx = xr.getX() + 12.0f + pxNorm * (xr.getWidth() - 24.0f);
+    const float cy = xr.getBottom() - 12.0f - pyNorm * (xr.getHeight() - 24.0f);
+
+    if (liveOn)
+    {
+        g.setColour(xyCol.withAlpha(0.22f));
+        g.fillEllipse(cx - 28.0f, cy - 28.0f, 56.0f, 56.0f);
+    }
+    g.setColour(xyCol.withAlpha(0.45f));
+    g.drawHorizontalLine(static_cast<int>(cy), xr.getX() + 8.0f, xr.getRight() - 8.0f);
+    g.drawVerticalLine(static_cast<int>(cx), xr.getY() + 8.0f, xr.getBottom() - 8.0f);
+    g.setColour(liveOn ? juce::Colours::white : xyCol);
+    g.fillEllipse(cx - 7.0f, cy - 7.0f, 14.0f, 14.0f);
+
+    const int tgt = chaosillator.target.load(std::memory_order_relaxed);
+    const int md  = chaosillator.mode.load(std::memory_order_relaxed);
+    g.setFont(SpaceArt::monoFont(11.0f, true));
+    g.setColour(xyCol);
+    g.drawText("CHAOSILLATOR X-Y  //  " + juce::String(Chaosillator::modeName(md))
+               + "  ->  " + juce::String(Chaosillator::targetName(tgt)),
+               chaosXyRect.getX() + 14, chaosXyRect.getY() + 10, chaosXyRect.getWidth() - 28, 18,
+               juce::Justification::centredLeft);
+
+    g.setFont(SpaceArt::monoFont(9.5f, false));
+    g.setColour(SpaceColours::txtDim());
+    g.drawText("X:" + juce::String(static_cast<int>(std::round(pxNorm * 100.0f)))
+               + "%   Y:" + juce::String(static_cast<int>(std::round(pyNorm * 100.0f))) + "%"
+               + (liveOn ? "   [LIVE]" : "   [TOUCH & DRAG PAD]"),
+               chaosXyRect.getX() + 14, chaosXyRect.getBottom() - 24, chaosXyRect.getWidth() - 28, 18,
+               juce::Justification::centredRight);
+}
+
 void ProHudOverlay::applyDragAt(const juce::MouseEvent& e, bool isDown)
 {
+    if (dragZone == DragZone::ChaosXy)
+    {
+        const float x0 = static_cast<float>(chaosXyRect.getX() + 10);
+        const float y0 = static_cast<float>(chaosXyRect.getY() + 10);
+        const float w  = std::max(1.0f, static_cast<float>(chaosXyRect.getWidth() - 20));
+        const float h  = std::max(1.0f, static_cast<float>(chaosXyRect.getHeight() - 20));
+        const float nx = std::clamp((static_cast<float>(e.x) - x0) / w, 0.0f, 1.0f);
+        const float ny = std::clamp(1.0f - (static_cast<float>(e.y) - y0) / h, 0.0f, 1.0f);
+        chaosillator.padX.store(nx, std::memory_order_relaxed);
+        chaosillator.padY.store(ny, std::memory_order_relaxed);
+        chaosillator.engaged.store(true, std::memory_order_relaxed);
+        repaint();
+        return;
+    }
+
+    if (dragZone == DragZone::ChaosWave)
+    {
+        const float x0 = static_cast<float>(chaosWaveRect.getX() + 8);
+        const float innerW = std::max(1.0f, static_cast<float>(chaosWaveRect.getWidth() - 16));
+        const float norm = std::clamp((static_cast<float>(e.x) - x0) / innerW, 0.0f, 0.95f);
+        if (isDown)
+            chaosBus.triggerFromSlice(norm);
+        else
+            chaosBus.sliceStartNorm.store(norm, std::memory_order_relaxed);
+        repaint();
+        return;
+    }
+
     const int s = stepAtX(e.x);
     if (s < 0 || s >= Sequencer::MAX_STEPS) return;
 
@@ -458,6 +842,25 @@ void ProHudOverlay::mouseDown(const juce::MouseEvent& e)
     noteDragStep = -1;
     dragZone = DragZone::None;
 
+    if (activeTab == Tab::Sampler)
+    {
+        if (chaosWaveRect.contains(e.getPosition()))
+        {
+            dragZone = DragZone::ChaosWave;
+            applyDragAt(e, true);
+        }
+        return;
+    }
+    if (activeTab == Tab::ChaosXy)
+    {
+        if (chaosXyRect.contains(e.getPosition()))
+        {
+            dragZone = DragZone::ChaosXy;
+            applyDragAt(e, true);
+        }
+        return;
+    }
+
     if (stepRowRect.contains(e.getPosition()))            dragZone = DragZone::Steps;
     else if (velRowRect.contains(e.getPosition()))        dragZone = DragZone::Velocity;
     else if (probRowRect.contains(e.getPosition()))       dragZone = DragZone::Probability;
@@ -492,6 +895,11 @@ void ProHudOverlay::mouseDrag(const juce::MouseEvent& e)
 
 void ProHudOverlay::mouseUp(const juce::MouseEvent&)
 {
+    if (dragZone == DragZone::ChaosXy)
+    {
+        chaosillator.engaged.store(false, std::memory_order_relaxed);
+        repaint();
+    }
     dragZone = DragZone::None;
     lastPaintedStep = -1;
     noteDragStep = -1;
@@ -499,6 +907,7 @@ void ProHudOverlay::mouseUp(const juce::MouseEvent&)
 
 void ProHudOverlay::mouseDoubleClick(const juce::MouseEvent& e)
 {
+    if (activeTab != Tab::Seq) return;
     const int s = stepAtX(e.x);
     if (s < 0) return;
     if (microRowRect.contains(e.getPosition()))
@@ -523,6 +932,7 @@ void ProHudOverlay::mouseDoubleClick(const juce::MouseEvent& e)
 
 void ProHudOverlay::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
+    if (activeTab != Tab::Seq) return;
     const int delta = (wheel.deltaY > 0.0f) ? 1 : (wheel.deltaY < 0.0f ? -1 : 0);
     if (delta == 0) return;
 
@@ -569,10 +979,22 @@ void ProHudOverlay::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseW
 void ProHudOverlay::timerCallback()
 {
     if (!isVisible()) return;
-    const int cur = sequencer.currentSteps[static_cast<size_t>(selectedChannel)].load(std::memory_order_relaxed);
-    if (cur != lastDrawnPlayStep)
+    if (activeTab == Tab::Seq)
     {
-        lastDrawnPlayStep = cur;
-        repaint();
+        const int cur = sequencer.currentSteps[static_cast<size_t>(selectedChannel)].load(std::memory_order_relaxed);
+        if (cur != lastDrawnPlayStep)
+        {
+            lastDrawnPlayStep = cur;
+            repaint();
+        }
+    }
+    else
+    {
+        const float ph = chaosBus.getPlayheadNorm();
+        if (std::abs(ph - lastChaosPlayhead) > 0.002f)
+        {
+            lastChaosPlayhead = ph;
+            repaint();
+        }
     }
 }

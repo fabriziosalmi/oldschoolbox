@@ -181,6 +181,7 @@ int main()
     auto mute   = [](bool m) { return [m](OldSchoolBoxProcessor& p) { p.sequencer.mute[OsbBus::KICK].store(m); }; };
     auto param  = [](const char* id, float v) { return [id, v](OldSchoolBoxProcessor& p) { setParam(p, id, v); }; };
     auto kill   = [](bool k) { return [k](OldSchoolBoxProcessor& p) { p.killSubHeld.store(k); }; };
+    auto xy     = [](bool e) { return [e](OldSchoolBoxProcessor& p) { p.chaosillator.padX.store(0.25f); p.chaosillator.padY.store(0.6f); p.chaosillator.engaged.store(e); }; };
 
     const Case cases[] = {
         { "kick mute",        0.5f, nullptr,         mute(true),                    nullptr },
@@ -198,6 +199,8 @@ int main()
         { "ISO MID unkill",   0.5f, param(ParamId::ISO_KILL_MID,  1.0f), param(ParamId::ISO_KILL_MID,  0.0f), nullptr },
         { "ISO HIGH kill",    0.5f, nullptr,         param(ParamId::ISO_KILL_HIGH, 1.0f), nullptr },
         { "ISO HIGH unkill",  0.5f, param(ParamId::ISO_KILL_HIGH, 1.0f), param(ParamId::ISO_KILL_HIGH, 0.0f), nullptr },
+        { "XY pad engage",    0.5f, nullptr,         xy(true),                      nullptr },
+        { "XY pad release",   0.5f, nullptr,         xy(true),                      xy(false) },
     };
 
     int failures = 0;
