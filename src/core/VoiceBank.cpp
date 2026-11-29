@@ -43,6 +43,9 @@ void VoiceBank::prepare(double sr)
     storedSampleRate = sr;
     kick.prepare(sr);  snare.prepare(sr); hats.prepare(sr);
     tom.prepare(sr);   perc1.prepare(sr); perc2.prepare(sr);
+    // Distinct fixed seeds: BASS1 and BASS2 keep different analog character, reproducibly.
+    bass[0].setToleranceSeed(0x5DEECE66u ^ 0x0B455001u);
+    bass[1].setToleranceSeed(0x5DEECE66u ^ 0x0B455002u);
     for (auto& b : bass) b.prepare(sr);
 
     // Init sidechain attack/release from current param

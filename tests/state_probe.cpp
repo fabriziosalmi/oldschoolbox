@@ -1,3 +1,7 @@
+#include <algorithm>
+#include <cstring>
+#include <vector>
+#include <memory>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -519,6 +523,44 @@ static void testMultiSampleRateOddBlocksCorruptXmlAndCpuBudget()
     }
 }
 
+// Two instances at different heap addresses must render bit-identical bass.
+// Guards the component-tolerance seed: it used to come from the object address,
+// so every load (and every export) of the same session sounded slightly different.
+static void testBassRenderIsReproducibleAcrossInstances()
+{
+    auto render = [](std::vector<float>& out) {
+        std::vector<std::unique_ptr<char[]>> spacers; // shift the heap address between instances
+        spacers.emplace_back(new char[out.empty() ? 4096 : 77777]);
+        auto proc = std::make_unique<OldSchoolBoxProcessor>();
+        proc->prepareToPlay(44100.0, 256);
+        for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch) proc->sequencer.setPattern(ch, 0);
+        proc->sequencer.setPattern(OsbBus::BASS1, 0xAAAA);
+        proc->sequencer.setPattern(OsbBus::BASS2, 0xB6DB);
+        proc->currentBpm.store(140.0f);
+        proc->internalPlay.store(true);
+        juce::AudioBuffer<float> buf(2, 256);
+        juce::MidiBuffer midi;
+        std::vector<float> r;
+        for (int b = 0; b < 345; ++b) // ~2 s
+        {
+            buf.clear(); midi.clear();
+            proc->processBlock(buf, midi);
+            for (int c = 0; c < 2; ++c) r.insert(r.end(), buf.getReadPointer(c), buf.getReadPointer(c) + 256);
+        }
+        out.swap(r);
+    };
+    std::vector<float> a, b;
+    render(a);
+    b.push_back(0.0f); // different spacer size for the second instance
+    render(b);
+    CHECK(a.size() == b.size());
+    float peak = 0.0f, maxDiff = 0.0f;
+    for (size_t i = 0; i < a.size(); ++i) { peak = std::max(peak, std::abs(a[i])); maxDiff = std::max(maxDiff, std::abs(a[i] - b[i])); }
+    CHECK(peak > 0.01f);
+    CHECK(std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0);
+    std::printf("PASS: bass render bit-identical across instances (peak=%.3f maxDiff=%g)\n", peak, maxDiff);
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -568,6 +610,7 @@ int main(int argc, char** argv)
     }
 
     testBassNoteOffsetsAndPersistence();
+    testBassRenderIsReproducibleAcrossInstances();
     testAuditionAndInternalClock();
     testSequencerUndoRedo();
     testResizableEditor();
