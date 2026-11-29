@@ -59,8 +59,8 @@ public:
 OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     : processorRef(p),
       stepGrid(p.sequencer, p.voiceBank, p.apvts, p.currentBpm, p.internalPlay, p.hostPlaying,
-               p.visualState, p.analyzer, p.sequencerUndo, p.chaosBus, p.chaosillator, p.beatLfo, &p.midiLearn),
-      proHudOverlay(p.sequencer, p.sequencerUndo, p.chaosBus, p.chaosillator, p.apvts)
+               p.visualState, p.analyzer, p.sequencerUndo, p.chaosBus, p.chaosBusB, p.chaosillator, p.beatLfo, &p.midiLearn),
+      proHudOverlay(p.sequencer, p.sequencerUndo, p.chaosBus, p.chaosBusB, p.chaosillator, p.apvts)
 {
     setLookAndFeel(&spaceLnf);
     setOpaque(true);
@@ -77,6 +77,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     };
     stepGrid.onCoreScreenChanged = [this](StepGrid::CoreScreen) { layoutChaosControls(); repaint(); };
     stepGrid.onOpenProHud = [this] { toggleProHud(!proHudOverlay.isVisible()); };
+    stepGrid.onActiveSamplerChanged = [this](int idx) { setActiveSamplerDeck(idx); };
+    proHudOverlay.onActiveSamplerChanged = [this](int idx) { setActiveSamplerDeck(idx); };
 
     proHudOverlay.onSelectedChannelChanged = [this](int ch) {
         stepGrid.setSelectedChannel(ch);
@@ -124,11 +126,12 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         p.apvts, ParamId::MASTER_VOL, *masterVolFader);
     addAndMakeVisible(*masterVolFader);
 
-    // ── Chaos Sample Bus A & B controls (symmetric 412px bays matching Ch 1-8) ──
-    auto wireSamplerOpen = [this](juce::TextButton& btn, const char* tip) {
+    // ── Chaos Sample Bus A & B controls (symmetric 424px bays matching Ch 1-8) ──
+    auto wireSamplerOpen = [this](juce::TextButton& btn, int deckIdx, const char* tip) {
         btn.setButtonText("EDIT");
         btn.setTooltip(tip);
-        btn.onClick = [this] {
+        btn.onClick = [this, deckIdx] {
+            setActiveSamplerDeck(deckIdx);
             if (juce::ModifierKeys::getCurrentModifiers().isShiftDown())
             {
                 if (proHudOverlay.isVisible()) toggleProHud(false);
@@ -154,7 +157,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     chaosEnableAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         p.apvts, ParamId::CHAOS_ENABLE, chaosEnableButton);
     addAndMakeVisible(chaosEnableButton);
-    wireSamplerOpen(chaosOpenButton, "Open Sampler PRO (Click) | Compact Center Screen (Shift+Click)");
+    wireSamplerOpen(chaosOpenButton, 0, "Edit SAMPLER A in PRO HUD (Click) | Compact HUD (Shift+Click)");
 
     chaosBEnableButton.setButtonText("SAMPLER");
     chaosBEnableButton.setTooltip("Sampler B ON/OFF");
@@ -162,7 +165,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     chaosBEnableAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         p.apvts, ParamId::CHAOS_B_ENABLE, chaosBEnableButton);
     addAndMakeVisible(chaosBEnableButton);
-    wireSamplerOpen(chaosBOpenButton, "Open Sampler PRO (Click) | Compact Center Screen (Shift+Click)");
+    wireSamplerOpen(chaosBOpenButton, 1, "Edit SAMPLER B in PRO HUD (Click) | Compact HUD (Shift+Click)");
 
     auto makeSamplerFader = [&](std::unique_ptr<juce::Slider>& fader,
                                 std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& att,
@@ -188,45 +191,48 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     addAndMakeVisible(masterFlipButton);
 
     chaosTrigButton.setButtonText("TRIG");
-    chaosTrigButton.setTooltip("Audition / manually trigger Chaos sample one-shot now");
+    chaosTrigButton.setTooltip("Audition / manually trigger active Sampler one-shot now");
     chaosTrigButton.onClick = [this] {
-        processorRef.chaosBus.requestManualTrigger();
+        activeSamplerBus().requestManualTrigger();
     };
     addAndMakeVisible(chaosTrigButton);
 
     chaosLoopButton.setButtonText("LOOP");
     chaosLoopButton.setTooltip("Beat-Synced Auto-Loop: OFF / 1/4 / 1/2 / 1B / 2B");
     chaosLoopButton.onClick = [this] {
-        const int next = (processorRef.chaosBus.loopMode.load(std::memory_order_relaxed) + 1) % 5;
-        processorRef.chaosBus.loopMode.store(next, std::memory_order_relaxed);
+        auto& bus = activeSamplerBus();
+        const int next = (bus.loopMode.load(std::memory_order_relaxed) + 1) % 5;
+        bus.loopMode.store(next, std::memory_order_relaxed);
         chaosLoopButton.setButtonText(ChaosSampleBus::loopModeName(next));
         chaosLoopButton.setToggleState(next > 0, juce::dontSendNotification);
     };
     addAndMakeVisible(chaosLoopButton);
 
     chaosRevButton.setButtonText("REV");
-    chaosRevButton.setTooltip("Instant Reverse playback on Chaos Sampler");
+    chaosRevButton.setTooltip("Instant Reverse playback on active Sampler");
     chaosRevButton.setClickingTogglesState(true);
     chaosRevButton.onClick = [this] {
-        processorRef.chaosBus.userReverse.store(chaosRevButton.getToggleState(), std::memory_order_relaxed);
+        activeSamplerBus().userReverse.store(chaosRevButton.getToggleState(), std::memory_order_relaxed);
     };
     addAndMakeVisible(chaosRevButton);
 
     chaosStutButton.setButtonText("STUT");
     chaosStutButton.setTooltip("Hold for live 1/16 beat-repeat stutter roll on current slice");
     chaosStutButton.onStateChange = [this] {
-        processorRef.chaosBus.stutterHeld.store(chaosStutButton.isDown(), std::memory_order_relaxed);
+        activeSamplerBus().stutterHeld.store(chaosStutButton.isDown(), std::memory_order_relaxed);
     };
     addAndMakeVisible(chaosStutButton);
 
     chaosBankButton.setTooltip("Cycle built-in Tekno DNA bank (8 sounds + Custom WAV)");
     chaosBankButton.onClick = [this] {
-        auto* param = processorRef.apvts.getRawParameterValue(ParamId::CHAOS_BANK);
-        const int maxB = processorRef.chaosBus.hasCustomSample() ? 8 : 7;
+        auto& bus = activeSamplerBus();
+        const char* bankId = activeSamplerBankId();
+        auto* param = processorRef.apvts.getRawParameterValue(bankId);
+        const int maxB = bus.hasCustomSample() ? 8 : 7;
         const int next = (static_cast<int>(param->load()) + 1) % (maxB + 1);
-        processorRef.apvts.getParameter(ParamId::CHAOS_BANK)
+        processorRef.apvts.getParameter(bankId)
             ->setValueNotifyingHost(static_cast<float>(next) / 8.0f);
-        processorRef.chaosBus.syncPreviewBank(next);
+        bus.syncPreviewBank(next);
         updateChaosBankLabel();
     };
     addAndMakeVisible(chaosBankButton);
@@ -241,10 +247,13 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                 const auto f = fc.getResult();
                 if (f.existsAsFile())
                 {
-                    processorRef.chaosBus.loadCustomFileAsync(f, [this](bool ok) {
+                    const int deck = activeSamplerDeck;
+                    auto& bus = (deck == 1) ? processorRef.chaosBusB : processorRef.chaosBus;
+                    const char* bankId = (deck == 1) ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK;
+                    bus.loadCustomFileAsync(f, [this, bankId](bool ok) {
                         if (ok)
                         {
-                            processorRef.apvts.getParameter(ParamId::CHAOS_BANK)->setValueNotifyingHost(1.0f);
+                            processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
                             updateChaosBankLabel();
                             repaint();
                         }
@@ -789,7 +798,14 @@ void OldSchoolBoxView::timerCallback()
     {
         lastDrawnChaosBank = cBank;
         processorRef.chaosBus.syncPreviewBank(cBank);
-        updateChaosBankLabel();
+        if (activeSamplerDeck == 0) updateChaosBankLabel();
+    }
+    const int cBankB = static_cast<int>(processorRef.apvts.getRawParameterValue(ParamId::CHAOS_B_BANK)->load());
+    if (cBankB != lastDrawnChaosBBank)
+    {
+        lastDrawnChaosBBank = cBankB;
+        processorRef.chaosBusB.syncPreviewBank(cBankB);
+        if (activeSamplerDeck == 1) updateChaosBankLabel();
     }
 
     const float rawL = std::min(1.0f, processorRef.analyzer.getPeakL());
@@ -855,6 +871,7 @@ void OldSchoolBoxView::timerCallback()
 
     // UI-thread garbage collector for retired Chaos WAV buffers (zero delete on audio thread!)
     processorRef.chaosBus.collectGarbage();
+    processorRef.chaosBusB.collectGarbage();
 
     const bool spiralOn = processorRef.spiralFx.isActive();
     if (spiralButton.getToggleState() != spiralOn)
@@ -935,11 +952,15 @@ void OldSchoolBoxView::filesDropped(const juce::StringArray& files, int, int)
         juce::File f(path);
         if (f.existsAsFile())
         {
-            processorRef.chaosBus.loadCustomFileAsync(f, [this](bool ok) {
+            const int deck = activeSamplerDeck;
+            auto& bus = (deck == 1) ? processorRef.chaosBusB : processorRef.chaosBus;
+            const char* bankId = (deck == 1) ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK;
+            const char* enId   = (deck == 1) ? ParamId::CHAOS_B_ENABLE : ParamId::CHAOS_ENABLE;
+            bus.loadCustomFileAsync(f, [this, bankId, enId](bool ok) {
                 if (ok)
                 {
-                    processorRef.apvts.getParameter(ParamId::CHAOS_BANK)->setValueNotifyingHost(1.0f);
-                    processorRef.apvts.getParameter(ParamId::CHAOS_ENABLE)->setValueNotifyingHost(1.0f);
+                    processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
+                    processorRef.apvts.getParameter(enId)->setValueNotifyingHost(1.0f);
                     updateChaosBankLabel();
                     stepGrid.setCoreScreen(StepGrid::CoreScreen::Sampler);
                     repaint();
@@ -1522,9 +1543,24 @@ void OldSchoolBoxView::updateSyncLabel()
     syncButton.setButtonText(labels[std::clamp(val, 0, 6)]);
 }
 
+void OldSchoolBoxView::setActiveSamplerDeck(int idx)
+{
+    const int clamped = std::clamp(idx, 0, 1);
+    activeSamplerDeck = clamped;
+    stepGrid.setActiveSampler(clamped);
+    proHudOverlay.setActiveSampler(clamped);
+    auto& bus = activeSamplerBus();
+    const int lm = bus.loopMode.load(std::memory_order_relaxed);
+    chaosLoopButton.setButtonText(ChaosSampleBus::loopModeName(lm));
+    chaosLoopButton.setToggleState(lm > 0, juce::dontSendNotification);
+    chaosRevButton.setToggleState(bus.userReverse.load(std::memory_order_relaxed), juce::dontSendNotification);
+    updateChaosBankLabel();
+    repaint();
+}
+
 void OldSchoolBoxView::updateChaosBankLabel()
 {
-    const int val = static_cast<int>(processorRef.apvts.getRawParameterValue(ParamId::CHAOS_BANK)->load());
+    const int val = static_cast<int>(processorRef.apvts.getRawParameterValue(activeSamplerBankId())->load());
     chaosBankButton.setButtonText(ChaosSampleBus::bankName(val));
 }
 

@@ -76,13 +76,14 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
                    std::atomic<bool>& hostPlaying, VisualState& visState,
                    OutputAnalyzer& analyzer, SequencerUndo& undo,
                    ChaosSampleBus& chaosBus,
+                   ChaosSampleBus& chaosBusB,
                    Chaosillator& xy,
                    BeatLfoBank& lfoBank,
                    MidiLearnManager* midiLearn)
     : sequencer(seq), voiceBank(voices), apvtsRef(apvts), bpmRef(bpm),
       internalPlayRef(internalPlay), hostPlayingRef(hostPlaying),
       visualState(visState), analyzerRef(analyzer), undoRef(undo),
-      chaosBusRef(chaosBus), chaosillatorRef(xy), lfoBankRef(lfoBank), midiLearnRef(midiLearn)
+      chaosBusRef(chaosBus), chaosBusBRef(chaosBusB), chaosillatorRef(xy), lfoBankRef(lfoBank), midiLearnRef(midiLearn)
 {
     noiseTile = SpaceArt::makeNoiseTile(128);
 
@@ -389,6 +390,15 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     };
     addChildComponent(xyHoldBtn);
 
+    smplDeckBtn.setButtonText("DECK A");
+    smplDeckBtn.setWantsKeyboardFocus(false);
+    smplDeckBtn.setTooltip("Switch Sampler HUD between SAMPLER A and SAMPLER B");
+    smplDeckBtn.onClick = [this] {
+        setActiveSampler(activeSamplerIdx == 0 ? 1 : 0);
+        if (onActiveSamplerChanged) onActiveSamplerChanged(activeSamplerIdx);
+    };
+    addChildComponent(smplDeckBtn);
+
     // ── Core Page, Copy/Paste, Acid, and Quick VAR/RND/CLR ──
     corePrevPageBtn.setButtonText("<");
     corePrevPageBtn.setTooltip("Previous 16-step page");
@@ -552,6 +562,15 @@ void StepGrid::setSelectedChannel(int ch)
     updateCoreButtons();
     if (onSelectedChannelChanged)
         onSelectedChannelChanged(selectedChannel);
+    repaint();
+}
+
+void StepGrid::setActiveSampler(int idx)
+{
+    const int clamped = std::clamp(idx, 0, 1);
+    if (clamped == activeSamplerIdx) return;
+    activeSamplerIdx = clamped;
+    smplDeckBtn.setButtonText(activeSamplerIdx == 1 ? "DECK B" : "DECK A");
     repaint();
 }
 
@@ -905,6 +924,13 @@ void StepGrid::resized()
     xyTargetBtn.setVisible(showXy);
     xyModeBtn.setVisible(showXy);
     xyHoldBtn.setVisible(showXy);
+    smplDeckBtn.setVisible(coreScreen == CoreScreen::Sampler);
+    if (coreScreen == CoreScreen::Sampler)
+    {
+        const auto scrSmpl = mainScreenRect();
+        smplDeckBtn.setButtonText(activeSamplerIdx == 1 ? "DECK B" : "DECK A");
+        smplDeckBtn.setBounds(scrSmpl.getX() + 14, scrSmpl.getY() + 6, 54, 18);
+    }
     if (showXy)
     {
         const auto scr = mainScreenRect();
@@ -2313,13 +2339,15 @@ void StepGrid::paintChaosXyScreen(juce::Graphics& g, juce::Rectangle<float> oled
 void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 {
     const auto magCol = SpaceColours::themed(SpaceColours::neonMagenta);
-    const bool chaosOn = apvtsRef.getRawParameterValue(ParamId::CHAOS_ENABLE)->load() > 0.5f;
+    const auto& bus = activeChaosBus();
+    const bool chaosOn = apvtsRef.getRawParameterValue(
+        activeSamplerIdx == 1 ? ParamId::CHAOS_B_ENABLE : ParamId::CHAOS_ENABLE)->load() > 0.5f;
 
     g.setFont(SpaceArt::monoFont(10.5f, true));
     g.setColour(magCol);
-    g.drawText("SAMPLER // UNDERGROUND SAMPLE BUS",
-               static_cast<int>(oled.getX() + 8), static_cast<int>(oled.getY() + 8),
-               static_cast<int>(oled.getWidth() - 16), 16, juce::Justification::centred);
+    g.drawText(activeSamplerIdx == 1 ? "SAMPLER B // SAMPLE BUS" : "SAMPLER A // SAMPLE BUS",
+               static_cast<int>(oled.getX() + 72), static_cast<int>(oled.getY() + 8),
+               static_cast<int>(oled.getWidth() - 80), 16, juce::Justification::centred);
 
     // Expanded mixi-style vertical-bar waveform display (+24% taller!) + dedicated Sampler Meter!
     const auto waveR = juce::Rectangle<float>(oled.getX() + 14.0f, oled.getY() + 60.0f, oled.getWidth() - 50.0f, 146.0f);
@@ -2337,7 +2365,7 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     const float barStep = (waveR.getWidth() - 10.0f) / static_cast<float>(NP);
     for (int i = 0; i < NP; ++i)
     {
-        const float s = std::abs(chaosBusRef.getPreviewSample(i));
+        const float s = std::abs(bus.getPreviewSample(i));
         const float bh = std::max(2.0f, s * ampH * 2.0f);
         const float bx = waveR.getX() + 5.0f + static_cast<float>(i) * barStep;
         const auto barCol = (i % 4 == 0) ? SpaceColours::themed(SpaceColours::neonCyan) : magCol;
@@ -2347,7 +2375,7 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 
     // START & END Slice Markers (luminous vertical lines + flags on waveform!)
     {
-        const float slNorm = chaosBusRef.sliceStartNorm.load(std::memory_order_relaxed);
+        const float slNorm = bus.sliceStartNorm.load(std::memory_order_relaxed);
         const float slX = waveR.getX() + 5.0f + slNorm * (waveR.getWidth() - 10.0f);
         const auto cCol = SpaceColours::themed(SpaceColours::neonCyan);
         g.setColour(cCol.withAlpha(0.24f));
@@ -2368,7 +2396,7 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     }
 
     // Playhead slice line
-    const float ph = chaosBusRef.getPlayheadNorm();
+    const float ph = bus.getPlayheadNorm();
     if (chaosOn && ph >= 0.0f)
     {
         const float sx = waveR.getX() + 5.0f + ph * (waveR.getWidth() - 10.0f);
@@ -2782,7 +2810,7 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
         if (waveR.contains(ex, ey))
         {
             const float normX = std::clamp((ex - (waveR.getX() + 5.0f)) / std::max(1.0f, waveR.getWidth() - 10.0f), 0.0f, 0.95f);
-            chaosBusRef.triggerFromSlice(normX);
+            activeChaosBus().triggerFromSlice(normX);
             repaint();
         }
     }
