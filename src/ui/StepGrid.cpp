@@ -1256,12 +1256,12 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
                 if (sl.knob)
                 {
                     const auto kb = sl.knob->getBounds();
-                    const auto lblR = juce::Rectangle<int>(kb.getX() - 10, kb.getBottom() + 4, kb.getWidth() + 20, 13);
+                    const auto lblR = juce::Rectangle<int>(kb.getX() - 10, kb.getBottom() + 4, kb.getWidth() + 20, 14);
                     if (sl.knob->isShowingValue())
-                        SpaceArt::drawValueWithUnit(g, sl.knob->getCompactValueText(), lblR, 8.5f, SpaceColours::txtBright());
+                        SpaceArt::drawValueWithUnit(g, sl.knob->getCompactValueText(), lblR, 9.5f, SpaceColours::txtBright());
                     else
                     {
-                        g.setFont(SpaceArt::silkFont(9.0f, true));
+                        g.setFont(SpaceArt::silkFont(10.0f, true));
                         g.setColour(muted ? SpaceColours::txtDim() : SpaceColours::txtMid());
                         g.drawText(sl.label, lblR, juce::Justification::centred);
                     }
@@ -1274,12 +1274,12 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
             auto drawSetupLbl = [&](DjKnob* k, const char* lbl) {
                 if (!k || !k->isVisible()) return;
                 const auto kb = k->getBounds();
-                const auto lblR = juce::Rectangle<int>(kb.getX() - 8, kb.getBottom() + 4, kb.getWidth() + 16, 13);
+                const auto lblR = juce::Rectangle<int>(kb.getX() - 8, kb.getBottom() + 4, kb.getWidth() + 16, 14);
                 if (k->isShowingValue())
-                    SpaceArt::drawValueWithUnit(g, k->getCompactValueText(), lblR, 8.2f, juce::Colours::white);
+                    SpaceArt::drawValueWithUnit(g, k->getCompactValueText(), lblR, 9.2f, juce::Colours::white);
                 else
                 {
-                    g.setFont(SpaceArt::silkFont(8.0f, true));
+                    g.setFont(SpaceArt::silkFont(9.0f, true));
                     g.setColour(SpaceColours::textMid);
                     g.drawText(lbl, lblR, juce::Justification::centred);
                 }
@@ -2180,12 +2180,12 @@ void StepGrid::paintMixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         g.drawText("R", kb.getRight() + 1, kb.getBottom() - 15, 11, 12, juce::Justification::centredLeft);
 
         // Channel Pan label (or In-Place live value)
-        const auto lblR = juce::Rectangle<int>(kb.getX() - 14, kb.getBottom() + 4, kb.getWidth() + 28, 13);
+        const auto lblR = juce::Rectangle<int>(kb.getX() - 14, kb.getBottom() + 4, kb.getWidth() + 28, 14);
         if (pk->isShowingValue())
-            SpaceArt::drawValueWithUnit(g, pk->getCompactValueText(), lblR, 8.2f, juce::Colours::white);
+            SpaceArt::drawValueWithUnit(g, pk->getCompactValueText(), lblR, 9.2f, juce::Colours::white);
         else
         {
-            g.setFont(SpaceArt::silkFont(8.0f, true));
+            g.setFont(SpaceArt::silkFont(9.0f, true));
             g.setColour(SpaceColours::channelColor(ch));
             g.drawText(juce::String(kChannelShort[ch]) + " PAN", lblR, juce::Justification::centred);
         }
