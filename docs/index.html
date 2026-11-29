@@ -34,7 +34,33 @@
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased;
     }
+    /* Subtle analog film grain + fine brushed metal scratches */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      opacity: 0.07;
+      mix-blend-mode: overlay;
+      background-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E"),
+        repeating-linear-gradient(11deg, transparent 0 47px, rgba(255, 255, 255, 0.22) 47px 48px),
+        repeating-linear-gradient(-8deg, transparent 0 89px, rgba(255, 255, 255, 0.14) 89px 90px);
+    }
+    body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background:
+        repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px),
+        radial-gradient(circle at 50% 50%, transparent 58%, rgba(0, 0, 0, 0.42) 100%);
+    }
     main {
+      position: relative;
+      z-index: 2;
       min-height: 100dvh;
       max-width: 1040px;
       margin: 0 auto;
@@ -146,22 +172,23 @@
       text-decoration: none;
       font-size: 13.5px;
       font-weight: 500;
-      transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+      transition: border-color 160ms ease, background-color 160ms ease, box-shadow 180ms ease;
     }
     a.dl:hover {
-      border-color: var(--border-hover);
-      background: #18181c;
-      transform: translateY(-1px);
+      border-color: rgba(255, 255, 255, 0.44);
+      background: rgba(24, 27, 34, 0.88);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22), 0 0 22px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.20);
     }
     a.dl.is-primary {
-      background: #fafafa;
+      background: #f4f4f5;
       color: #09090b;
-      border-color: #fafafa;
-      box-shadow: 0 4px 18px rgba(255, 255, 255, 0.12);
+      border-color: #f4f4f5;
+      box-shadow: 0 4px 18px rgba(255, 255, 255, 0.14);
     }
     a.dl.is-primary:hover {
-      background: #e4e4e7;
-      border-color: #e4e4e7;
+      background: #ffffff;
+      border-color: #ffffff;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.65), 0 0 24px rgba(255, 255, 255, 0.28);
     }
     a.dl svg {
       width: 16px;
