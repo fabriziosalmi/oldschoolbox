@@ -22,11 +22,12 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build probes and plugin
-        run: cmake --build build -j4 --target state_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe OldSchoolBox_VST3 OldSchoolBox_AU OldSchoolBox_Standalone
+        run: cmake --build build -j4 --target state_probe toggle_click_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe OldSchoolBox_VST3 OldSchoolBox_AU OldSchoolBox_Standalone
 
       - name: Run verification probes
         run: |
           ./build/state_probe
+          ./build/toggle_click_probe
           ./build/acid303_probe
           ./build/kick_probe
           ./build/hats_probe

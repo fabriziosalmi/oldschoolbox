@@ -146,6 +146,11 @@ private:
     float smMasterVol = 1.0f;
     std::array<float, OsbBus::COUNT> smVol {};
     std::array<float, OsbBus::COUNT> smPan {};
+    // Click-free on/off: linear ~5 ms gain ramps for channel mute/solo and the
+    // TIGHT / MONO<120 master switches (filters always run so their state is warm).
+    std::array<float, OsbBus::COUNT> smAudible {};
+    float smTight = 0.0f, smMonoSub = 0.0f;
+    float toggleRampStep = 1.0f / 220.0f;
 
     // Master Bipolar DJ Isolator ("WASH") — 2-pole SVF per channel (LP < 0, bypass 0, HP > 0)
     struct DjSvf { float ic1 = 0.0f, ic2 = 0.0f; };
