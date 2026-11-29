@@ -29,6 +29,8 @@ juce_add_plugin(OldSchoolBox
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD ${OSB_COPY_PLUGIN}
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/app_icon_512.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/app_icon_128.png"
 )
 
 target_sources(OldSchoolBox PRIVATE

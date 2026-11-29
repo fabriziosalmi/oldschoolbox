@@ -58,7 +58,7 @@ public:
 OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     : processorRef(p),
       stepGrid(p.sequencer, p.voiceBank, p.apvts, p.currentBpm, p.internalPlay, p.hostPlaying,
-               p.visualState, p.analyzer, p.sequencerUndo, p.chaosBus, p.beatLfo, &p.midiLearn),
+               p.visualState, p.analyzer, p.sequencerUndo, p.chaosBus, p.chaosillator, p.beatLfo, &p.midiLearn),
       proHudOverlay(p.sequencer, p.sequencerUndo, p.chaosBus, p.chaosillator, p.apvts)
 {
     setLookAndFeel(&spaceLnf);
@@ -124,8 +124,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     addAndMakeVisible(*masterVolFader);
 
     // ── Chaos Sample Bus controls (quick toggle in bottom rack + full controls inside CHAOS Center Screen!) ──
-    chaosEnableButton.setButtonText("CHAOS");
-    chaosEnableButton.setTooltip("Chaos Sample Bus ON/OFF (C)");
+    chaosEnableButton.setButtonText("SAMPLER");
+    chaosEnableButton.setTooltip("Sampler Bus ON/OFF (C)");
     chaosEnableButton.setClickingTogglesState(true);
     chaosEnableAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         p.apvts, ParamId::CHAOS_ENABLE, chaosEnableButton);
@@ -137,8 +137,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         if (juce::ModifierKeys::getCurrentModifiers().isShiftDown())
         {
             if (proHudOverlay.isVisible()) toggleProHud(false);
-            stepGrid.setCoreScreen(stepGrid.getCoreScreen() == StepGrid::CoreScreen::Chaos
-                ? StepGrid::CoreScreen::Seq : StepGrid::CoreScreen::Chaos);
+            stepGrid.setCoreScreen(stepGrid.getCoreScreen() == StepGrid::CoreScreen::Sampler
+                ? StepGrid::CoreScreen::Seq : StepGrid::CoreScreen::Sampler);
             return;
         }
         const bool closing = proHudOverlay.isVisible() && (proHudOverlay.getActiveTab() == ProHudOverlay::Tab::Sampler);
@@ -667,7 +667,7 @@ void OldSchoolBoxView::toggleProHud(bool open)
 
 void OldSchoolBoxView::layoutChaosControls()
 {
-    const bool inChaos = !proHudOverlay.isVisible() && (stepGrid.getCoreScreen() == StepGrid::CoreScreen::Chaos);
+    const bool inChaos = !proHudOverlay.isVisible() && (stepGrid.getCoreScreen() == StepGrid::CoreScreen::Sampler);
     const auto scr = stepGrid.mainScreenRect().translated(0, TITLE_H);
 
     chaosBankButton.setVisible(inChaos);
@@ -900,7 +900,7 @@ void OldSchoolBoxView::filesDropped(const juce::StringArray& files, int, int)
                     processorRef.apvts.getParameter(ParamId::CHAOS_BANK)->setValueNotifyingHost(1.0f);
                     processorRef.apvts.getParameter(ParamId::CHAOS_ENABLE)->setValueNotifyingHost(1.0f);
                     updateChaosBankLabel();
-                    stepGrid.setCoreScreen(StepGrid::CoreScreen::Chaos);
+                    stepGrid.setCoreScreen(StepGrid::CoreScreen::Sampler);
                     repaint();
                 }
             });
@@ -1117,14 +1117,14 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
 
             g.setFont(SpaceArt::silkFont(8.5f, true));
             g.setColour(magCol);
-            g.drawText("CHAOS", 44, modY + 6, 88, 14, juce::Justification::centred);
+            g.drawText("SAMPLER", 44, modY + 6, 88, 14, juce::Justification::centred);
 
             g.setColour(th.sectionLine.withAlpha(0.75f));
             g.drawVerticalLine(140, static_cast<float>(modY + 8), static_cast<float>(modY + modH - 8));
 
             g.setFont(SpaceArt::silkFont(8.2f, true));
             g.setColour(magCol.brighter(0.20f));
-            g.drawText("CHAOS SAMPLER", 150, modY + 6, 260, 14, juce::Justification::centred);
+            g.drawText("SAMPLER CONTROLS", 150, modY + 6, 260, 14, juce::Justification::centred);
 
             for (const auto& ck : chaosKnobs)
             {

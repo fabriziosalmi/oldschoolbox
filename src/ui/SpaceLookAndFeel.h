@@ -712,8 +712,8 @@ public:
             return;
         }
 
-        // CHAOS toggle
-        if (text == "CHAOS" || text == "CHAOS ON")
+        // CHAOS / SAMPLER toggle
+        if (text == "CHAOS" || text == "CHAOS ON" || text == "SAMPLER")
         {
             const auto col = SpaceColours::themed(SpaceColours::neonMagenta);
             g.setColour(toggled ? col.withAlpha(0.38f) : (hover ? col.withAlpha(0.16f) : juce::Colour(0xff1a1d24)));
