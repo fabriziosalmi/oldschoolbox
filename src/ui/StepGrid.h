@@ -27,6 +27,7 @@ public:
              std::atomic<bool>& hostPlaying, VisualState& visState,
              OutputAnalyzer& analyzer, SequencerUndo& undo,
              ChaosSampleBus& chaosBus,
+             ChaosSampleBus& chaosBusB,
              Chaosillator& xy,
              BeatLfoBank& lfoBank,
              MidiLearnManager* midiLearn = nullptr);
@@ -37,10 +38,13 @@ public:
 
     int  getSelectedChannel() const { return selectedChannel; }
     void setSelectedChannel(int ch);
+    void setActiveSampler(int idx);
+    int  getActiveSampler() const { return activeSamplerIdx; }
     void setCoreScreen(CoreScreen s);
     CoreScreen getCoreScreen() const { return coreScreen; }
 
     std::function<void(int)> onSelectedChannelChanged;
+    std::function<void(int)> onActiveSamplerChanged;
     std::function<void(CoreScreen)> onCoreScreenChanged;
     std::function<void()> onOpenProHud;
 
@@ -87,7 +91,10 @@ private:
     OutputAnalyzer& analyzerRef;
     SequencerUndo& undoRef;
     ChaosSampleBus& chaosBusRef;
+    ChaosSampleBus& chaosBusBRef;
     Chaosillator& chaosillatorRef;
+    int activeSamplerIdx = 0;
+    ChaosSampleBus& activeChaosBus() const { return activeSamplerIdx == 1 ? chaosBusBRef : chaosBusRef; }
     BeatLfoBank& lfoBankRef;
     MidiLearnManager* midiLearnRef = nullptr;
 
@@ -99,6 +106,7 @@ private:
     juce::TextButton tabSeqBtn, tabMatrixBtn, tabMixBtn, tabLfoBtn, tabChaosBtn, tabChaosXyBtn, tabScopeBtn;
     juce::TextButton proHudBtn;
     juce::TextButton xyTargetBtn, xyModeBtn, xyHoldBtn;
+    juce::TextButton smplDeckBtn;
     bool xyDragging = false;
     juce::TextButton hubVarBtn, hubRndBtn, hubClrBtn;
     juce::TextButton corePrevPageBtn, coreNextPageBtn;

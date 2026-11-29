@@ -6,6 +6,7 @@
 #include "../core/SequencerUndo.h"
 #include "../core/ChaosSampleBus.h"
 #include "../core/Chaosillator.h"
+#include "../core/ParamIds.h"
 #include "SpaceLookAndFeel.h"
 
 // Full-cockpit resizable PRO HUD overlay (opened via Tab or [PRO] button, closed via Esc/Tab).
@@ -20,16 +21,19 @@ public:
     enum class Tab { Seq = 0, Sampler = 1, ChaosXy = 2 };
 
     ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
-                  ChaosSampleBus& chaos, Chaosillator& xy,
+                  ChaosSampleBus& chaos, ChaosSampleBus& chaosB, Chaosillator& xy,
                   juce::AudioProcessorValueTreeState& apvts);
     ~ProHudOverlay() override;
 
     void setSelectedChannel(int ch);
     int  getSelectedChannel() const { return selectedChannel; }
+    void setActiveSampler(int idx);
+    int  getActiveSampler() const { return activeSamplerIdx; }
     void setActiveTab(Tab t);
     Tab  getActiveTab() const { return activeTab; }
 
     std::function<void(int)> onSelectedChannelChanged;
+    std::function<void(int)> onActiveSamplerChanged;
     std::function<void()>    onRequestClose;
     std::function<void()>    onPatternChanged;
     std::function<void()>    onRequestChaosLoadWav;
@@ -49,10 +53,14 @@ private:
     Sequencer&                          sequencer;
     SequencerUndo&                      undoRef;
     ChaosSampleBus&                     chaosBus;
+    ChaosSampleBus&                     chaosBusB;
     Chaosillator&                       chaosillator;
     juce::AudioProcessorValueTreeState& apvtsRef;
 
     int selectedChannel = 0;
+    int activeSamplerIdx = 0;
+    ChaosSampleBus& activeBus() { return activeSamplerIdx == 1 ? chaosBusB : chaosBus; }
+    const char* activeBankId() const { return activeSamplerIdx == 1 ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK; }
     Tab activeTab = Tab::Seq;
 
     juce::TextButton tabSeqProBtn, tabSamplerProBtn, tabChaosXyBtn;
@@ -63,7 +71,7 @@ private:
     juce::TextButton lenBtn, rndBtn, clrBtn, acidRndBtn, acidScaleBtn;
 
     // CHAOS PRO controls
-    juce::TextButton chaosBankBtn, chaosTrigBtn, chaosLoopBtn, chaosRevBtn, chaosStutBtn, chaosWavBtn;
+    juce::TextButton samplerDeckBtn, chaosBankBtn, chaosTrigBtn, chaosLoopBtn, chaosRevBtn, chaosStutBtn, chaosWavBtn;
     juce::TextButton xyTargetBtn, xyModeBtn, xyHoldBtn;
 
     // Dynamically computed layout rects from getLocalBounds()

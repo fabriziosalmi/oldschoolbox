@@ -12,9 +12,9 @@ const char* kChNames[Sequencer::NUM_CHANNELS] = {
 } // namespace
 
 ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
-                             ChaosSampleBus& chaos, Chaosillator& xy,
+                             ChaosSampleBus& chaos, ChaosSampleBus& chaosB, Chaosillator& xy,
                              juce::AudioProcessorValueTreeState& apvts)
-    : sequencer(seq), undoRef(undo), chaosBus(chaos), chaosillator(xy), apvtsRef(apvts)
+    : sequencer(seq), undoRef(undo), chaosBus(chaos), chaosBusB(chaosB), chaosillator(xy), apvtsRef(apvts)
 {
     setOpaque(true);
     setWantsKeyboardFocus(false);
@@ -107,16 +107,26 @@ ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
     addAndMakeVisible(acidScaleBtn);
 
     // CHAOS PRO controls
+    samplerDeckBtn.setButtonText("SMPL A");
+    samplerDeckBtn.setWantsKeyboardFocus(false);
+    samplerDeckBtn.setTooltip("Switch SAMPLER PRO deck between SAMPLER A and SAMPLER B");
+    samplerDeckBtn.onClick = [this] {
+        setActiveSampler(activeSamplerIdx == 0 ? 1 : 0);
+        if (onActiveSamplerChanged) onActiveSamplerChanged(activeSamplerIdx);
+    };
+    addAndMakeVisible(samplerDeckBtn);
+
     chaosBankBtn.setWantsKeyboardFocus(false);
     chaosBankBtn.setTooltip("Cycle Tekno DNA sample bank (or Custom WAV)");
     chaosBankBtn.onClick = [this] {
-        if (auto* p = apvtsRef.getParameter(ParamId::CHAOS_BANK))
+        auto& bus = activeBus();
+        if (auto* p = apvtsRef.getParameter(activeBankId()))
         {
-            const int maxB = chaosBus.hasCustomSample() ? ChaosSampleBus::CUSTOM_BANK_IDX : (ChaosSampleBus::NUM_FACTORY_BANKS - 1);
-            const int cur = static_cast<int>(apvtsRef.getRawParameterValue(ParamId::CHAOS_BANK)->load());
+            const int maxB = bus.hasCustomSample() ? ChaosSampleBus::CUSTOM_BANK_IDX : (ChaosSampleBus::NUM_FACTORY_BANKS - 1);
+            const int cur = static_cast<int>(apvtsRef.getRawParameterValue(activeBankId())->load());
             const int next = (cur + 1) % (maxB + 1);
             p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(next)));
-            chaosBus.syncPreviewBank(next);
+            bus.syncPreviewBank(next);
             refreshHeaderControls();
             repaint();
         }
@@ -126,14 +136,15 @@ ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
     chaosTrigBtn.setButtonText("TRIG");
     chaosTrigBtn.setWantsKeyboardFocus(false);
     chaosTrigBtn.setTooltip("Audition Chaos sample from START marker");
-    chaosTrigBtn.onClick = [this] { chaosBus.requestManualTrigger(); };
+    chaosTrigBtn.onClick = [this] { activeBus().requestManualTrigger(); };
     addAndMakeVisible(chaosTrigBtn);
 
     chaosLoopBtn.setWantsKeyboardFocus(false);
     chaosLoopBtn.setTooltip("Cycle loop mode (OFF / 1/4 / 1/2 / 1B / 2B)");
     chaosLoopBtn.onClick = [this] {
-        const int next = (chaosBus.loopMode.load(std::memory_order_relaxed) + 1) % 5;
-        chaosBus.loopMode.store(next, std::memory_order_relaxed);
+        auto& bus = activeBus();
+        const int next = (bus.loopMode.load(std::memory_order_relaxed) + 1) % 5;
+        bus.loopMode.store(next, std::memory_order_relaxed);
         refreshHeaderControls();
         repaint();
     };
@@ -143,8 +154,9 @@ ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
     chaosRevBtn.setWantsKeyboardFocus(false);
     chaosRevBtn.setTooltip("Toggle reverse playback");
     chaosRevBtn.onClick = [this] {
-        const bool next = !chaosBus.userReverse.load(std::memory_order_relaxed);
-        chaosBus.userReverse.store(next, std::memory_order_relaxed);
+        auto& bus = activeBus();
+        const bool next = !bus.userReverse.load(std::memory_order_relaxed);
+        bus.userReverse.store(next, std::memory_order_relaxed);
         refreshHeaderControls();
         repaint();
     };
@@ -154,7 +166,7 @@ ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
     chaosStutBtn.setWantsKeyboardFocus(false);
     chaosStutBtn.setTooltip("Hold for 1/16 beat-repeat stutter roll");
     chaosStutBtn.onStateChange = [this] {
-        chaosBus.stutterHeld.store(chaosStutBtn.isDown(), std::memory_order_relaxed);
+        activeBus().stutterHeld.store(chaosStutBtn.isDown(), std::memory_order_relaxed);
     };
     addAndMakeVisible(chaosStutBtn);
 
@@ -242,6 +254,15 @@ void ProHudOverlay::setSelectedChannel(int ch)
     repaint();
 }
 
+void ProHudOverlay::setActiveSampler(int idx)
+{
+    const int clamped = std::clamp(idx, 0, 1);
+    if (clamped == activeSamplerIdx) return;
+    activeSamplerIdx = clamped;
+    refreshHeaderControls();
+    repaint();
+}
+
 void ProHudOverlay::setActiveTab(Tab t)
 {
     if (t == activeTab) return;
@@ -294,6 +315,7 @@ void ProHudOverlay::refreshHeaderControls()
     acidScaleBtn.setVisible(isBass);
 
     // Sampler Pro controls
+    samplerDeckBtn.setVisible(isSampler);
     chaosBankBtn.setVisible(isSampler);
     chaosTrigBtn.setVisible(isSampler);
     chaosLoopBtn.setVisible(isSampler);
@@ -302,13 +324,15 @@ void ProHudOverlay::refreshHeaderControls()
     chaosWavBtn.setVisible(isSampler);
     if (isSampler)
     {
-        const int b = static_cast<int>(apvtsRef.getRawParameterValue(ParamId::CHAOS_BANK)->load());
+        auto& bus = activeBus();
+        samplerDeckBtn.setButtonText(activeSamplerIdx == 1 ? "SMPL B" : "SMPL A");
+        const int b = static_cast<int>(apvtsRef.getRawParameterValue(activeBankId())->load());
         chaosBankBtn.setButtonText(ChaosSampleBus::bankName(b));
-        const int lm = chaosBus.loopMode.load(std::memory_order_relaxed);
+        const int lm = bus.loopMode.load(std::memory_order_relaxed);
         chaosLoopBtn.setButtonText(ChaosSampleBus::loopModeName(lm));
         chaosLoopBtn.setColour(juce::TextButton::buttonColourId,
             lm > 0 ? SpaceColours::neonMagenta.withAlpha(0.75f) : SpaceColours::bg.brighter(0.08f));
-        const bool rev = chaosBus.userReverse.load(std::memory_order_relaxed);
+        const bool rev = bus.userReverse.load(std::memory_order_relaxed);
         chaosRevBtn.setColour(juce::TextButton::buttonColourId,
             rev ? SpaceColours::neonCyan.withAlpha(0.75f) : SpaceColours::bg.brighter(0.08f));
     }
@@ -400,12 +424,13 @@ void ProHudOverlay::resized()
     }
     else if (activeTab == Tab::Sampler)
     {
-        chaosBankBtn.setBounds(x, hdrY, 156, hdrH); x += 162;
-        chaosTrigBtn.setBounds(x, hdrY, 64,  hdrH); x += 70;
-        chaosLoopBtn.setBounds(x, hdrY, 96,  hdrH); x += 102;
-        chaosRevBtn.setBounds (x, hdrY, 60,  hdrH); x += 66;
-        chaosStutBtn.setBounds(x, hdrY, 68,  hdrH); x += 74;
-        chaosWavBtn.setBounds (x, hdrY, 108, hdrH);
+        samplerDeckBtn.setBounds(x, hdrY, 64, hdrH); x += 70;
+        chaosBankBtn.setBounds(x, hdrY, 148, hdrH); x += 154;
+        chaosTrigBtn.setBounds(x, hdrY, 60,  hdrH); x += 66;
+        chaosLoopBtn.setBounds(x, hdrY, 92,  hdrH); x += 98;
+        chaosRevBtn.setBounds (x, hdrY, 56,  hdrH); x += 62;
+        chaosStutBtn.setBounds(x, hdrY, 64,  hdrH); x += 70;
+        chaosWavBtn.setBounds (x, hdrY, 104, hdrH);
 
         gridArea = bounds.reduced(pad, 0).withTop(hdrY + hdrH + 16).withBottom(bounds.getBottom() - 14);
         const int waveH = static_cast<int>(static_cast<float>(gridArea.getHeight()) * 0.72f);
@@ -627,16 +652,17 @@ void ProHudOverlay::paintSamplerPro(juce::Graphics& g)
     const float x0 = wr.getX() + 8.0f;
     const float colW = innerW / static_cast<float>(nPts);
 
+    auto& bus = activeBus();
     for (int i = 0; i < nPts; ++i)
     {
-        const float amp = std::abs(chaosBus.getPreviewSample(i));
+        const float amp = std::abs(bus.getPreviewSample(i));
         const float bh  = std::max(2.0f, amp * halfH * 2.0f);
         const float bx  = x0 + static_cast<float>(i) * colW;
         g.setColour(magCol.withAlpha(0.32f + amp * 0.55f));
         g.fillRect(bx, cy - bh * 0.5f, std::max(2.0f, colW - 1.5f), bh);
     }
 
-    const float startNorm = chaosBus.sliceStartNorm.load(std::memory_order_relaxed);
+    const float startNorm = bus.sliceStartNorm.load(std::memory_order_relaxed);
     const float sx = x0 + startNorm * innerW;
     g.setColour(SpaceColours::neonYellow);
     g.drawVerticalLine(static_cast<int>(sx), wr.getY() + 6.0f, wr.getBottom() - 6.0f);
@@ -644,7 +670,7 @@ void ProHudOverlay::paintSamplerPro(juce::Graphics& g)
     g.drawText("START " + juce::String(static_cast<int>(std::round(startNorm * 100.0f))) + "%",
                static_cast<int>(sx) + 4, chaosWaveRect.getY() + 6, 90, 16, juce::Justification::centredLeft);
 
-    const float ph = chaosBus.getPlayheadNorm();
+    const float ph = bus.getPlayheadNorm();
     if (ph >= 0.0f && ph <= 1.0f)
     {
         const float px = x0 + ph * innerW;
@@ -658,8 +684,8 @@ void ProHudOverlay::paintSamplerPro(juce::Graphics& g)
                chaosWaveRect.getX(), chaosWaveRect.getBottom() - 20, chaosWaveRect.getWidth() - 12, 16,
                juce::Justification::centredRight);
 
-    const int lastStep = chaosBus.getLastStep();
-    const bool gateOpen = chaosBus.isGateOpen();
+    const int lastStep = bus.getLastStep();
+    const bool gateOpen = bus.isGateOpen();
     g.setFont(SpaceArt::silkFont(8.5f, true));
     g.setColour(magCol);
     g.drawText("EUCLIDEAN GATE (16 STEPS)", chaosGateRect.getX(), chaosGateRect.getY() - 16, 220, 14, juce::Justification::centredLeft);
@@ -761,9 +787,9 @@ void ProHudOverlay::applyDragAt(const juce::MouseEvent& e, bool isDown)
         const float innerW = std::max(1.0f, static_cast<float>(chaosWaveRect.getWidth() - 16));
         const float norm = std::clamp((static_cast<float>(e.x) - x0) / innerW, 0.0f, 0.95f);
         if (isDown)
-            chaosBus.triggerFromSlice(norm);
+            activeBus().triggerFromSlice(norm);
         else
-            chaosBus.sliceStartNorm.store(norm, std::memory_order_relaxed);
+            activeBus().sliceStartNorm.store(norm, std::memory_order_relaxed);
         repaint();
         return;
     }
@@ -990,7 +1016,7 @@ void ProHudOverlay::timerCallback()
     }
     else
     {
-        const float ph = chaosBus.getPlayheadNorm();
+        const float ph = activeBus().getPlayheadNorm();
         if (std::abs(ph - lastChaosPlayhead) > 0.002f)
         {
             lastChaosPlayhead = ph;

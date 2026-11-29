@@ -142,6 +142,12 @@ private:
     int64_t lastDrawnFillBar = -2;
     int lastDrawnSyncDiv = -1;
     int lastDrawnChaosBank = -1;
+    int lastDrawnChaosBBank = -1;
+    int activeSamplerDeck = 0; // 0 = SAMPLER A, 1 = SAMPLER B
+    ChaosSampleBus& activeSamplerBus() { return activeSamplerDeck == 1 ? processorRef.chaosBusB : processorRef.chaosBus; }
+    const char* activeSamplerBankId() const { return activeSamplerDeck == 1 ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK; }
+    const char* activeSamplerEnableId() const { return activeSamplerDeck == 1 ? ParamId::CHAOS_B_ENABLE : ParamId::CHAOS_ENABLE; }
+    void setActiveSamplerDeck(int idx);
     float masterMeterL = 0.0f, masterMeterR = 0.0f;
     float masterPeakHoldL = 0.0f, masterPeakHoldR = 0.0f;
     int   masterPeakTicksL = 0, masterPeakTicksR = 0;
