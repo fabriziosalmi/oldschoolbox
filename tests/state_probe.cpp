@@ -23,7 +23,8 @@
 
 static void testBassNoteOffsetsAndPersistence()
 {
-    OldSchoolBoxProcessor procA;
+    auto procAOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& procA = *procAOwner;
 
     // Verify clamp boundaries (-24..+24)
     procA.sequencer.setBassNoteOffset(0, 0, -50);
@@ -44,7 +45,8 @@ static void testBassNoteOffsetsAndPersistence()
     CHECK(stateBlob.getSize() > 0);
 
     // Restore into a fresh processor instance
-    OldSchoolBoxProcessor procB;
+    auto procBOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& procB = *procBOwner;
     procB.setStateInformation(stateBlob.getData(), static_cast<int>(stateBlob.getSize()));
 
     for (int s = 0; s < Sequencer::MAX_STEPS; ++s)
@@ -60,7 +62,8 @@ static void testBassNoteOffsetsAndPersistence()
 
 static void testAuditionAndInternalClock()
 {
-    OldSchoolBoxProcessor proc;
+    auto procOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& proc = *procOwner;
     proc.prepareToPlay(44100.0, 256);
 
     juce::AudioBuffer<float> buf(2, 256);
@@ -105,7 +108,8 @@ static void testAuditionAndInternalClock()
 
 static void testSequencerUndoRedo()
 {
-    OldSchoolBoxProcessor proc;
+    auto procOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& proc = *procOwner;
     const uint64_t origKick = proc.sequencer.getPattern(OsbBus::KICK);
     const int8_t   origNote = proc.sequencer.getBassNoteOffset(1, 2);
 
@@ -141,7 +145,8 @@ static void testSequencerUndoRedo()
 
 static void testResizableEditor()
 {
-    OldSchoolBoxProcessor proc;
+    auto procOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& proc = *procOwner;
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
     CHECK(ed != nullptr);
     CHECK(ed->isResizable());
@@ -155,7 +160,8 @@ static void testResizableEditor()
 
 static void testUiStateSyncOnReload()
 {
-    OldSchoolBoxProcessor procA;
+    auto procAOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& procA = *procAOwner;
     procA.sequencer.mute[0].store(true, std::memory_order_release);
     procA.sequencer.solo[2].store(true, std::memory_order_release);
     procA.sequencer.autoVar[1].store(true, std::memory_order_release);
@@ -165,7 +171,9 @@ static void testUiStateSyncOnReload()
     juce::MemoryBlock blob;
     procA.getStateInformation(blob);
 
-    OldSchoolBoxProcessor procB;
+    auto procBOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+
+    auto& procB = *procBOwner;
     procB.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
 
     // Verify processor state restored
@@ -204,7 +212,8 @@ static void testUiStateSyncOnReload()
 
 static void testFactoryPresetsAndVersionedScenes()
 {
-    OldSchoolBoxProcessor procA;
+    auto procAOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& procA = *procAOwner;
     const auto& presets = FactoryPresets::all();
     CHECK(presets.size() == 5);
 
@@ -239,7 +248,9 @@ static void testFactoryPresetsAndVersionedScenes()
     CHECK(!seqXml->hasAttribute("scene0"));
     CHECK(seqXml->getChildByName("SCENE") != nullptr);
 
-    OldSchoolBoxProcessor procB;
+    auto procBOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+
+    auto& procB = *procBOwner;
     procB.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
     CHECK(procB.scenes[2].patterns[OsbBus::KICK] == 0xCAFEBABE12345678ULL);
     CHECK(procB.scenes[2].bassNoteOffsets[1][7] == -9);
@@ -250,7 +261,8 @@ static void testFactoryPresetsAndVersionedScenes()
 static void testMultiOutAndSampleAccurateMidi()
 {
     // 1. Multi-out buses: Main + 8 aux stereo buses
-    OldSchoolBoxProcessor proc;
+    auto procOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& proc = *procOwner;
     CHECK(proc.getBusCount(false) == 1 + OsbBus::COUNT);
     CHECK(proc.enableAllBuses());
     proc.prepareToPlay(44100.0, 256);
@@ -274,7 +286,8 @@ static void testMultiOutAndSampleAccurateMidi()
     // 2. Sample-accurate MIDI Out: 120 BPM @ 44100 Hz => 16th note = 5512.5 samples;
     //    4/4 kick (every 4 steps) = 22050.0 samples. With blockSize=2048, kick #2 must
     //    land at sample 22050 % 2048 = 1570 (non-zero offset!), NOT 0.
-    OldSchoolBoxProcessor procMidi;
+    auto procMidiOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& procMidi = *procMidiOwner;
     procMidi.prepareToPlay(44100.0, 2048);
     if (auto* p = procMidi.apvts.getParameter(ParamId::MIDI_OUT))
         p->setValueNotifyingHost(1.0f);
@@ -343,7 +356,8 @@ static void testSprint1And3Dsp()
     CHECK(maxLim <= 0.967f);
 
     // 3. AutoMode 64-bar micro-arrangement: bar 15 drops kick steps 12..15
-    OldSchoolBoxProcessor proc;
+    auto procOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& proc = *procOwner;
     proc.sequencer.setPattern(0, 0xFFFFULL);
     Scenes::Snapshot snap;
     Scenes::capture(snap, proc.sequencer);
@@ -382,7 +396,8 @@ static void testChaosSampleBus()
 
 static void testDjLivePerformance()
 {
-    OldSchoolBoxProcessor proc;
+    auto procOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& proc = *procOwner;
     proc.prepareToPlay(44100.0, 256);
 
     // 1. True Polyrhythm: odd step lengths 13 and 11
@@ -453,7 +468,8 @@ static void testMultiSampleRateOddBlocksCorruptXmlAndCpuBudget()
     static constexpr int    kBlocks[4] = { 1, 7, 13, 257 };
     for (double sr : kRates)
     {
-        OldSchoolBoxProcessor proc;
+        auto procOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+        auto& proc = *procOwner;
         proc.prepareToPlay(sr, 512);
         proc.currentBpm.store(160.0f, std::memory_order_relaxed);
         proc.internalPlay.store(true, std::memory_order_release);
@@ -478,7 +494,8 @@ static void testMultiSampleRateOddBlocksCorruptXmlAndCpuBudget()
 
     // 2. Adversarial corrupted XML state (out-of-range activeScene must clamp to [0, 3])
     {
-        OldSchoolBoxProcessor proc;
+        auto procOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+        auto& proc = *procOwner;
         juce::MemoryBlock blob;
         proc.getStateInformation(blob);
         auto xml = juce::AudioProcessor::getXmlFromBinary(blob.getData(), static_cast<int>(blob.getSize()));
@@ -502,7 +519,8 @@ static void testMultiSampleRateOddBlocksCorruptXmlAndCpuBudget()
 
     // 3. Real-time CPU headroom check: 1.0s of 8+1 audio at 44.1 kHz must render well under real-time
     {
-        OldSchoolBoxProcessor proc;
+        auto procOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+        auto& proc = *procOwner;
         proc.prepareToPlay(44100.0, 256);
         proc.currentBpm.store(170.0f, std::memory_order_relaxed);
         proc.internalPlay.store(true, std::memory_order_release);
@@ -566,7 +584,8 @@ int main(int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI init;
     if (argc >= 3 && std::string(argv[1]) == "--render")
     {
-        OldSchoolBoxProcessor proc;
+        auto procOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+        auto& proc = *procOwner;
         proc.prepareToPlay(44100.0, 256);
         const auto& presets = FactoryPresets::all();
         Scenes::apply(presets[1].snapshot, proc.sequencer); // Acid House

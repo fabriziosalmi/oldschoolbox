@@ -1,3 +1,4 @@
+#include <memory>
 // Click probe for on/off toggles (channel mute/unmute, TIGHT, MONO <120, KILL SUB).
 //
 // Method: render two identical processors; flip the toggle in one of them at a
@@ -92,7 +93,8 @@ struct Case
 bool runCase(const Case& c)
 {
     // Pass 1: find a block boundary where the kick is loud (second beat).
-    OldSchoolBoxProcessor probe;
+    auto probeOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+    auto& probe = *probeOwner;
     setupKickOnly(probe, c.kickPan);
     std::vector<float> scanR;
     const auto scan = render(probe, 0, nullptr, &scanR); // scan without pre so a muted kick is still located
@@ -106,7 +108,13 @@ bool runCase(const Case& c)
         if (a > bestAmp) { bestAmp = a; bestBlock = b; }
     }
 
-    OldSchoolBoxProcessor ref, tog;
+    auto refOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+
+    auto& ref = *refOwner;
+
+    auto togOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
+
+    auto& tog = *togOwner;
     setupKickOnly(ref, c.kickPan);
     setupKickOnly(tog, c.kickPan);
     std::vector<float> refR, togR;
