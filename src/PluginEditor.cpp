@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "core/UpdateChecker.h"
 #include "BinaryData.h"
 #include "core/ParamIds.h"
 #include "core/Scenes.h"
@@ -448,6 +449,33 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
             helpButton.getScreenBounds(), nullptr);
     };
     addAndMakeVisible(helpButton);
+
+    updateDownloadUrl = UpdateChecker::kReleasesPageUrl;
+    updateButton.setButtonText(juce::String("v") + ProjectInfo::versionString);
+    updateButton.setTooltip(juce::String("OldSchoolBox v") + ProjectInfo::versionString
+                            + " — click to open Releases (" + UpdateChecker::expectedAssetSubstring() + ")");
+    updateButton.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+    updateButton.setColour(juce::TextButton::textColourOffId, SpaceColours::txtDim());
+    updateButton.onClick = [this] {
+        juce::URL(updateDownloadUrl).launchInDefaultBrowser();
+    };
+    addAndMakeVisible(updateButton);
+
+    {
+        juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
+        UpdateChecker::startCheckAsync(ProjectInfo::versionString, [safeThis](const UpdateChecker::Result& res) {
+            if (safeThis == nullptr || !res.valid || !res.updateAvailable)
+                return;
+            safeThis->updateDownloadUrl = res.downloadUrl;
+            safeThis->updateButton.setButtonText("^ " + res.latestTag);
+            safeThis->updateButton.setTooltip("Update available: " + res.latestTag
+                                              + " — click to download (" + UpdateChecker::expectedAssetSubstring() + ")");
+            const auto col = SpaceColours::themed(SpaceColours::neonYellow);
+            safeThis->updateButton.setColour(juce::TextButton::textColourOffId, col);
+            safeThis->updateButton.setColour(juce::TextButton::buttonColourId, col.withAlpha(0.16f));
+            safeThis->updateButton.repaint();
+        });
+    }
 
     fillButton.setButtonText("FILL");
     fillButton.setTooltip("Fill — 1-bar fill on next bar, then restores pattern (F)");
@@ -933,10 +961,10 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
         drawTopGroupPill(234.0f, 128.0f);  // Export [↓WAV ↓MID]
         drawTopGroupPill(1082.0f, 158.0f); // Auto [AUTO MUT DRF]
 
-        // Center Pillar (432..848 — pixel-exact alignment with Center Core CRT!)
+        // Center Pillar (432..848 — pixel-exact alignment with Center Core CRT; right 62px reserved for version/update badge)
         {
             const auto midR = juce::Rectangle<float>(static_cast<float>(StepGrid::CORE_X), 3.0f,
-                                                     static_cast<float>(StepGrid::CORE_W), 20.0f);
+                                                     static_cast<float>(StepGrid::CORE_W - 62), 20.0f);
             if (activeTopHint.isNotEmpty())
             {
                 g.setColour(th.isLight ? juce::Colour(0xffdfddd6) : juce::Colour(0xff161920));
@@ -1266,6 +1294,7 @@ void OldSchoolBoxView::resized()
     dragWavButton.setBounds (237, 5, 60, 16);
     dragMidiButton.setBounds(299, 5, 60, 16);
     initButton.setBounds    (370, 4, 54, 18);
+    updateButton.setBounds  (StepGrid::CORE_X + StepGrid::CORE_W - 58, 4, 58, 18);
 
     // Right Pillar (852..1280): MIDI + Theme + Viz + Auto Group
     midiOutButton.setBounds (856, 4, 62, 18);

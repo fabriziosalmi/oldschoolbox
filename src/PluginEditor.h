@@ -112,6 +112,8 @@ private:
     juce::TextButton undoButton;
     juce::TextButton redoButton;
     juce::TextButton helpButton;
+    juce::TextButton updateButton;
+    juce::String     updateDownloadUrl;
     juce::TextButton fillButton;
     juce::TextButton syncButton;
     juce::TextButton initButton;
