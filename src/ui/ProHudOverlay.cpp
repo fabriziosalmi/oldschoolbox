@@ -366,11 +366,11 @@ void ProHudOverlay::resized()
         const int availH = std::max(160, totalH - 18);
         if (isBass)
         {
-            const int stepH = static_cast<int>(availH * 0.19f);
-            const int velH  = static_cast<int>(availH * 0.19f);
-            const int probH = static_cast<int>(availH * 0.15f);
-            const int micH  = static_cast<int>(availH * 0.16f);
-            const int noteH = static_cast<int>(availH * 0.10f);
+            const int stepH = static_cast<int>(static_cast<float>(availH) * 0.19f);
+            const int velH  = static_cast<int>(static_cast<float>(availH) * 0.19f);
+            const int probH = static_cast<int>(static_cast<float>(availH) * 0.15f);
+            const int micH  = static_cast<int>(static_cast<float>(availH) * 0.16f);
+            const int noteH = static_cast<int>(static_cast<float>(availH) * 0.10f);
             const int flagH = std::max(14, (availH - stepH - velH - probH - micH - noteH - 28) / 4);
 
             stepRowRect    = { gridArea.getX(), curY, gridArea.getWidth(), stepH }; curY += stepH + 6;
@@ -385,9 +385,9 @@ void ProHudOverlay::resized()
         }
         else
         {
-            const int stepH = static_cast<int>(availH * 0.25f);
-            const int velH  = static_cast<int>(availH * 0.25f);
-            const int probH = static_cast<int>(availH * 0.23f);
+            const int stepH = static_cast<int>(static_cast<float>(availH) * 0.25f);
+            const int velH  = static_cast<int>(static_cast<float>(availH) * 0.25f);
+            const int probH = static_cast<int>(static_cast<float>(availH) * 0.23f);
             const int micH  = std::max(40, availH - stepH - velH - probH - 24);
 
             stepRowRect  = { gridArea.getX(), curY, gridArea.getWidth(), stepH }; curY += stepH + 8;
@@ -408,7 +408,7 @@ void ProHudOverlay::resized()
         chaosWavBtn.setBounds (x, hdrY, 108, hdrH);
 
         gridArea = bounds.reduced(pad, 0).withTop(hdrY + hdrH + 16).withBottom(bounds.getBottom() - 14);
-        const int waveH = static_cast<int>(gridArea.getHeight() * 0.72f);
+        const int waveH = static_cast<int>(static_cast<float>(gridArea.getHeight()) * 0.72f);
         chaosWaveRect = { gridArea.getX(), gridArea.getY(), gridArea.getWidth(), waveH };
         chaosXyRect   = {};
         chaosGateRect = { gridArea.getX(), chaosWaveRect.getBottom() + 18, gridArea.getWidth(),
@@ -433,8 +433,8 @@ juce::Rectangle<int> ProHudOverlay::stepColRect(int step, const juce::Rectangle<
     const int barIdx = step / 16;
     const int usableW = w - 3 * kGroupGap;
     const float colW = static_cast<float>(usableW) / 64.0f;
-    const int sx = x0 + static_cast<int>(std::floor(step * colW)) + barIdx * kGroupGap;
-    const int nx = x0 + static_cast<int>(std::floor((step + 1) * colW)) + barIdx * kGroupGap;
+    const int sx = x0 + static_cast<int>(std::floor(static_cast<float>(step) * colW)) + barIdx * kGroupGap;
+    const int nx = x0 + static_cast<int>(std::floor(static_cast<float>(step + 1) * colW)) + barIdx * kGroupGap;
     return { sx, row.getY(), std::max(2, nx - sx - 1), row.getHeight() };
 }
 
@@ -549,7 +549,7 @@ void ProHudOverlay::paintSeqPro(juce::Graphics& g)
             g.setColour(th.panelBg.withAlpha(0.65f));
             g.fillRect(r);
             const float norm = static_cast<float>(sequencer.getVelocity(selectedChannel, s)) / 127.0f;
-            const int h = std::max(1, static_cast<int>(std::round(norm * r.getHeight())));
+            const int h = std::max(1, static_cast<int>(std::round(norm * static_cast<float>(r.getHeight()))));
             g.setColour(SpaceColours::neonCyan.withAlpha((on ? 0.85f : 0.25f) * dimAlpha));
             g.fillRect(r.withTop(r.getBottom() - h));
         }
@@ -559,7 +559,7 @@ void ProHudOverlay::paintSeqPro(juce::Graphics& g)
             g.setColour(th.panelBg.withAlpha(0.65f));
             g.fillRect(r);
             const float norm = static_cast<float>(sequencer.getProbability(selectedChannel, s)) / 100.0f;
-            const int h = std::max(1, static_cast<int>(std::round(norm * r.getHeight())));
+            const int h = std::max(1, static_cast<int>(std::round(norm * static_cast<float>(r.getHeight()))));
             g.setColour(SpaceColours::neonYellow.withAlpha((on ? 0.82f : 0.22f) * dimAlpha));
             g.fillRect(r.withTop(r.getBottom() - h));
         }
@@ -574,7 +574,7 @@ void ProHudOverlay::paintSeqPro(juce::Graphics& g)
             {
                 const float norm = static_cast<float>(mt) / 50.0f;
                 const int halfH = r.getHeight() / 2;
-                const int h = std::max(2, static_cast<int>(std::round(std::abs(norm) * halfH)));
+                const int h = std::max(2, static_cast<int>(std::round(std::abs(norm) * static_cast<float>(halfH))));
                 const auto bar = (mt > 0)
                     ? juce::Rectangle<int>(r.getX(), cy - h, r.getWidth(), h)
                     : juce::Rectangle<int>(r.getX(), cy, r.getWidth(), h);

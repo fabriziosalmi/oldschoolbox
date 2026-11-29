@@ -753,6 +753,19 @@ public:
             drawSubtleBevel(r);
             return;
         }
+        if (text == "HI" || text == "MID" || text == "LOW")
+        {
+            const bool killed = toggled;
+            const auto col = killed ? SpaceColours::neonRed : SpaceColours::themed(SpaceColours::neonGreen);
+            g.setColour(killed ? col.withAlpha(0.85f) : (hover ? keyHoverBg : keyOffBg));
+            g.fillRoundedRectangle(r, 2.5f);
+            g.setColour(col.withAlpha(killed ? 0.95f : 0.45f));
+            g.drawRoundedRectangle(r, 2.5f, killed ? 1.1f : 0.8f);
+            // Status LED dot on the left of the band label (green = band ON, dark = KILLED)
+            g.setColour(killed ? juce::Colour(0xff3a0e12) : SpaceColours::themed(SpaceColours::neonGreen));
+            g.fillEllipse(r.getX() + 3.5f, r.getCentreY() - 2.2f, 4.4f, 4.4f);
+            return;
+        }
 
         // MIDI OUT hardware rectangular key with integrated LED + 5-pin DIN vector icon!
         if (text == "MIDI")

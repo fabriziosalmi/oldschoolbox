@@ -355,7 +355,7 @@ public:
         float mid = hp2State;
 
         // 3. Resonant Megaphone / Radio Bandpass (~1.6 kHz..2.8 kHz) — memoized when grit is unchanged
-        if (grit != cachedGrit)
+        if (std::abs(grit - cachedGrit) > 1.0e-7f)
         {
             cachedGrit = grit;
             const float bpFreq = 1600.0f + grit * 1400.0f;

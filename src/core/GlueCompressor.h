@@ -23,7 +23,7 @@ public:
     void setAmount(float a)
     {
         const float clamped = std::clamp(a, 0.0f, 1.0f);
-        if (clamped == amount)
+        if (std::abs(clamped - amount) <= 1.0e-7f)
             return;
         amount = clamped;
         updateCoeffs();

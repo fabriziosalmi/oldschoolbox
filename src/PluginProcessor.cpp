@@ -383,7 +383,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         {
             vSm += paramSmoothAlpha * (targetVol - vSm);
             pSm += paramSmoothAlpha * (targetPan - pSm);
-            if (pSm != cIn)
+            if (std::abs(pSm - cIn) > 1.0e-7f)
             {
                 cIn = pSm;
                 cR  = fastSin(pSm * Dsp::HALF_PI_F);
@@ -584,7 +584,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         for (int i = 0; i < blockSize; ++i)
         {
             smReverbMix += paramSmoothAlpha * (reverbMix - smReverbMix);
-            if (smReverbMix != cachedRevMix)
+            if (std::abs(smReverbMix - cachedRevMix) > 1.0e-7f)
             {
                 cachedRevMix = smReverbMix;
                 const float clamped = std::clamp(smReverbMix, 0.0f, 1.0f);
@@ -694,7 +694,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             const float amt = std::abs(smDjFilter);
             if (amt > 0.008f)
             {
-                if (!cachedDjValid || smDjFilter != cachedDjVal)
+                if (!cachedDjValid || std::abs(smDjFilter - cachedDjVal) > 1.0e-7f)
                 {
                     cachedDjValid = true;
                     cachedDjVal   = smDjFilter;
