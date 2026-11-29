@@ -23,6 +23,14 @@ All mappings are saved automatically inside your DAW project/preset state and wo
 | `7 BASS 1 303` | **Ch 1** | Melodic Notes (`C1..C4`) |
 | `8 BASS 2 303` | **Ch 2** | Melodic Notes (`C1..C4`) |
 
+## Performance Control (MIDI Channel 16)
+Send Note-On messages on **MIDI Channel 16** from a pad controller or DAW clip:
+- **Notes `36..43`** (`C1..G1`): Toggle **Mute** on Channels `1..8`
+- **Notes `44..51`** (`G#1..D#2`): Toggle **Solo** on Channels `1..8`
+- **Notes `52..55`** (`E2..G2`): Queue **Scene A..D**
+- **Note `56`** (`G#2`): Toggle **FILL**
+- **Note `57`** (`A2`): Toggle **Play / Stop**
+
 ## Ableton Live Installation
 1. Copy `daw-templates/ableton-live/UserConfiguration.txt` into:
    - **macOS**: `~/Music/Ableton/User Library/Remote Scripts/OldSchoolBox/UserConfiguration.txt`

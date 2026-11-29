@@ -131,6 +131,7 @@ private:
     juce::TextButton tightButton;
     juce::TextButton autoButton;
     std::unique_ptr<DjKnob> autoMutKnob, autoDriftKnob;
+    std::unique_ptr<juce::FileChooser> ioChooser;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> midiOutAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> tightAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoAttachment;

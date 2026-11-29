@@ -157,7 +157,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     voiceBank.consumeUiTriggers();
     midiLearn.processIncomingMidi(midi);
     TransportSync::EventQueue subBlockEvents;
-    MidiRouter::process(midi, voiceBank, &subBlockEvents, buffer.getNumSamples());
+    MidiRouter::process(midi, voiceBank, &subBlockEvents, buffer.getNumSamples(), &sequencer, &internalPlay);
 
     const float swing = apvts.getRawParameterValue(ParamId::SWING)->load();
     const bool  midiOut = apvts.getRawParameterValue(ParamId::MIDI_OUT)->load() > 0.5f;
