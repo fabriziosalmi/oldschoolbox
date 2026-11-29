@@ -101,9 +101,11 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> spiralDriveAttachment;
     juce::TextButton monoSubButton;
     juce::TextButton killSubButton;
+    juce::TextButton isoLowButton, isoMidButton, isoHighButton;
     juce::TextButton themeButton;
     juce::TextButton vizButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoSubAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> isoLowAtt, isoMidAtt, isoHighAtt;
 
     // Live performance controls
     std::array<juce::TextButton, Scenes::COUNT> sceneButtons;

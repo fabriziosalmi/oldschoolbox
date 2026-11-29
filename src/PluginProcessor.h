@@ -17,6 +17,7 @@
 #include "core/ChaosSampleBus.h"
 #include "core/SpiralFx.h"
 #include "core/BeatLfo.h"
+#include "core/BandIsolator.h"
 #include "core/MidiLearn.h"
 #include "Sequencer.h"
 
@@ -90,6 +91,7 @@ public:
     ChaosSampleBus  chaosBus;
     SpiralFx        spiralFx;
     BeatLfoBank     beatLfo;
+    BandIsolator    bandIsolator;
     bool            autoPrevEnabled = false;
     std::atomic<bool> dubThrowHeld { false };
     std::atomic<bool> killSubHeld  { false };

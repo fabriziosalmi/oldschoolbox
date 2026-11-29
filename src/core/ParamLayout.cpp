@@ -161,6 +161,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     layout.add(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamId::MONO_SUB, 1 }, "Mono <120Hz", true));
     addF(ParamId::DJ_FILTER, "DJ Wash Filter", -1.f, 1.f, 0.005f, 0.0f);
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::ISO_KILL_LOW,  1 }, "Kill Low",  false));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::ISO_KILL_MID,  1 }, "Kill Mid",  false));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::ISO_KILL_HIGH, 1 }, "Kill High", false));
     addF(ParamId::MASTER_VOL, "Master Volume", 0.f, 1.25f, 0.005f, 1.0f);
 
     return layout;
