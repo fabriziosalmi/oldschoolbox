@@ -804,11 +804,10 @@ juce::Rectangle<int> StepGrid::bpmBoxRect() const
 juce::Rectangle<float> StepGrid::stripFlipLfoRect(int ch) const
 {
     const auto sr = stripRect(ch);
-    const bool rightCol = (ch >= 4);
-    const int knobAreaX = rightCol ? (sr.getX() + 8) : (sr.getX() + 86);
-    const int knobAreaW = sr.getWidth() - 94;
-    if (ch == 0 || ch == 6 || ch == 7) // 3 setup knobs (left 3/4) + compact LFO card (right 1/4)
-        return { static_cast<float>(knobAreaX + knobAreaW - 116), static_cast<float>(sr.getY() + 36), 114.0f, 80.0f };
+    const int knobAreaX = sr.getX() + 86;
+    const int knobAreaW = sr.getWidth() - 92;
+    if (ch == 0 || ch == 6 || ch == 7) // 3 setup knobs (left) + compact LFO card (right, 12px gap)
+        return { static_cast<float>(knobAreaX + knobAreaW - 116), static_cast<float>(sr.getY() + 36), 110.0f, 80.0f };
     if (ch == 2) // HATS: full-width spacious LFO card
         return { static_cast<float>(knobAreaX + 8), static_cast<float>(sr.getY() + 38), static_cast<float>(knobAreaW - 16), 76.0f };
     // SNARE / TOM / PERC1 / PERC2: 1 PAN knob (left) + spacious LFO card (right)
