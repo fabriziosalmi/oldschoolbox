@@ -76,12 +76,13 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
                    std::atomic<bool>& hostPlaying, VisualState& visState,
                    OutputAnalyzer& analyzer, SequencerUndo& undo,
                    ChaosSampleBus& chaosBus,
+                   Chaosillator& xy,
                    BeatLfoBank& lfoBank,
                    MidiLearnManager* midiLearn)
     : sequencer(seq), voiceBank(voices), apvtsRef(apvts), bpmRef(bpm),
       internalPlayRef(internalPlay), hostPlayingRef(hostPlaying),
       visualState(visState), analyzerRef(analyzer), undoRef(undo),
-      chaosBusRef(chaosBus), lfoBankRef(lfoBank), midiLearnRef(midiLearn)
+      chaosBusRef(chaosBus), chaosillatorRef(xy), lfoBankRef(lfoBank), midiLearnRef(midiLearn)
 {
     noiseTile = SpaceArt::makeNoiseTile(128);
 
@@ -300,7 +301,7 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     tabSeqBtn.onClick = [this] { setCoreScreen(CoreScreen::Seq); };
     addAndMakeVisible(tabSeqBtn);
 
-    tabMatrixBtn.setButtonText("MATRIX");
+    tabMatrixBtn.setButtonText("MATRX");
     tabMatrixBtn.setTooltip("8x16 All-Tracks Matrix Overview");
     tabMatrixBtn.onClick = [this] { setCoreScreen(CoreScreen::Matrix); };
     addAndMakeVisible(tabMatrixBtn);
@@ -315,11 +316,16 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     tabLfoBtn.onClick = [this] { setCoreScreen(CoreScreen::Lfo); };
     addAndMakeVisible(tabLfoBtn);
 
-    tabChaosBtn.setButtonText("CHAOS");
+    tabChaosBtn.setButtonText("SMPL");
     tabChaosBtn.setComponentID("tabChaos");
-    tabChaosBtn.setTooltip("Centered Chaos Sample Bus (Waveform, Sampler Meter, 5 Knobs, WAV Drop)");
-    tabChaosBtn.onClick = [this] { setCoreScreen(CoreScreen::Chaos); };
+    tabChaosBtn.setTooltip("Sampler Bus (Waveform, Sampler Meter, Controls, WAV Drop)");
+    tabChaosBtn.onClick = [this] { setCoreScreen(CoreScreen::Sampler); };
     addAndMakeVisible(tabChaosBtn);
+
+    tabChaosXyBtn.setButtonText("CHAOS");
+    tabChaosXyBtn.setTooltip("Compact Chaosillator X-Y Live FX Pad (per channel, group or MASTER)");
+    tabChaosXyBtn.onClick = [this] { setCoreScreen(CoreScreen::ChaosXy); };
+    addAndMakeVisible(tabChaosXyBtn);
 
     tabScopeBtn.setButtonText("SCOPE");
     tabScopeBtn.setTooltip("Full-Screen CRT Oscilloscope & 8-Band Space Invaders Spectrum");
@@ -333,6 +339,54 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
         if (onOpenProHud) onOpenProHud();
     };
     addAndMakeVisible(proHudBtn);
+
+    xyTargetBtn.setWantsKeyboardFocus(false);
+    xyTargetBtn.setTooltip("Chaosillator routing target (Click: Next | Shift+Click: Pick)");
+    xyTargetBtn.onClick = [this] {
+        if (juce::ModifierKeys::getCurrentModifiers().isShiftDown())
+        {
+            juce::PopupMenu m;
+            for (int t = 0; t < Chaosillator::TargetCount; ++t)
+                m.addItem(t + 1, Chaosillator::targetName(t), true,
+                          chaosillatorRef.target.load(std::memory_order_relaxed) == t);
+            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&xyTargetBtn),
+                [this](int r) {
+                    if (r > 0)
+                    {
+                        chaosillatorRef.target.store(r - 1, std::memory_order_relaxed);
+                        xyTargetBtn.setButtonText("TGT: " + juce::String(Chaosillator::targetName(r - 1)));
+                        repaint();
+                    }
+                });
+            return;
+        }
+        const int next = (chaosillatorRef.target.load(std::memory_order_relaxed) + 1) % Chaosillator::TargetCount;
+        chaosillatorRef.target.store(next, std::memory_order_relaxed);
+        xyTargetBtn.setButtonText("TGT: " + juce::String(Chaosillator::targetName(next)));
+        repaint();
+    };
+    addChildComponent(xyTargetBtn);
+
+    xyModeBtn.setWantsKeyboardFocus(false);
+    xyModeBtn.setTooltip("Chaosillator X-Y FX Mode (FILT / DUB / CRUSH / GATE)");
+    xyModeBtn.onClick = [this] {
+        const int next = (chaosillatorRef.mode.load(std::memory_order_relaxed) + 1) % Chaosillator::ModeCount;
+        chaosillatorRef.mode.store(next, std::memory_order_relaxed);
+        xyModeBtn.setButtonText(Chaosillator::modeName(next));
+        repaint();
+    };
+    addChildComponent(xyModeBtn);
+
+    xyHoldBtn.setButtonText("HOLD");
+    xyHoldBtn.setWantsKeyboardFocus(false);
+    xyHoldBtn.setTooltip("Latch Chaosillator X-Y pad position on release");
+    xyHoldBtn.onClick = [this] {
+        const bool next = !chaosillatorRef.hold.load(std::memory_order_relaxed);
+        chaosillatorRef.hold.store(next, std::memory_order_relaxed);
+        xyHoldBtn.setToggleState(next, juce::dontSendNotification);
+        repaint();
+    };
+    addChildComponent(xyHoldBtn);
 
     // ── Core Page, Copy/Paste, Acid, and Quick VAR/RND/CLR ──
     corePrevPageBtn.setButtonText("<");
@@ -507,7 +561,8 @@ void StepGrid::setCoreScreen(CoreScreen s)
     tabMatrixBtn.setToggleState(s == CoreScreen::Matrix, juce::dontSendNotification);
     tabMixBtn.setToggleState(s == CoreScreen::Mix, juce::dontSendNotification);
     tabLfoBtn.setToggleState(s == CoreScreen::Lfo, juce::dontSendNotification);
-    tabChaosBtn.setToggleState(s == CoreScreen::Chaos, juce::dontSendNotification);
+    tabChaosBtn.setToggleState(s == CoreScreen::Sampler, juce::dontSendNotification);
+    tabChaosXyBtn.setToggleState(s == CoreScreen::ChaosXy, juce::dontSendNotification);
     tabScopeBtn.setToggleState(s == CoreScreen::Scope, juce::dontSendNotification);
     resized();
     if (onCoreScreenChanged)
@@ -842,20 +897,36 @@ void StepGrid::resized()
     swingKnob->setBounds(CORE_X + 51, 136, 26, 26);
     playButton.setBounds(CORE_X + 88, 134, 46, 28);
 
-    // ── 6-Page Screen Selector Tabs (SEQ | MATRIX | MIX | LFO | CHAOS | SCOPE) ──
+    // ── 7-Page Screen Selector Tabs (SEQ | MATRX | MIX | LFO | SMPL | CHAOS | SCOPE) + PRO ──
     const int barY = 179;
-    tabSeqBtn.setBounds   (CORE_X + 10,  barY, 34, 20);
-    tabMatrixBtn.setBounds(CORE_X + 46,  barY, 46, 20);
-    tabMixBtn.setBounds   (CORE_X + 94,  barY, 32, 20);
-    tabLfoBtn.setBounds   (CORE_X + 128, barY, 32, 20);
-    tabChaosBtn.setBounds (CORE_X + 162, barY, 44, 20);
-    tabScopeBtn.setBounds (CORE_X + 208, barY, 42, 20);
-    proHudBtn.setBounds   (CORE_X + 255, barY, 38, 20);
+    tabSeqBtn.setBounds     (CORE_X + 8,   barY, 30, 20);
+    tabMatrixBtn.setBounds  (CORE_X + 40,  barY, 40, 20);
+    tabMixBtn.setBounds     (CORE_X + 82,  barY, 28, 20);
+    tabLfoBtn.setBounds     (CORE_X + 112, barY, 28, 20);
+    tabChaosBtn.setBounds   (CORE_X + 142, barY, 38, 20);
+    tabChaosXyBtn.setBounds (CORE_X + 182, barY, 44, 20);
+    tabScopeBtn.setBounds   (CORE_X + 228, barY, 38, 20);
+    proHudBtn.setBounds     (CORE_X + 268, barY, 28, 20);
 
     coreCopyBtn.setBounds    (CORE_X + 298, barY, 22, 20);
     corePasteBtn.setBounds   (CORE_X + 322, barY, 22, 20);
     corePrevPageBtn.setBounds(CORE_X + 350, barY, 20, 20);
     coreNextPageBtn.setBounds(CORE_X + 388, barY, 20, 20);
+
+    const bool showXy = (coreScreen == CoreScreen::ChaosXy);
+    xyTargetBtn.setVisible(showXy);
+    xyModeBtn.setVisible(showXy);
+    xyHoldBtn.setVisible(showXy);
+    if (showXy)
+    {
+        const auto scr = mainScreenRect();
+        xyTargetBtn.setButtonText("TGT: " + juce::String(Chaosillator::targetName(chaosillatorRef.target.load(std::memory_order_relaxed))));
+        xyModeBtn.setButtonText(Chaosillator::modeName(chaosillatorRef.mode.load(std::memory_order_relaxed)));
+        xyHoldBtn.setToggleState(chaosillatorRef.hold.load(std::memory_order_relaxed), juce::dontSendNotification);
+        xyTargetBtn.setBounds(scr.getX() + 14,  scr.getY() + 28, 138, 22);
+        xyModeBtn.setBounds  (scr.getX() + 158, scr.getY() + 28, 86,  22);
+        xyHoldBtn.setBounds  (scr.getRight() - 80, scr.getY() + 28, 66, 22);
+    }
 
     // ── Screen-Specific Interactive Controls inside mainScreenRect ──
     const auto scr = mainScreenRect();
@@ -1652,8 +1723,9 @@ void StepGrid::paintMainScreen(juce::Graphics& g)
     const auto accent = (coreScreen == CoreScreen::Matrix) ? SpaceColours::themed(SpaceColours::neonCyan)
                       : (coreScreen == CoreScreen::Mix)    ? SpaceColours::themed(SpaceColours::neonYellow)
                       : (coreScreen == CoreScreen::Lfo)    ? SpaceColours::themed(SpaceColours::neonPurple)
-                      : (coreScreen == CoreScreen::Chaos)  ? SpaceColours::themed(SpaceColours::neonMagenta)
-                      : (coreScreen == CoreScreen::Scope)  ? SpaceColours::themed(SpaceColours::neonGreen)
+                      : (coreScreen == CoreScreen::Sampler) ? SpaceColours::themed(SpaceColours::neonMagenta)
+                      : (coreScreen == CoreScreen::ChaosXy) ? SpaceColours::themed(SpaceColours::neonPurple)
+                      : (coreScreen == CoreScreen::Scope)   ? SpaceColours::themed(SpaceColours::neonGreen)
                                                            : SpaceColours::channelColor(selectedChannel);
     const auto& th = SpaceColours::theme();
     SpaceArt::drawCrtBezel(g, oled, accent, true, 6.0f, th.crtCenter, th.crtScanAlpha);
@@ -1675,8 +1747,9 @@ void StepGrid::paintMainScreen(juce::Graphics& g)
         case CoreScreen::Matrix: paintMatrixScreen(g, oled); break;
         case CoreScreen::Mix:    paintMixScreen(g, oled);    break;
         case CoreScreen::Lfo:    paintLfoScreen(g, oled);    break;
-        case CoreScreen::Chaos:  paintChaosScreen(g, oled);  break;
-        case CoreScreen::Scope:  paintScopeScreen(g, oled);  break;
+        case CoreScreen::Sampler: paintChaosScreen(g, oled);   break;
+        case CoreScreen::ChaosXy: paintChaosXyScreen(g, oled); break;
+        case CoreScreen::Scope:   paintScopeScreen(g, oled);   break;
     }
 
     // Subtle OLED curved-glass corner vignette for extra realism
@@ -2169,6 +2242,57 @@ void StepGrid::paintLfoScreen(juce::Graphics& g, juce::Rectangle<float> oled)
                static_cast<int>(oled.getWidth() - 16), 14, juce::Justification::centred);
 }
 
+void StepGrid::paintChaosXyScreen(juce::Graphics& g, juce::Rectangle<float> oled)
+{
+    const bool liveOn = chaosillatorRef.isLiveActive();
+    const auto xyCol  = liveOn ? SpaceColours::neonCyan : SpaceColours::themed(SpaceColours::neonPurple);
+
+    g.setFont(SpaceArt::monoFont(10.5f, true));
+    g.setColour(xyCol);
+    g.drawText("CHAOS // X-Y LIVE PAD",
+               static_cast<int>(oled.getX() + 8), static_cast<int>(oled.getY() + 6),
+               static_cast<int>(oled.getWidth() - 16), 16, juce::Justification::centred);
+
+    const auto padR = oled.reduced(14.0f, 0.0f).withTop(oled.getY() + 58.0f).withBottom(oled.getBottom() - 12.0f);
+    g.setColour(juce::Colour(0xff08090c));
+    g.fillRoundedRectangle(padR, 5.0f);
+    g.setColour(xyCol.withAlpha(liveOn ? 0.85f : 0.45f));
+    g.drawRoundedRectangle(padR, 5.0f, liveOn ? 1.5f : 1.0f);
+
+    g.setColour(xyCol.withAlpha(0.14f));
+    for (int i = 1; i < 4; ++i)
+    {
+        const float gx = padR.getX() + padR.getWidth()  * (static_cast<float>(i) * 0.25f);
+        const float gy = padR.getY() + padR.getHeight() * (static_cast<float>(i) * 0.25f);
+        g.drawVerticalLine(static_cast<int>(gx), padR.getY() + 4.0f, padR.getBottom() - 4.0f);
+        g.drawHorizontalLine(static_cast<int>(gy), padR.getX() + 4.0f, padR.getRight() - 4.0f);
+    }
+
+    const float px = chaosillatorRef.padX.load(std::memory_order_relaxed);
+    const float py = chaosillatorRef.padY.load(std::memory_order_relaxed);
+    const float cx = padR.getX() + 8.0f + px * (padR.getWidth() - 16.0f);
+    const float cy = padR.getBottom() - 8.0f - py * (padR.getHeight() - 16.0f);
+
+    if (liveOn)
+    {
+        g.setColour(xyCol.withAlpha(0.24f));
+        g.fillEllipse(cx - 18.0f, cy - 18.0f, 36.0f, 36.0f);
+    }
+    g.setColour(xyCol.withAlpha(0.45f));
+    g.drawHorizontalLine(static_cast<int>(cy), padR.getX() + 4.0f, padR.getRight() - 4.0f);
+    g.drawVerticalLine(static_cast<int>(cx), padR.getY() + 4.0f, padR.getBottom() - 4.0f);
+    g.setColour(liveOn ? juce::Colours::white : xyCol);
+    g.fillEllipse(cx - 5.5f, cy - 5.5f, 11.0f, 11.0f);
+
+    g.setFont(SpaceArt::monoFont(8.5f, false));
+    g.setColour(SpaceColours::txtDim());
+    g.drawText("X:" + juce::String(static_cast<int>(std::round(px * 100.0f)))
+               + "% Y:" + juce::String(static_cast<int>(std::round(py * 100.0f))) + "%"
+               + (liveOn ? " [LIVE]" : " [DRAG PAD]"),
+               static_cast<int>(padR.getX() + 8), static_cast<int>(padR.getBottom() - 18),
+               static_cast<int>(padR.getWidth() - 16), 14, juce::Justification::centredRight);
+}
+
 void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 {
     const auto magCol = SpaceColours::themed(SpaceColours::neonMagenta);
@@ -2176,7 +2300,7 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 
     g.setFont(SpaceArt::monoFont(10.5f, true));
     g.setColour(magCol);
-    g.drawText("CHAOS // UNDERGROUND SAMPLE BUS",
+    g.drawText("SAMPLER // UNDERGROUND SAMPLE BUS",
                static_cast<int>(oled.getX() + 8), static_cast<int>(oled.getY() + 8),
                static_cast<int>(oled.getWidth() - 16), 16, juce::Justification::centred);
 
@@ -2625,7 +2749,7 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
             repaint();
         }
     }
-    else if (coreScreen == CoreScreen::Chaos)
+    else if (coreScreen == CoreScreen::Sampler)
     {
         // Click-to-Slice anywhere on the expanded 146px OLED waveform!
         const auto waveR = juce::Rectangle<float>(oled.getX() + 14.0f, oled.getY() + 60.0f, oled.getWidth() - 50.0f, 146.0f);
@@ -2633,6 +2757,20 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
         {
             const float normX = std::clamp((ex - (waveR.getX() + 5.0f)) / std::max(1.0f, waveR.getWidth() - 10.0f), 0.0f, 0.95f);
             chaosBusRef.triggerFromSlice(normX);
+            repaint();
+        }
+    }
+    else if (coreScreen == CoreScreen::ChaosXy)
+    {
+        const auto padR = oled.reduced(14.0f, 0.0f).withTop(oled.getY() + 58.0f).withBottom(oled.getBottom() - 12.0f);
+        if (padR.contains(ex, ey))
+        {
+            xyDragging = true;
+            const float nx = std::clamp((ex - (padR.getX() + 8.0f)) / std::max(1.0f, padR.getWidth() - 16.0f), 0.0f, 1.0f);
+            const float ny = std::clamp(1.0f - (ey - (padR.getY() + 8.0f)) / std::max(1.0f, padR.getHeight() - 16.0f), 0.0f, 1.0f);
+            chaosillatorRef.padX.store(nx, std::memory_order_relaxed);
+            chaosillatorRef.padY.store(ny, std::memory_order_relaxed);
+            chaosillatorRef.engaged.store(true, std::memory_order_relaxed);
             repaint();
         }
     }
@@ -2644,6 +2782,17 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
 
 void StepGrid::mouseDrag(const juce::MouseEvent& e)
 {
+    if (xyDragging && coreScreen == CoreScreen::ChaosXy)
+    {
+        const auto padR = mainScreenRect().toFloat().reduced(14.0f, 0.0f).withTop(mainScreenRect().toFloat().getY() + 58.0f).withBottom(mainScreenRect().toFloat().getBottom() - 12.0f);
+        const float nx = std::clamp((static_cast<float>(e.x) - (padR.getX() + 8.0f)) / std::max(1.0f, padR.getWidth() - 16.0f), 0.0f, 1.0f);
+        const float ny = std::clamp(1.0f - (static_cast<float>(e.y) - (padR.getY() + 8.0f)) / std::max(1.0f, padR.getHeight() - 16.0f), 0.0f, 1.0f);
+        chaosillatorRef.padX.store(nx, std::memory_order_relaxed);
+        chaosillatorRef.padY.store(ny, std::memory_order_relaxed);
+        repaint();
+        return;
+    }
+
     if (dragMode == DragMode::BpmDrag)
     {
         const float delta = static_cast<float>(dragStartY - e.y) * (e.mods.isShiftDown() ? 0.25f : 0.5f);
@@ -2750,6 +2899,12 @@ void StepGrid::mouseDrag(const juce::MouseEvent& e)
 
 void StepGrid::mouseUp(const juce::MouseEvent&)
 {
+    if (xyDragging)
+    {
+        xyDragging = false;
+        chaosillatorRef.engaged.store(false, std::memory_order_relaxed);
+        repaint();
+    }
     dragMode = DragMode::None;
     dragCh = -1;
     dragStep = -1;

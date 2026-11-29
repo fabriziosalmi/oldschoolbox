@@ -9,6 +9,7 @@
 #include "../core/SequencerUndo.h"
 #include "../core/MidiLearn.h"
 #include "../core/ChaosSampleBus.h"
+#include "../core/Chaosillator.h"
 #include "../core/BeatLfo.h"
 #include "../core/ChannelPatternPresets.h"
 #include "ParamPanel.h"
@@ -19,13 +20,14 @@ class StepGrid : public juce::Component,
                  public juce::Timer
 {
 public:
-    enum class CoreScreen { Seq = 0, Matrix = 1, Mix = 2, Lfo = 3, Chaos = 4, Scope = 5 };
+    enum class CoreScreen { Seq = 0, Matrix = 1, Mix = 2, Lfo = 3, Sampler = 4, ChaosXy = 5, Scope = 6 };
 
     StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueTreeState& apvts,
              std::atomic<float>& bpm, std::atomic<bool>& internalPlay,
              std::atomic<bool>& hostPlaying, VisualState& visState,
              OutputAnalyzer& analyzer, SequencerUndo& undo,
              ChaosSampleBus& chaosBus,
+             Chaosillator& xy,
              BeatLfoBank& lfoBank,
              MidiLearnManager* midiLearn = nullptr);
     ~StepGrid() override;
@@ -85,6 +87,7 @@ private:
     OutputAnalyzer& analyzerRef;
     SequencerUndo& undoRef;
     ChaosSampleBus& chaosBusRef;
+    Chaosillator& chaosillatorRef;
     BeatLfoBank& lfoBankRef;
     MidiLearnManager* midiLearnRef = nullptr;
 
@@ -92,9 +95,11 @@ private:
     int        selectedChannel = 0;
     CoreScreen coreScreen      = CoreScreen::Seq;
 
-    // Core Screen Tabs (SEQ | MATRIX | MIX | LFO | CHAOS | SCOPE) + PRO + Page + Copy/Paste + Acid
-    juce::TextButton tabSeqBtn, tabMatrixBtn, tabMixBtn, tabLfoBtn, tabChaosBtn, tabScopeBtn;
+    // Core Screen Tabs (SEQ | MATRX | MIX | LFO | SMPL | CHAOS | SCOPE) + PRO + Page + Copy/Paste + Acid
+    juce::TextButton tabSeqBtn, tabMatrixBtn, tabMixBtn, tabLfoBtn, tabChaosBtn, tabChaosXyBtn, tabScopeBtn;
     juce::TextButton proHudBtn;
+    juce::TextButton xyTargetBtn, xyModeBtn, xyHoldBtn;
+    bool xyDragging = false;
     juce::TextButton hubVarBtn, hubRndBtn, hubClrBtn;
     juce::TextButton corePrevPageBtn, coreNextPageBtn;
     juce::TextButton coreCopyBtn, corePasteBtn;
@@ -176,6 +181,7 @@ private:
     void paintMixScreen(juce::Graphics& g, juce::Rectangle<float> oled);
     void paintLfoScreen(juce::Graphics& g, juce::Rectangle<float> oled);
     void paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled);
+    void paintChaosXyScreen(juce::Graphics& g, juce::Rectangle<float> oled);
     void paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled);
 
     void updateLenButton(int ch);
