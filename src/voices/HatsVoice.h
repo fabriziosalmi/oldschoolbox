@@ -38,8 +38,8 @@ public:
         durationSamples  = static_cast<int>(sampleRate * params.decay * 4.0);
         samplesRemaining = durationSamples;
         for (auto& p : phases) p = 0.0f;
-        noiseGen.reset(77777);
-        hpState = 0.0f;
+        noiseGen.reset(77777u ^ (++hitCounter * 2654435761u));
+        hpState = hpState2 = 0.0f;
         noiseHpState = noiseLpState = 0.0f;
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
@@ -68,7 +68,9 @@ public:
         // are skipped — the old hard `phase < PI` squares aliased badly
         // (tone=1.0 put the top partial at ~52kHz, folding garbage into the
         // audible band).
-        const double baseHz = 6000.0 + params.tone * 8000.0;
+        // Keep all 6 inharmonic square partials below Nyquist even at tone=1.0
+        // (5.4 kHz * 3.732 = 20.15 kHz), while tone also opens the 2-pole HP cutoff.
+        const double baseHz = 2800.0 + params.tone * 2600.0;
         static constexpr double ratios[6] = { 1.0, 1.483, 1.932, 2.546, 2.985, 3.732 };
         static constexpr float  gains[6]  = { 0.14f, 0.12f, 0.10f, 0.09f, 0.08f, 0.07f };
         const float nyq = static_cast<float>(sampleRate) * 0.5f;
@@ -100,10 +102,14 @@ public:
         noiseLpState += noiseLpAlpha * (hp - noiseLpState);
         float n = noiseLpState * (1.0f - params.body * 0.4f) * envState * (0.60f + 0.40f * vel);
 
-        // Mix through resonant HP @ 4kHz
+        // Mix through 2-pole (12 dB/oct) tone-tracked HP
+        const float dynHpAlpha = 1.0f - static_cast<float>(
+            std::exp(-Dsp::TWO_PI * (2600.0 + params.tone * 4400.0) / sampleRate));
         float mix = metallic + n;
-        hpState += hpAlpha * (mix - hpState);
-        float out = (mix - hpState) * 0.7f;
+        hpState += dynHpAlpha * (mix - hpState);
+        float hp1 = mix - hpState;
+        hpState2 += hpAlpha * (hp1 - hpState2);
+        float out = (hp1 - hpState2) * 0.78f;
 
         // Soft saturation, with 0.8x for headroom (hats spike on transients)
         out = fastTanh(out * 1.4f) * 0.80f;
@@ -127,12 +133,13 @@ private:
     int      samplesRemaining = 0, durationSamples = 0;
     float    phases[6] = {};          // normalised [0,1) for polyBLEP
     float    vel = 1.0f;
-    float    hpState = 0.0f, hpAlpha = 0.5f;
+    float    hpState = 0.0f, hpState2 = 0.0f, hpAlpha = 0.5f;
     float    noiseHpState = 0.0f, noiseHpAlpha = 0.1f;
     float    noiseLpState = 0.0f, noiseLpAlpha = 0.1f;
     float    envCoeff = 0.999f, envState = 1.0f;
     float    ringCoeff = 0.999f, ringState = 1.0f;
     NoiseGen noiseGen { 77777 };
+    uint32_t hitCounter = 0;
     int      attackSamples = 22, attackCounter = 22;
     float    declickCoeff = 0.985f, declickTail = 0.0f, lastOut = 0.0f;
 };

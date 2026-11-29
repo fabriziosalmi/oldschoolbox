@@ -45,12 +45,14 @@ public:
     {
         sampleRate = std::max(8000.0, sr);
         hpAlpha  = static_cast<float>(std::exp(-Dsp::TWO_PI * 400.0 / sampleRate));
+        outLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 13500.0 / sampleRate));
         dcAlpha  = static_cast<float>(std::exp(-Dsp::TWO_PI * 20.0  / sampleRate));
         gateAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.004 * sampleRate)));
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sampleRate)));
         declickTail = lastRawSample = 0.0f;
         hp1State = hp1Prev = hp2State = hp2Prev = 0.0f;
         bpLp = bpBp = 0.0f;
+        outLpState = 0.0f;
         dcPrev = dcOut = 0.0f;
         srHold = 0.0f;
         srCounter = 0;
@@ -327,6 +329,14 @@ public:
         float s = (*activeBuf)[static_cast<size_t>(idx0)] * (1.0f - frac)
                 + (*activeBuf)[static_cast<size_t>(idx1)] * frac;
 
+        // 1.3 ms one-shot end-of-buffer fade-out (prevents pop on non-zero-crossing WAV tails)
+        if (loopMode.load(std::memory_order_relaxed) == 0)
+        {
+            const double distToEnd = reversePlay ? playPos : (static_cast<double>(len - 1) - playPos);
+            if (distToEnd < 64.0)
+                s *= static_cast<float>(std::max(0.0, distToEnd) / 64.0);
+        }
+
         // 1.8 ms retrigger / STUT micro-declicker (eliminates slice-jump clicks!)
         if (std::abs(declickTail) > 1.0e-5f)
         {
@@ -367,9 +377,11 @@ public:
         bpLp += cachedBpG * bpBp;
         s = mid * (1.0f - grit * 0.55f) + bpBp * (0.45f + grit * 0.65f);
 
-        // 4. Console overdrive + DC blocker
+        // 4. Console overdrive + analog 13.5 kHz LP + DC blocker
         const float drv = 1.0f + grit * 4.5f;
         s = fastTanh(s * drv) / (1.0f + grit * 0.55f);
+        outLpState += outLpAlpha * (s - outLpState);
+        s = outLpState;
         dcOut = (s - dcPrev) + dcAlpha * dcOut;
         dcPrev = s;
         s = dcOut;
@@ -578,6 +590,7 @@ private:
 
     float hpAlpha = 0.94f, hp1State = 0.0f, hp1Prev = 0.0f, hp2State = 0.0f, hp2Prev = 0.0f;
     float bpLp = 0.0f, bpBp = 0.0f;
+    float outLpAlpha = 0.7f, outLpState = 0.0f;
     float dcAlpha = 0.997f, dcPrev = 0.0f, dcOut = 0.0f;
     float srHold = 0.0f;
     int   srCounter = 0;
