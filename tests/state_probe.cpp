@@ -13,6 +13,7 @@
 #include "core/FactoryPresets.h"
 #include "core/LoopExporter.h"
 #include "core/ParamIds.h"
+#include "core/UpdateChecker.h"
 
 #define CHECK(cond) do { \
     if (!(cond)) { \
@@ -579,6 +580,41 @@ static void testBassRenderIsReproducibleAcrossInstances()
     std::printf("PASS: bass render bit-identical across instances (peak=%.3f maxDiff=%g)\n", peak, maxDiff);
 }
 
+static void testUpdateCheckerParsing()
+{
+    CHECK(UpdateChecker::isNewerVersion("v0.7.5", "0.7.4"));
+    CHECK(UpdateChecker::isNewerVersion("v0.10.0", "0.7.4"));
+    CHECK(UpdateChecker::isNewerVersion("1.0.0", "0.9.9"));
+    CHECK(!UpdateChecker::isNewerVersion("v0.7.4", "0.7.4"));
+    CHECK(!UpdateChecker::isNewerVersion("v0.7.3", "0.7.4"));
+    CHECK(!UpdateChecker::isNewerVersion("invalid", "0.7.4"));
+    CHECK(UpdateChecker::expectedAssetSubstring().isNotEmpty());
+
+    const juce::String mockJson = R"({
+        "tag_name": "v0.7.5",
+        "html_url": "https://github.com/fabriziosalmi/oldschoolbox/releases/tag/v0.7.5",
+        "assets": [
+            { "name": "OldSchoolBox-v0.7.5-macOS-universal.zip", "browser_download_url": "https://dl/mac.zip" },
+            { "name": "OldSchoolBox-v0.7.5-Windows-x64.zip", "browser_download_url": "https://dl/win64.zip" },
+            { "name": "OldSchoolBox-v0.7.5-Windows-ARM64.zip", "browser_download_url": "https://dl/winarm.zip" },
+            { "name": "OldSchoolBox-v0.7.5-Linux-x86_64.tar.gz", "browser_download_url": "https://dl/lin64.tar.gz" },
+            { "name": "OldSchoolBox-v0.7.5-Linux-arm64.tar.gz", "browser_download_url": "https://dl/linarm.tar.gz" }
+        ]
+    })";
+
+    const auto rWin = UpdateChecker::parseReleaseJson(mockJson, "0.7.4", "Windows-ARM64");
+    CHECK(rWin.valid && rWin.updateAvailable && rWin.latestTag == "v0.7.5" && rWin.downloadUrl == "https://dl/winarm.zip");
+
+    const auto rMac = UpdateChecker::parseReleaseJson(mockJson, "0.7.5", "macOS-universal");
+    CHECK(rMac.valid && !rMac.updateAvailable && rMac.downloadUrl == "https://dl/mac.zip");
+
+    const auto rFallback = UpdateChecker::parseReleaseJson(mockJson, "0.7.4", "NonExistentArch");
+    CHECK(rFallback.valid && rFallback.updateAvailable
+          && rFallback.downloadUrl == "https://github.com/fabriziosalmi/oldschoolbox/releases/tag/v0.7.5");
+
+    std::printf("PASS: UpdateChecker semver + per-arch asset matching\n");
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -640,5 +676,6 @@ int main(int argc, char** argv)
     testChaosSampleBus();
     testDjLivePerformance();
     testMultiSampleRateOddBlocksCorruptXmlAndCpuBudget();
+    testUpdateCheckerParsing();
     return 0;
 }
