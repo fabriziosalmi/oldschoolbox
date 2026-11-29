@@ -75,7 +75,7 @@ public:
     static int preferredHeight() { return TOTAL_H; }
 
     // Exposed so OldSchoolBoxView can overlay Chaos controls inside the CHAOS screen cleanly
-    juce::Rectangle<int> mainScreenRect() const { return { CORE_X + 10, 206, CORE_W - 20, 344 }; }
+    juce::Rectangle<int> mainScreenRect() const { return { CORE_X + 10, 260, CORE_W - 20, 294 }; }
     void refreshThemeColors();
 
 private:

@@ -164,6 +164,7 @@ static void testUiStateSyncOnReload()
     auto procAOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
     auto& procA = *procAOwner;
     procA.sequencer.mute[0].store(true, std::memory_order_release);
+    procA.sequencer.solo[0].store(false, std::memory_order_release);
     procA.sequencer.solo[2].store(true, std::memory_order_release);
     procA.sequencer.autoVar[1].store(true, std::memory_order_release);
     procA.sequencer.humanize[3].store(true, std::memory_order_release);
@@ -552,7 +553,11 @@ static void testBassRenderIsReproducibleAcrossInstances()
         spacers.emplace_back(new char[out.empty() ? 4096 : 77777]);
         auto proc = std::make_unique<OldSchoolBoxProcessor>();
         proc->prepareToPlay(44100.0, 256);
-        for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch) proc->sequencer.setPattern(ch, 0);
+        for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+        {
+            proc->sequencer.setPattern(ch, 0);
+            proc->sequencer.solo[static_cast<size_t>(ch)].store(false, std::memory_order_relaxed);
+        }
         proc->sequencer.setPattern(OsbBus::BASS1, 0xAAAA);
         proc->sequencer.setPattern(OsbBus::BASS2, 0xB6DB);
         proc->currentBpm.store(140.0f);
