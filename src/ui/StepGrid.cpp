@@ -210,15 +210,36 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
         panKnobs[idx(ch)] = std::move(pKnob);
     }
 
-    // Synced mirror HATS PAN knob for the 4x2 MIX console (stays 1:1 with Strip 3 via APVTS)
+    // Dedicated mirror PAN & secondary knobs for the MIX console (stay 1:1 via APVTS without stealing Face B strip knobs)
+    for (int ch = 0; ch < NUM_CH; ++ch)
     {
-        const juce::String hatsPanId = ParamId::pan(2);
-        mixHatsPanKnob = std::make_unique<DjKnob>(hatsPanId, &apvts, midiLearnRef, "HATS PAN");
-        mixHatsPanKnob->setBipolar(true);
-        mixHatsPanKnob->setTooltip("HATS Pan (synced 1:1 with Strip 3 | double-click: centre)");
-        mixHatsPanKnob->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::channelColor(2).withMultipliedSaturation(0.75f));
-        mixHatsPanAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, hatsPanId, *mixHatsPanKnob);
-        addAndMakeVisible(*mixHatsPanKnob);
+        const juce::String pId = ParamId::pan(ch);
+        auto mk = std::make_unique<DjKnob>(pId, &apvts, midiLearnRef, juce::String(kChannelShort[ch]) + " PAN");
+        mk->setBipolar(true);
+        mk->setTooltip(juce::String(kChannelTitles[ch]) + " Pan (synced 1:1 | double-click: centre)");
+        mk->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::channelColor(ch).withMultipliedSaturation(0.75f));
+        mixPanAttachments[idx(ch)] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, pId, *mk);
+        addAndMakeVisible(*mk);
+        mixPanKnobs[idx(ch)] = std::move(mk);
+    }
+    {
+        static const char* kSecIds[6] = {
+            ParamId::KICK_PITCHENV, ParamId::KICK_SUB,
+            ParamId::BASS1_ACCENT,  ParamId::SC_BASS1,
+            ParamId::BASS2_ACCENT,  ParamId::SC_BASS2
+        };
+        static const char* kSecNames[6] = {
+            "KICK P-ENV", "KICK SUB", "BASS1 ACCENT", "BASS1 SC", "BASS2 ACCENT", "BASS2 SC"
+        };
+        static const int kSecCh[6] = { 0, 0, 6, 6, 7, 7 };
+        for (int i = 0; i < 6; ++i)
+        {
+            auto sk = std::make_unique<DjKnob>(kSecIds[i], &apvts, midiLearnRef, kSecNames[i]);
+            sk->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::channelColor(kSecCh[i]));
+            mixSecAttachments[static_cast<size_t>(i)] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, kSecIds[i], *sk);
+            addAndMakeVisible(*sk);
+            mixSecKnobs[static_cast<size_t>(i)] = std::move(sk);
+        }
     }
 
     // Per-channel synth parameters (4 primary on strip; secondary in MIX screen)
@@ -276,7 +297,14 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
             if (auto* kn = channelParams[idx(ch)].entries[static_cast<size_t>(k)].knob.get())
                 kn->getProperties().set("knobStyle", kStyle);
     }
-    if (mixHatsPanKnob) mixHatsPanKnob->getProperties().set("knobStyle", "909");
+    for (int ch = 0; ch < NUM_CH; ++ch)
+    {
+        const char* kStyle = (ch < 4) ? "909" : (ch < 6) ? "fm" : "303";
+        if (mixPanKnobs[idx(ch)]) mixPanKnobs[idx(ch)]->getProperties().set("knobStyle", kStyle);
+    }
+    static const char* kSecStyle[6] = { "909", "909", "303", "303", "303", "303" };
+    for (int i = 0; i < 6; ++i)
+        if (mixSecKnobs[static_cast<size_t>(i)]) mixSecKnobs[static_cast<size_t>(i)]->getProperties().set("knobStyle", kSecStyle[i]);
 
     // ── Transport PLAY/STOP & SWING ──
     playButton.setButtonText("PLAY");
@@ -630,8 +658,13 @@ void StepGrid::refreshThemeColors()
             if (auto* kn = channelParams[idx(ch)].entries[static_cast<size_t>(k)].knob.get())
                 kn->setColour(juce::Slider::rotarySliderFillColourId, col);
     }
-    if (mixHatsPanKnob)
-        mixHatsPanKnob->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::channelColor(2).withMultipliedSaturation(0.75f));
+    for (int ch = 0; ch < NUM_CH; ++ch)
+        if (mixPanKnobs[idx(ch)])
+            mixPanKnobs[idx(ch)]->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::channelColor(ch).withMultipliedSaturation(0.75f));
+    static const int kSecCh[6] = { 0, 0, 6, 6, 7, 7 };
+    for (int i = 0; i < 6; ++i)
+        if (mixSecKnobs[static_cast<size_t>(i)])
+            mixSecKnobs[static_cast<size_t>(i)]->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::channelColor(kSecCh[i]));
     if (swingKnob)
         swingKnob->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::theme().masterAccent);
     rebuildStaticBackdrop();
@@ -804,11 +837,10 @@ juce::Rectangle<int> StepGrid::bpmBoxRect() const
 juce::Rectangle<float> StepGrid::stripFlipLfoRect(int ch) const
 {
     const auto sr = stripRect(ch);
-    const bool rightCol = (ch >= 4);
-    const int knobAreaX = rightCol ? (sr.getX() + 8) : (sr.getX() + 86);
-    const int knobAreaW = sr.getWidth() - 94;
-    if (ch == 0 || ch == 6 || ch == 7) // 3 setup knobs (left 3/4) + compact LFO card (right 1/4)
-        return { static_cast<float>(knobAreaX + knobAreaW - 116), static_cast<float>(sr.getY() + 36), 114.0f, 80.0f };
+    const int knobAreaX = sr.getX() + 86;
+    const int knobAreaW = sr.getWidth() - 92;
+    if (ch == 0 || ch == 6 || ch == 7) // 3 setup knobs (left) + compact LFO card (right, 12px gap)
+        return { static_cast<float>(knobAreaX + knobAreaW - 116), static_cast<float>(sr.getY() + 36), 110.0f, 80.0f };
     if (ch == 2) // HATS: full-width spacious LFO card
         return { static_cast<float>(knobAreaX + 8), static_cast<float>(sr.getY() + 38), static_cast<float>(knobAreaW - 16), 76.0f };
     // SNARE / TOM / PERC1 / PERC2: 1 PAN knob (left) + spacious LFO card (right)
@@ -833,7 +865,10 @@ void StepGrid::resized()
         for (int k = 0; k < channelParams[idx(ch)].count; ++k)
             channelParams[idx(ch)].entries[static_cast<size_t>(k)].knob->setVisible(false);
     }
-    if (mixHatsPanKnob) mixHatsPanKnob->setVisible(false);
+    for (int ch = 0; ch < NUM_CH; ++ch)
+        if (mixPanKnobs[idx(ch)]) mixPanKnobs[idx(ch)]->setVisible(false);
+    for (int i = 0; i < 6; ++i)
+        if (mixSecKnobs[static_cast<size_t>(i)]) mixSecKnobs[static_cast<size_t>(i)]->setVisible(false);
 
     // ── 8 Uniform Left-to-Right Channel Strips: 30px Header + [Meter + Fader + M/S] -> [4 Knobs] ──
     for (int ch = 0; ch < NUM_CH; ++ch)
@@ -962,42 +997,33 @@ void StepGrid::resized()
         hubClrBtn.setBounds   (scr.getRight() - 56,   fy, 44, 20);
     }
 
-    // ── MIX Screen Knobs (Secondary voice params + symmetric 4x2 PAN 1..8 Console) ──
+    // ── MIX Screen Knobs (dedicated mirror knobs — never steal Face B strip knobs) ──
     if (coreScreen == CoreScreen::Mix)
     {
         const int mx = scr.getX() + 14;
         const int mw = scr.getWidth() - 28;
-        DjKnob* secKnobs[6] = {
-            channelParams[0].entries[4].knob.get(), // KICK P-ENV
-            channelParams[0].entries[5].knob.get(), // KICK SUB
-            channelParams[6].entries[4].knob.get(), // BASS1 ACCENT
-            channelParams[6].entries[5].knob.get(), // BASS1 SC
-            channelParams[7].entries[4].knob.get(), // BASS2 ACCENT
-            channelParams[7].entries[5].knob.get()  // BASS2 SC
-        };
         const float p1 = static_cast<float>(mw) / 6.0f;
         for (int i = 0; i < 6; ++i)
         {
-            if (secKnobs[i])
+            if (auto* sk = mixSecKnobs[static_cast<size_t>(i)].get())
             {
-                const int kx = mx + static_cast<int>(std::round((static_cast<float>(i) + 0.5f) * p1)) - 22;
-                secKnobs[i]->setBounds(kx, scr.getY() + 56, 44, 44);
-                secKnobs[i]->setVisible(true);
+                const int kx = mx + static_cast<int>(std::round((static_cast<float>(i) + 0.5f) * p1)) - 21;
+                sk->setBounds(kx, scr.getY() + 42, 42, 42);
+                sk->setVisible(true);
             }
         }
 
-        // Complete symmetric 4x2 Pan Console (all 8 channels, HATS synced with Strip 3!)
+        // Complete symmetric 4x2 Pan Console (all 8 channels)
         const float rowPitch = static_cast<float>(mw) / 4.0f;
         for (int ch = 0; ch < NUM_CH; ++ch)
         {
             const int row = ch / 4;
             const int col = ch % 4;
-            const int kx = mx + static_cast<int>(std::round((static_cast<float>(col) + 0.5f) * rowPitch)) - 23;
-            const int ky = scr.getY() + (row == 0 ? 156 : 250);
-            DjKnob* pk = (ch == 2) ? mixHatsPanKnob.get() : panKnobs[idx(ch)].get();
-            if (pk)
+            const int kx = mx + static_cast<int>(std::round((static_cast<float>(col) + 0.5f) * rowPitch)) - 21;
+            const int ky = scr.getY() + (row == 0 ? 126 : 196);
+            if (auto* pk = mixPanKnobs[idx(ch)].get())
             {
-                pk->setBounds(kx, ky, 46, 46);
+                pk->setBounds(kx, ky, 42, 42);
                 pk->setVisible(true);
             }
         }
@@ -1257,12 +1283,12 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
                 if (sl.knob)
                 {
                     const auto kb = sl.knob->getBounds();
-                    const auto lblR = juce::Rectangle<int>(kb.getX() - 10, kb.getBottom() + 4, kb.getWidth() + 20, 13);
+                    const auto lblR = juce::Rectangle<int>(kb.getX() - 10, kb.getBottom() + 4, kb.getWidth() + 20, 14);
                     if (sl.knob->isShowingValue())
-                        SpaceArt::drawValueWithUnit(g, sl.knob->getCompactValueText(), lblR, 8.5f, SpaceColours::txtBright());
+                        SpaceArt::drawValueWithUnit(g, sl.knob->getCompactValueText(), lblR, 9.5f, SpaceColours::txtBright());
                     else
                     {
-                        g.setFont(SpaceArt::silkFont(9.0f, true));
+                        g.setFont(SpaceArt::silkFont(10.0f, true));
                         g.setColour(muted ? SpaceColours::txtDim() : SpaceColours::txtMid());
                         g.drawText(sl.label, lblR, juce::Justification::centred);
                     }
@@ -1275,12 +1301,12 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
             auto drawSetupLbl = [&](DjKnob* k, const char* lbl) {
                 if (!k || !k->isVisible()) return;
                 const auto kb = k->getBounds();
-                const auto lblR = juce::Rectangle<int>(kb.getX() - 8, kb.getBottom() + 4, kb.getWidth() + 16, 13);
+                const auto lblR = juce::Rectangle<int>(kb.getX() - 8, kb.getBottom() + 4, kb.getWidth() + 16, 14);
                 if (k->isShowingValue())
-                    SpaceArt::drawValueWithUnit(g, k->getCompactValueText(), lblR, 8.2f, juce::Colours::white);
+                    SpaceArt::drawValueWithUnit(g, k->getCompactValueText(), lblR, 9.2f, juce::Colours::white);
                 else
                 {
-                    g.setFont(SpaceArt::silkFont(8.0f, true));
+                    g.setFont(SpaceArt::silkFont(9.0f, true));
                     g.setColour(SpaceColours::textMid);
                     g.drawText(lbl, lblR, juce::Justification::centred);
                 }
@@ -2133,44 +2159,36 @@ void StepGrid::paintMixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     g.setFont(SpaceArt::monoFont(10.0f, true));
     g.setColour(yCol);
     g.drawText("VOICE EXTENDED  &  STEREO PAN CONSOLE",
-               static_cast<int>(oled.getX() + 8), static_cast<int>(oled.getY() + 8),
-               static_cast<int>(oled.getWidth() - 16), 16, juce::Justification::centred);
+               static_cast<int>(oled.getX() + 8), static_cast<int>(oled.getY() + 6),
+               static_cast<int>(oled.getWidth() - 16), 15, juce::Justification::centred);
 
     g.setFont(SpaceArt::monoFont(8.5f, true));
     g.setColour(SpaceColours::textMid);
-    g.drawText("KICK & BASS 303 SECONDARY", static_cast<int>(oled.getX() + 14), static_cast<int>(oled.getY() + 34), 220, 14, juce::Justification::centredLeft);
+    g.drawText("KICK & BASS 303 SECONDARY", static_cast<int>(oled.getX() + 14), static_cast<int>(oled.getY() + 26), 220, 14, juce::Justification::centredLeft);
 
     static const char* secLabels[6] = { "K-PENV", "K-SUB", "B1-ACC", "B1-SC", "B2-ACC", "B2-SC" };
-    DjKnob* secKnobs[6] = {
-        channelParams[0].entries[4].knob.get(),
-        channelParams[0].entries[5].knob.get(),
-        channelParams[6].entries[4].knob.get(),
-        channelParams[6].entries[5].knob.get(),
-        channelParams[7].entries[4].knob.get(),
-        channelParams[7].entries[5].knob.get()
-    };
     g.setFont(SpaceArt::monoFont(8.0f, true));
     for (int i = 0; i < 6; ++i)
     {
-        if (secKnobs[i])
+        if (auto* sk = mixSecKnobs[static_cast<size_t>(i)].get())
         {
-            const auto kb = secKnobs[i]->getBounds();
+            const auto kb = sk->getBounds();
             g.setColour(SpaceColours::textBright.withAlpha(0.88f));
             g.drawText(secLabels[i], kb.getX() - 8, kb.getBottom() + 3, kb.getWidth() + 16, 12, juce::Justification::centred);
         }
     }
 
     g.setColour(yCol.withAlpha(0.22f));
-    g.drawHorizontalLine(static_cast<int>(oled.getY() + 126.0f), oled.getX() + 12.0f, oled.getRight() - 12.0f);
+    g.drawHorizontalLine(static_cast<int>(oled.getY() + 104.0f), oled.getX() + 12.0f, oled.getRight() - 12.0f);
 
     g.setFont(SpaceArt::monoFont(8.5f, true));
     g.setColour(SpaceColours::textMid);
-    g.drawText("STEREO PAN CONSOLE", static_cast<int>(oled.getX() + 14), static_cast<int>(oled.getY() + 134), 240, 14, juce::Justification::centredLeft);
+    g.drawText("STEREO PAN CONSOLE", static_cast<int>(oled.getX() + 14), static_cast<int>(oled.getY() + 110), 240, 14, juce::Justification::centredLeft);
 
     // Complete 4x2 Pan grid (all 8 channels) with flanking L / R micro-labels
     for (int ch = 0; ch < NUM_CH; ++ch)
     {
-        DjKnob* pk = (ch == 2) ? mixHatsPanKnob.get() : panKnobs[idx(ch)].get();
+        DjKnob* pk = mixPanKnobs[idx(ch)].get();
         if (!pk) continue;
         const auto kb = pk->getBounds();
 
@@ -2181,12 +2199,12 @@ void StepGrid::paintMixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         g.drawText("R", kb.getRight() + 1, kb.getBottom() - 15, 11, 12, juce::Justification::centredLeft);
 
         // Channel Pan label (or In-Place live value)
-        const auto lblR = juce::Rectangle<int>(kb.getX() - 14, kb.getBottom() + 4, kb.getWidth() + 28, 13);
+        const auto lblR = juce::Rectangle<int>(kb.getX() - 14, kb.getBottom() + 4, kb.getWidth() + 28, 14);
         if (pk->isShowingValue())
-            SpaceArt::drawValueWithUnit(g, pk->getCompactValueText(), lblR, 8.2f, juce::Colours::white);
+            SpaceArt::drawValueWithUnit(g, pk->getCompactValueText(), lblR, 9.2f, juce::Colours::white);
         else
         {
-            g.setFont(SpaceArt::silkFont(8.0f, true));
+            g.setFont(SpaceArt::silkFont(9.0f, true));
             g.setColour(SpaceColours::channelColor(ch));
             g.drawText(juce::String(kChannelShort[ch]) + " PAN", lblR, juce::Justification::centred);
         }

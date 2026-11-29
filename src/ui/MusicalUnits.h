@@ -105,35 +105,59 @@ namespace MusicalUnits
         return juce::String(val, 2);
     }
 
-    // Compact value+unit formatter for in-place knob labels (e.g. "55 Hz", "320 ms", "+4.2 dB", "C")
+    // Compact value+unit formatter for in-place knob labels (rounded, no long decimals)
     inline juce::String formatCompact(const juce::String& paramId, double val)
     {
         if (paramId == ParamId::KICK_TUNE)
         {
             const double hz = (val > 20.0) ? val : (35.0 + val * 65.0);
-            return juce::String(hz, 0) + " Hz";
+            return juce::String(static_cast<int>(std::round(hz))) + " Hz";
         }
         if (paramId == ParamId::SNARE_TUNE || paramId == ParamId::TOM_TUNE
             || paramId == ParamId::PERC1_TUNE || paramId == ParamId::PERC2_TUNE)
         {
             const double hz = (val > 20.0) ? val : (60.0 + val * 340.0);
-            return juce::String(hz, 0) + " Hz";
+            return juce::String(static_cast<int>(std::round(hz))) + " Hz";
+        }
+        if (paramId == ParamId::BASS1_CUTOFF || paramId == ParamId::BASS2_CUTOFF)
+        {
+            const double hz = (val > 20.0) ? val : (40.0 * std::pow(200.0, std::clamp(val, 0.0, 1.0)));
+            if (hz >= 10000.0) return juce::String(static_cast<int>(std::round(hz / 1000.0))) + " kHz";
+            if (hz >= 1000.0)  return juce::String(hz / 1000.0, 1) + " kHz";
+            return juce::String(static_cast<int>(std::round(hz))) + " Hz";
         }
         if (paramId == ParamId::MASTER_DRIVE)
-            return "+" + juce::String(std::clamp(val, 0.0, 1.0) * 18.0, 1) + " dB";
+            return "+" + juce::String(static_cast<int>(std::round(std::clamp(val, 0.0, 1.0) * 18.0))) + " dB";
+        if (paramId == ParamId::KICK_DRIVE || paramId == ParamId::PERC1_DRIVE)
+            return "+" + juce::String(static_cast<int>(std::round(std::clamp(val, 0.0, 1.0) * 15.0))) + " dB";
+        if (paramId == ParamId::MASTER_VOL)
+        {
+            if (val <= 0.001) return "-inf";
+            const int db = static_cast<int>(std::round(20.0 * std::log10(val)));
+            return (db > 0 ? "+" : "") + juce::String(db) + " dB";
+        }
+        if (paramId.startsWith("vol_") || paramId == ParamId::CHAOS_VOL || paramId == ParamId::CHAOS_B_VOL)
+        {
+            if (val <= 0.001) return "-inf";
+            const int db = static_cast<int>(std::round(20.0 * std::log10(val / 0.8)));
+            return (db > 0 ? "+" : "") + juce::String(db) + " dB";
+        }
         if (paramId == ParamId::DJ_FILTER)
         {
             const double a = std::abs(val);
             if (a < 0.015) return "BYP";
-            if (val < 0.0)
-            {
-                const double fc = 18000.0 * std::pow(160.0 / 18000.0, a);
-                return (fc >= 1000.0 ? juce::String(fc / 1000.0, 1) + " k" : juce::String(fc, 0) + " Hz");
-            }
-            const double fc = 35.0 * std::pow(215.0, a);
-            return (fc >= 1000.0 ? juce::String(fc / 1000.0, 1) + " k" : juce::String(fc, 0) + " Hz");
+            const double fc = (val < 0.0)
+                ? 18000.0 * std::pow(160.0 / 18000.0, a)
+                : 35.0 * std::pow(215.0, a);
+            if (fc >= 10000.0) return juce::String(static_cast<int>(std::round(fc / 1000.0))) + "k";
+            if (fc >= 1000.0)  return juce::String(fc / 1000.0, 1) + "k";
+            return juce::String(static_cast<int>(std::round(fc))) + " Hz";
         }
-        return format(paramId, val);
+        if (paramId.contains("decay") || paramId == ParamId::DELAY_TIME || paramId.startsWith("pan_"))
+            return format(paramId, val);
+        if (val >= 0.0 && val <= 1.0)
+            return juce::String(static_cast<int>(std::round(val * 100.0))) + "%";
+        return juce::String(static_cast<int>(std::round(val)));
     }
 
     // Shared HUD notification hook (UI thread only) so hovering/dragging any DjKnob

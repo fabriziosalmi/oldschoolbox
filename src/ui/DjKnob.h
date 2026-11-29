@@ -55,7 +55,7 @@ public:
     {
         if (paramId.isNotEmpty())
             return MusicalUnits::formatCompact(paramId, getValue());
-        return juce::String(getValue(), 2);
+        return juce::String(static_cast<int>(std::round(getValue())));
     }
 
     void setGhostNormalized(float norm01)

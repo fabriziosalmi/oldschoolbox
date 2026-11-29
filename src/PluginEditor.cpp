@@ -15,14 +15,14 @@ namespace
 class HelpCheatsheet : public juce::Component
 {
 public:
-    HelpCheatsheet() { setSize(420, 310); }
+    HelpCheatsheet() { setSize(500, 368); }
 
     void paint(juce::Graphics& g) override
     {
         g.fillAll(SpaceColours::bg.brighter(0.05f));
         g.setColour(SpaceColours::neonGreen);
-        g.setFont(SpaceArt::monoFont(11.5f, true));
-        g.drawText("OLDSCHOOLBOX MKII — DJ & LIVE GESTURES", 10, 8, getWidth() - 20, 18,
+        g.setFont(SpaceArt::monoFont(13.0f, true));
+        g.drawText("OLDSCHOOLBOX MKII // DJ & LIVE GESTURES", 12, 10, getWidth() - 24, 20,
                    juce::Justification::centredLeft);
 
         static const char* rows[][2] = {
@@ -39,19 +39,20 @@ public:
             { "QWERTY 1-8 / Space / F",   "Quantized Mute 1-8 / Play / Fill" },
             { "QWERTY Q-R / C / K / V",   "Scenes A-D / Chaos / Kill Sub / Revert" },
             { "Drag WAV> / MID>",         "Drop 4-bar audio/MIDI straight into DAW" },
+            { "WAV> / MIDI (Right-click)","Export 8 WAV Stems / Controller CC Presets" },
             { "Cmd+Z / Shift+Cmd+Z",      "Undo / Redo sequencer edits" },
         };
 
-        int y = 32;
+        int y = 38;
         for (const auto& r : rows)
         {
-            g.setFont(SpaceArt::monoFont(9.0f, true));
-            g.setColour(SpaceColours::neonGreen.withAlpha(0.88f));
-            g.drawText(r[0], 10, y, 168, 16, juce::Justification::centredLeft);
-            g.setFont(SpaceArt::monoFont(9.0f, false));
-            g.setColour(SpaceColours::textBright.withAlpha(0.88f));
-            g.drawText(r[1], 182, y, getWidth() - 190, 16, juce::Justification::centredLeft);
-            y += 18;
+            g.setFont(SpaceArt::monoFont(11.0f, true));
+            g.setColour(SpaceColours::neonGreen.withAlpha(0.92f));
+            g.drawText(r[0], 12, y, 198, 18, juce::Justification::centredLeft);
+            g.setFont(SpaceArt::monoFont(11.0f, false));
+            g.setColour(SpaceColours::textBright.withAlpha(0.92f));
+            g.drawText(r[1], 214, y, getWidth() - 224, 18, juce::Justification::centredLeft);
+            y += 21;
         }
     }
 };
@@ -1313,12 +1314,12 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                 if (ck.knob)
                 {
                     const auto r = juce::Rectangle<int>(ck.knob->getX() - 10, ck.knob->getBottom() + 4,
-                                                        ck.knob->getWidth() + 20, 13);
+                                                        ck.knob->getWidth() + 20, 14);
                     if (ck.knob->isShowingValue())
-                        SpaceArt::drawValueWithUnit(g, ck.knob->getCompactValueText(), r, 8.5f, SpaceColours::txtBright());
+                        SpaceArt::drawValueWithUnit(g, ck.knob->getCompactValueText(), r, 9.5f, SpaceColours::txtBright());
                     else
                     {
-                        g.setFont(SpaceArt::silkFont(9.0f, true));
+                        g.setFont(SpaceArt::silkFont(10.0f, true));
                         g.setColour(SpaceColours::txtMid());
                         g.drawText(ck.label, r, juce::Justification::centred);
                     }
@@ -1366,12 +1367,12 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             for (const auto& mk : masterKnobs)
                 if (mk.knob && mk.knob->isVisible())
                 {
-                    const auto r = juce::Rectangle<int>(mk.knob->getX() - 10, mk.knob->getBottom() + 3, mk.knob->getWidth() + 20, 12);
+                    const auto r = juce::Rectangle<int>(mk.knob->getX() - 10, mk.knob->getBottom() + 3, mk.knob->getWidth() + 20, 13);
                     if (mk.knob->isShowingValue())
-                        SpaceArt::drawValueWithUnit(g, mk.knob->getCompactValueText(), r, 8.2f, SpaceColours::txtBright());
+                        SpaceArt::drawValueWithUnit(g, mk.knob->getCompactValueText(), r, 9.2f, SpaceColours::txtBright());
                     else
                     {
-                        g.setFont(SpaceArt::silkFont(8.4f, true));
+                        g.setFont(SpaceArt::silkFont(9.4f, true));
                         g.setColour(SpaceColours::txtMid());
                         g.drawText(mk.label, r, juce::Justification::centred);
                     }
