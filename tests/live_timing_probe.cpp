@@ -33,7 +33,10 @@ bool testMidiInputSampleAccurate(int channel, int note, int samplePos, const cha
     auto& p = *owner;
     p.prepareToPlay(kSr, 512);
     for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+    {
         p.sequencer.setPattern(ch, 0);
+        p.sequencer.solo[static_cast<size_t>(ch)].store(false, std::memory_order_relaxed);
+    }
     setParam(p, ParamId::CHAOS_ENABLE, 0.0f);
     setParam(p, ParamId::DELAY_MIX, 0.0f);
     setParam(p, ParamId::REVERB_MIX, 0.0f);

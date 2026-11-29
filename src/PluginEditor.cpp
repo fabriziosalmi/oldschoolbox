@@ -1444,8 +1444,8 @@ void OldSchoolBoxView::resized()
     autoMutKnob->setBounds  (topLay.autoMut);
     autoDriftKnob->setBounds(topLay.autoDrift);
 
-    // ── Center Core Transport Strip Overlay (all aligned on 28px row) ──
-    const int ty = TITLE_H + 134;
+    // ── Center Core Transport Strip Overlay (all aligned on 28px row inside 3U Main HUD) ──
+    const int ty = TITLE_H + 198;
     const int cx = StepGrid::CORE_X;
     qntButton.setBounds   (cx + 6,   ty, 36, 28);
     revertButton.setBounds(cx + 138, ty, 52, 28);

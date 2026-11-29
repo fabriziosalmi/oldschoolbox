@@ -792,7 +792,7 @@ juce::Rectangle<int> StepGrid::stripRect(int ch) const
 
 juce::Rectangle<int> StepGrid::statusCrtRect() const
 {
-    return { CORE_X + 12, 10, CORE_W - 24, 96 };
+    return { CORE_X + 10, 36, CORE_W - 20, 100 };
 }
 
 juce::Rectangle<int> StepGrid::bpmBoxRect() const
@@ -900,12 +900,12 @@ void StepGrid::resized()
         }
     }
 
-    // ── Center Core Transport: SWING knob (with breathing room!) + PLAY button ──
-    swingKnob->setBounds(CORE_X + 51, 136, 26, 26);
-    playButton.setBounds(CORE_X + 88, 134, 46, 28);
+    // ── Center Core Transport: SWING knob + PLAY button (inside 3U Main HUD y=148..582) ──
+    swingKnob->setBounds(CORE_X + 51, 200, 26, 26);
+    playButton.setBounds(CORE_X + 88, 198, 46, 28);
 
     // ── 7-Page Screen Selector Tabs (SEQ | MATRX | MIX | LFO | SMPL | CHAOS | SCOPE) + PRO ──
-    const int barY = 179;
+    const int barY = 234;
     tabSeqBtn.setBounds     (CORE_X + 8,   barY, 30, 20);
     tabMatrixBtn.setBounds  (CORE_X + 40,  barY, 40, 20);
     tabMixBtn.setBounds     (CORE_X + 82,  barY, 28, 20);
@@ -1389,24 +1389,55 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
 void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
 {
     const auto& th = SpaceColours::theme();
-    const auto coreRect = juce::Rectangle<float>(static_cast<float>(CORE_X), 2.0f, static_cast<float>(CORE_W), static_cast<float>(getHeight() - 4));
-    g.setColour(th.panelBg);
-    g.fillRoundedRectangle(coreRect, 4.0f);
-    if (noiseTile.isValid())
+    // 1U Status Card (y=2..144, aligned 1:1 with Ch 1 / Ch 5) + 3U Main Core Card (y=148..582, aligned with Ch 2..4 / Ch 6..8)
+    const auto statusCard = juce::Rectangle<float>(static_cast<float>(CORE_X), 2.0f,   static_cast<float>(CORE_W), 142.0f);
+    const auto mainCard   = juce::Rectangle<float>(static_cast<float>(CORE_X), 148.0f, static_cast<float>(CORE_W), 434.0f);
+    const auto greenCol   = SpaceColours::themed(SpaceColours::neonGreen);
+
+    auto drawCoreCard = [&](juce::Rectangle<float> cardR, const char* badgeTxt, const char* titleTxt, juce::Colour accentCol)
     {
-        juce::Graphics::ScopedSaveState ss(g);
-        g.reduceClipRegion(coreRect.toNearestInt());
-        g.setTiledImageFill(noiseTile, 19, 43, 0.14f);
-        g.fillRect(coreRect);
-    }
-    g.setColour(juce::Colours::white.withAlpha(0.055f));
-    g.drawHorizontalLine(3, coreRect.getX() + 4.0f, coreRect.getRight() - 4.0f);
-    g.setColour(th.sectionLine.withAlpha(0.65f));
-    g.drawRoundedRectangle(coreRect, 4.0f, 0.8f);
+        g.setColour(th.panelBg);
+        g.fillRoundedRectangle(cardR, 4.0f);
+        if (noiseTile.isValid())
+        {
+            juce::Graphics::ScopedSaveState ss(g);
+            g.reduceClipRegion(cardR.toNearestInt());
+            g.setTiledImageFill(noiseTile, 19, 43, 0.14f);
+            g.fillRect(cardR);
+        }
+        g.setColour(SpaceColours::bevelLight());
+        g.drawHorizontalLine(static_cast<int>(cardR.getY()) + 1, cardR.getX() + 4.0f, cardR.getRight() - 4.0f);
+
+        const auto hdr = cardR.withHeight(30.0f);
+        g.setColour(th.stripHeader);
+        g.fillRoundedRectangle(hdr, 3.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.drawHorizontalLine(static_cast<int>(hdr.getBottom()), hdr.getX() + 1.0f, hdr.getRight() - 1.0f);
+        g.setColour(accentCol.withAlpha(0.32f));
+        g.drawHorizontalLine(static_cast<int>(hdr.getBottom()) - 1, hdr.getX() + 8.0f, hdr.getRight() - 8.0f);
+
+        const auto badge = juce::Rectangle<float>(cardR.getX() + 7.0f, cardR.getY() + 7.0f, 16.0f, 16.0f);
+        g.setColour(accentCol.withAlpha(0.92f));
+        g.fillRoundedRectangle(badge, 3.0f);
+        g.setFont(SpaceArt::uiFont(10.0f, true));
+        g.setColour(th.bg);
+        g.drawText(badgeTxt, badge.toNearestInt(), juce::Justification::centred);
+
+        g.setFont(SpaceArt::uiFont(12.0f, true));
+        g.setColour(SpaceColours::txtBright());
+        g.drawText(titleTxt, static_cast<int>(badge.getRight() + 8), static_cast<int>(cardR.getY() + 5),
+                   180, 20, juce::Justification::centredLeft);
+
+        g.setColour(SpaceColours::borderSubtle());
+        g.drawRoundedRectangle(cardR, 4.0f, 0.7f);
+    };
+
+    drawCoreCard(statusCard, "O", "STATUS // CRT", greenCol);
+    drawCoreCard(mainCard,   "H", "CORE // SEQUENCER", greenCol);
+    const auto coreRect = mainCard;
 
     // ── Compact Top CRT Status Monitor (tap to cycle screens!) ──
     const auto crt = statusCrtRect().toFloat();
-    const auto greenCol  = SpaceColours::themed(SpaceColours::neonGreen);
     const auto amberCol  = SpaceColours::themed(SpaceColours::neonOrange);
     const auto yellowCol = SpaceColours::themed(SpaceColours::neonYellow);
     const int  vizM      = SpaceColours::vizMode();
@@ -1735,15 +1766,15 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
     {
         g.setFont(SpaceArt::monoFont(8.0f, true));
         g.setColour(SpaceColours::txtMid());
-        g.drawText("QNT",   CORE_X + 6,   118, 38, 12, juce::Justification::centred);
-        g.drawText("SWING", CORE_X + 44,  118, 38, 12, juce::Justification::centred);
-        g.drawText("TRANS", CORE_X + 86,  118, 102, 12, juce::Justification::centred);
-        g.drawText("SCENE", CORE_X + 196, 118, 118, 12, juce::Justification::centred);
+        g.drawText("QNT",   CORE_X + 6,   184, 38, 12, juce::Justification::centred);
+        g.drawText("SWING", CORE_X + 44,  184, 38, 12, juce::Justification::centred);
+        g.drawText("TRANS", CORE_X + 86,  184, 102, 12, juce::Justification::centred);
+        g.drawText("SCENE", CORE_X + 196, 184, 118, 12, juce::Justification::centred);
     }
 
     // Segmented dark container behind Core Screen Tabs (SEQ..PRO)
     {
-        const auto tabBarR = juce::Rectangle<float>(static_cast<float>(CORE_X + 6), 177.0f, 292.0f, 24.0f);
+        const auto tabBarR = juce::Rectangle<float>(static_cast<float>(CORE_X + 6), 232.0f, 292.0f, 24.0f);
         g.setColour(SpaceColours::recessBg());
         g.fillRoundedRectangle(tabBarR, 4.0f);
         g.setColour(juce::Colours::white.withAlpha(0.045f));
@@ -1756,7 +1787,7 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
         const int totPages = std::max(1, (sequencer.getPatternLength(selectedChannel) + VISIBLE_STEPS - 1) / VISIBLE_STEPS);
         g.setFont(SpaceArt::monoFont(8.0f, true));
         g.setColour(SpaceColours::txtMid());
-        g.drawText(juce::String(curPage) + "/" + juce::String(totPages), CORE_X + 370, 179, 18, 20, juce::Justification::centred);
+        g.drawText(juce::String(curPage) + "/" + juce::String(totPages), CORE_X + 370, 234, 18, 20, juce::Justification::centred);
     }
 }
 

@@ -54,7 +54,7 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     Sequencer   sequencer;
     VoiceBank   voiceBank;
-    std::atomic<float> currentBpm { 120.0f };  // host BPM or internal clock BPM
+    std::atomic<float> currentBpm { 160.0f };  // host BPM or internal clock BPM
     std::atomic<bool>  internalPlay { false }; // free-run clock when DAW transport is stopped
     std::atomic<bool>  hostPlaying { false };  // true when DAW transport is driving playback
 

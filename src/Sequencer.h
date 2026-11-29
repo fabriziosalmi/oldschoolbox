@@ -16,6 +16,7 @@ struct Sequencer
         for (auto& p : patterns)       p.store(0, std::memory_order_relaxed);
         for (auto& m : mute)           m.store(false, std::memory_order_relaxed);
         for (auto& s : solo)           s.store(false, std::memory_order_relaxed);
+        solo[0].store(true, std::memory_order_relaxed); // Default: Kick in Solo ready to jam
         for (auto& h : humanize)       h.store(false, std::memory_order_relaxed);
         for (auto& a : autoVar)        a.store(false, std::memory_order_relaxed);
         for (auto& b : bassSlide)      b.store(0, std::memory_order_relaxed);
