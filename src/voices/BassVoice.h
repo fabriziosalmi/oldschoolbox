@@ -200,7 +200,7 @@ struct BassVoice
         // Allowed all the way to 1.0 so the ladder can reach self-oscillation
         // (k≈4 inside ladderTick) and actually SING — the acid squelch.
         const float clampedReso = std::clamp(smoothReso, 0.0f, 1.0f);
-        if (clampedReso != cachedResoIn)
+        if (std::abs(clampedReso - cachedResoIn) > 1.0e-7f)
         {
             cachedResoIn   = clampedReso;
             cachedBaseReso = 1.0f - std::pow(1.0f - clampedReso, 1.65f);

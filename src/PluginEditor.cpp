@@ -941,6 +941,18 @@ bool OldSchoolBoxView::keyPressed(const juce::KeyPress& key)
         return true;
     }
 
+    if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
+    {
+        const int ch = stepGrid.getSelectedChannel();
+        if (auto* p = processorRef.apvts.getParameter(ParamId::vol(ch)))
+        {
+            const float step = mods.isShiftDown() ? 0.08f : 0.02f;
+            const float dir  = (code == juce::KeyPress::upKey) ? 1.0f : -1.0f;
+            p->setValueNotifyingHost(std::clamp(p->getValue() + dir * step, 0.0f, 1.0f));
+        }
+        return true;
+    }
+
     if (code >= '1' && code <= '8') { stepGrid.triggerMuteToggle(code - '1'); return true; }
     if (code == juce::KeyPress::spaceKey)
     {
@@ -1030,7 +1042,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                 g.fillRoundedRectangle(midR, 3.0f);
                 g.setColour(th.sectionLine.withAlpha(0.75f));
                 g.drawRoundedRectangle(midR, 3.0f, 0.7f);
-                g.setFont(SpaceArt::uiFont(9.0f, false));
+                g.setFont(SpaceArt::uiFont(11.5f, false));
                 g.setColour(SpaceColours::txtBright().withAlpha(0.94f));
                 g.drawFittedText(activeTopHint, midR.reduced(8.0f, 1.0f).toNearestInt(),
                                  juce::Justification::centred, 1, 0.85f);
@@ -1044,7 +1056,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                 const juce::String status = "SCENE " + juce::String(kSc[scIdx])
                                           + "   |   " + juce::String(bpmI) + " BPM"
                                           + "   |   " + juce::String(srK, 1) + " kHz";
-                g.setFont(SpaceArt::monoFont(8.5f, true));
+                g.setFont(SpaceArt::monoFont(10.0f, true));
                 g.setColour(SpaceColours::txtMid());
                 g.drawText(status, midR.toNearestInt(), juce::Justification::centred);
             }
