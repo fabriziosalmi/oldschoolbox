@@ -58,7 +58,8 @@ public:
 OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     : processorRef(p),
       stepGrid(p.sequencer, p.voiceBank, p.apvts, p.currentBpm, p.internalPlay, p.hostPlaying,
-               p.visualState, p.analyzer, p.sequencerUndo, p.chaosBus, p.beatLfo, &p.midiLearn)
+               p.visualState, p.analyzer, p.sequencerUndo, p.chaosBus, p.beatLfo, &p.midiLearn),
+      proHudOverlay(p.sequencer, p.sequencerUndo)
 {
     setLookAndFeel(&spaceLnf);
     setOpaque(true);
@@ -67,9 +68,21 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                                                 BinaryData::space_invaders_logo_pngSize);
     noiseTile = SpaceArt::makeNoiseTile(128);
     addAndMakeVisible(stepGrid);
+    addChildComponent(proHudOverlay);
 
-    stepGrid.onSelectedChannelChanged = [this](int) { repaint(0, getHeight() - MASTER_H, getWidth(), MASTER_H); };
+    stepGrid.onSelectedChannelChanged = [this](int ch) {
+        proHudOverlay.setSelectedChannel(ch);
+        repaint(0, getHeight() - MASTER_H, getWidth(), MASTER_H);
+    };
     stepGrid.onCoreScreenChanged = [this](StepGrid::CoreScreen) { layoutChaosControls(); repaint(); };
+    stepGrid.onOpenProHud = [this] { toggleProHud(!proHudOverlay.isVisible()); };
+
+    proHudOverlay.onSelectedChannelChanged = [this](int ch) {
+        stepGrid.setSelectedChannel(ch);
+        repaint(0, getHeight() - MASTER_H, getWidth(), MASTER_H);
+    };
+    proHudOverlay.onRequestClose = [this] { toggleProHud(false); };
+    proHudOverlay.onPatternChanged = [this] { stepGrid.repaint(); };
 
     // ── Master FX knobs ──
     auto makeMK = [&](int idx, const char* paramId, const juce::String& label, juce::Colour col) {
@@ -604,9 +617,28 @@ juce::Rectangle<int> OldSchoolBoxView::patLenBoxRect() const
     return { 28, modY + 46, 200, 34 };
 }
 
+void OldSchoolBoxView::toggleProHud(bool open)
+{
+    if (open)
+        proHudOverlay.setSelectedChannel(stepGrid.getSelectedChannel());
+    proHudOverlay.setVisible(open);
+    if (open)
+        proHudOverlay.toFront(false);
+
+    // Hide OldSchoolBoxView overlays that sit on top of StepGrid while PRO HUD is open
+    const bool showCockpitOverlays = !open;
+    qntButton.setVisible(showCockpitOverlays);
+    revertButton.setVisible(showCockpitOverlays);
+    for (auto& b : sceneButtons) b.setVisible(showCockpitOverlays);
+    fillButton.setVisible(showCockpitOverlays);
+    tightButton.setVisible(showCockpitOverlays);
+    layoutChaosControls();
+    if (!open) stepGrid.repaint();
+}
+
 void OldSchoolBoxView::layoutChaosControls()
 {
-    const bool inChaos = (stepGrid.getCoreScreen() == StepGrid::CoreScreen::Chaos);
+    const bool inChaos = !proHudOverlay.isVisible() && (stepGrid.getCoreScreen() == StepGrid::CoreScreen::Chaos);
     const auto scr = stepGrid.mainScreenRect().translated(0, TITLE_H);
 
     chaosBankButton.setVisible(inChaos);
@@ -881,6 +913,17 @@ bool OldSchoolBoxView::keyPressed(const juce::KeyPress& key)
 
     if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
         return false;
+
+    if (code == juce::KeyPress::tabKey)
+    {
+        toggleProHud(!proHudOverlay.isVisible());
+        return true;
+    }
+    if (code == juce::KeyPress::escapeKey && proHudOverlay.isVisible())
+    {
+        toggleProHud(false);
+        return true;
+    }
 
     if (code >= '1' && code <= '8') { stepGrid.triggerMuteToggle(code - '1'); return true; }
     if (code == juce::KeyPress::spaceKey)
@@ -1284,6 +1327,7 @@ void OldSchoolBoxView::resized()
     const int modY    = masterY + 6;
 
     stepGrid.setBounds(0, TITLE_H, getWidth(), masterY - TITLE_H);
+    proHudOverlay.setBounds(0, TITLE_H, getWidth(), masterY - TITLE_H);
 
     // ── Symmetric 3-Pillar Top Header Utility Controls ──
     // Left Pillar (0..428): Edit/Help + Export + Preset/Init

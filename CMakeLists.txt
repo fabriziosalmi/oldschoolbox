@@ -35,6 +35,7 @@ target_sources(OldSchoolBox PRIVATE
     src/PluginProcessor.cpp
     src/PluginEditor.cpp
     src/ui/StepGrid.cpp
+    src/ui/ProHudOverlay.cpp
     src/core/ParamLayout.cpp
     src/core/VoiceBank.cpp
 )
@@ -103,6 +104,7 @@ add_executable(state_probe
     src/PluginProcessor.cpp
     src/PluginEditor.cpp
     src/ui/StepGrid.cpp
+    src/ui/ProHudOverlay.cpp
     src/core/ParamLayout.cpp
     src/core/VoiceBank.cpp
 )
@@ -130,6 +132,7 @@ add_executable(toggle_click_probe
     src/PluginProcessor.cpp
     src/PluginEditor.cpp
     src/ui/StepGrid.cpp
+    src/ui/ProHudOverlay.cpp
     src/core/ParamLayout.cpp
     src/core/VoiceBank.cpp
 )
@@ -156,6 +159,7 @@ add_executable(live_timing_probe
     src/PluginProcessor.cpp
     src/PluginEditor.cpp
     src/ui/StepGrid.cpp
+    src/ui/ProHudOverlay.cpp
     src/core/ParamLayout.cpp
     src/core/VoiceBank.cpp
 )

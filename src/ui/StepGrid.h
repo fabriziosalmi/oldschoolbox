@@ -40,6 +40,7 @@ public:
 
     std::function<void(int)> onSelectedChannelChanged;
     std::function<void(CoreScreen)> onCoreScreenChanged;
+    std::function<void()> onOpenProHud;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -90,8 +91,9 @@ private:
     int        selectedChannel = 0;
     CoreScreen coreScreen      = CoreScreen::Seq;
 
-    // Core Screen Tabs (SEQ | MATRIX | MIX | LFO | CHAOS | SCOPE) + Page + Copy/Paste + Acid
+    // Core Screen Tabs (SEQ | MATRIX | MIX | LFO | CHAOS | SCOPE) + PRO + Page + Copy/Paste + Acid
     juce::TextButton tabSeqBtn, tabMatrixBtn, tabMixBtn, tabLfoBtn, tabChaosBtn, tabScopeBtn;
+    juce::TextButton proHudBtn;
     juce::TextButton hubVarBtn, hubRndBtn, hubClrBtn;
     juce::TextButton corePrevPageBtn, coreNextPageBtn;
     juce::TextButton coreCopyBtn, corePasteBtn;

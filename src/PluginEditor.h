@@ -3,6 +3,7 @@
 #include <cstddef>
 #include "PluginProcessor.h"
 #include "ui/StepGrid.h"
+#include "ui/ProHudOverlay.h"
 #include "ui/SpaceLookAndFeel.h"
 #include "ui/DjKnob.h"
 
@@ -64,6 +65,7 @@ private:
     OldSchoolBoxProcessor& processorRef;
     SpaceLookAndFeel spaceLnf;
     StepGrid stepGrid;
+    ProHudOverlay proHudOverlay;
     juce::String activeTopHint;
     juce::Image spaceLogo;
     juce::Image noiseTile;
@@ -144,6 +146,7 @@ private:
     void updateChaosBankLabel();
     void refreshSceneVisuals();
     void syncAllGhosts();
+    void toggleProHud(bool open);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OldSchoolBoxView)
 };

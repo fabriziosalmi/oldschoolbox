@@ -326,6 +326,14 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     tabScopeBtn.onClick = [this] { setCoreScreen(CoreScreen::Scope); };
     addAndMakeVisible(tabScopeBtn);
 
+    proHudBtn.setButtonText("PRO");
+    proHudBtn.setTooltip("Expand 64-Step PRO Sequencer (Tab)");
+    proHudBtn.setColour(juce::TextButton::textColourOffId, SpaceColours::themed(SpaceColours::neonCyan));
+    proHudBtn.onClick = [this] {
+        if (onOpenProHud) onOpenProHud();
+    };
+    addAndMakeVisible(proHudBtn);
+
     // ── Core Page, Copy/Paste, Acid, and Quick VAR/RND/CLR ──
     corePrevPageBtn.setButtonText("<");
     corePrevPageBtn.setTooltip("Previous 16-step page");
@@ -842,6 +850,7 @@ void StepGrid::resized()
     tabLfoBtn.setBounds   (CORE_X + 128, barY, 32, 20);
     tabChaosBtn.setBounds (CORE_X + 162, barY, 44, 20);
     tabScopeBtn.setBounds (CORE_X + 208, barY, 42, 20);
+    proHudBtn.setBounds   (CORE_X + 255, barY, 38, 20);
 
     coreCopyBtn.setBounds    (CORE_X + 298, barY, 22, 20);
     corePasteBtn.setBounds   (CORE_X + 322, barY, 22, 20);
