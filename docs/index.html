@@ -14,10 +14,17 @@
       --text: #fafafa;
       --muted: #a1a1aa;
     }
+    @property --trace-angle {
+      syntax: "<angle>";
+      initial-value: 0deg;
+      inherits: false;
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       height: 100%;
-      background: var(--bg);
+      background:
+        radial-gradient(ellipse 70% 55% at 50% 58%, rgba(255, 255, 255, 0.045) 0%, rgba(160, 210, 255, 0.018) 38%, transparent 72%),
+        var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased;
@@ -26,12 +33,12 @@
       min-height: 100dvh;
       max-width: 1040px;
       margin: 0 auto;
-      padding: 28px 24px;
+      padding: 24px;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 22px;
+      gap: 20px;
     }
     header {
       text-align: center;
@@ -103,19 +110,109 @@
       font-weight: 400;
     }
     .shot {
+      position: relative;
       width: 100%;
       display: flex;
       justify-content: center;
     }
-    .shot img {
-      max-width: 100%;
-      max-height: 55dvh;
-      width: auto;
-      height: auto;
+    .shot::before {
+      content: "";
+      position: absolute;
+      inset: -14% -6%;
+      background: radial-gradient(ellipse at 50% 50%, rgba(255, 255, 255, 0.085) 0%, rgba(180, 220, 255, 0.03) 42%, transparent 72%);
+      filter: blur(28px);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .shot-frame {
+      position: relative;
+      z-index: 1;
+      width: min(100%, calc(55dvh * 1280 / 740));
+      aspect-ratio: 1280 / 740;
       border-radius: 10px;
+      background: #0c0c0f;
       border: 1px solid var(--border);
-      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.72);
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.03) inset,
+        0 28px 80px rgba(0, 0, 0, 0.78);
+      overflow: hidden;
+    }
+    /* Animated perimeter trace before image settles */
+    .shot-frame::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      padding: 1px;
+      border-radius: 10px;
+      background: conic-gradient(
+        from var(--trace-angle),
+        transparent 0deg 265deg,
+        rgba(255, 255, 255, 0.14) 305deg,
+        rgba(255, 255, 255, 0.48) 345deg,
+        transparent 360deg
+      );
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      animation: trace-spin 2.2s linear infinite;
+      transition: opacity 420ms ease;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .shot-frame.is-loaded::before {
+      opacity: 0;
+    }
+    .shot-skeleton {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      background:
+        linear-gradient(105deg, transparent 32%, rgba(255, 255, 255, 0.04) 48%, transparent 64%),
+        radial-gradient(circle at 50% 48%, rgba(255, 255, 255, 0.035), transparent 60%),
+        #0c0c0f;
+      background-size: 220% 100%, 100% 100%, 100% 100%;
+      animation: skel-shimmer 1.8s ease-in-out infinite;
+      transition: opacity 480ms cubic-bezier(0.16, 1, 0.3, 1);
+      pointer-events: none;
+    }
+    .shot-frame.is-loaded .shot-skeleton {
+      opacity: 0;
+    }
+    .shot-frame img {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
       display: block;
+      opacity: 0;
+      transform: scale(0.992);
+      filter: blur(4px);
+      transition:
+        opacity 520ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 640ms cubic-bezier(0.16, 1, 0.3, 1),
+        filter 520ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .shot-frame.is-loaded img {
+      opacity: 1;
+      transform: scale(1);
+      filter: blur(0);
+    }
+    @keyframes trace-spin {
+      to { --trace-angle: 360deg; }
+    }
+    @keyframes skel-shimmer {
+      0% { background-position: 180% 0, 0 0, 0 0; }
+      100% { background-position: -80% 0, 0 0, 0 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .shot-frame::before,
+      .shot-skeleton { animation: none; }
+      .shot-frame img {
+        transition: opacity 150ms ease;
+        transform: none;
+        filter: none;
+      }
     }
   </style>
 </head>
@@ -148,8 +245,25 @@
     </nav>
 
     <div class="shot">
-      <img src="screenshot.png" alt="OldSchoolBox MKII interface">
+      <div class="shot-frame" id="shot-frame">
+        <div class="shot-skeleton" aria-hidden="true"></div>
+        <img src="screenshot.png" alt="OldSchoolBox MKII interface" width="1280" height="740" fetchpriority="high" decoding="async">
+      </div>
     </div>
   </main>
+  <script>
+    (() => {
+      const frame = document.getElementById('shot-frame');
+      const img = frame && frame.querySelector('img');
+      if (!frame || !img) return;
+      const reveal = () => requestAnimationFrame(() => frame.classList.add('is-loaded'));
+      if (img.complete && img.naturalWidth > 0) {
+        reveal();
+      } else {
+        img.addEventListener('load', reveal, { once: true });
+        img.addEventListener('error', reveal, { once: true });
+      }
+    })();
+  </script>
 </body>
 </html>
