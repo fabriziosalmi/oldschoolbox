@@ -37,7 +37,7 @@ static void drawChannelPillMeter(juce::Graphics& g, juce::Rectangle<float> area,
     const float gap = 2.0f;
     const float segH = (area.getHeight() - gap * static_cast<float>(numSegs - 1)) / static_cast<float>(numSegs);
 
-    g.setColour(juce::Colour(0xff090b0a));
+    g.setColour(SpaceColours::oledBg());
     g.fillRoundedRectangle(area.expanded(1.5f), 2.5f);
 
     for (int i = 0; i < numSegs; ++i)
@@ -1176,7 +1176,7 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
         g.setColour(badgeCol);
         g.fillRoundedRectangle(badge, 3.0f);
         g.setFont(SpaceArt::uiFont(10.0f, true));
-        g.setColour(juce::Colour(0xff0d0e12));
+        g.setColour(SpaceColours::theme().bg);
         g.drawText(juce::String(ch + 1), badge.toNearestInt(), juce::Justification::centred);
 
         // Channel title (clean geometric sans-serif!)
@@ -1268,7 +1268,7 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
             const auto& lc = lfoBankRef.channels[idx(ch)];
             const bool lOn = lc.enabled.load(std::memory_order_relaxed);
             const auto lCol = SpaceColours::themed(SpaceColours::neonPurple);
-            g.setColour(juce::Colour(0xff0f1116));
+            g.setColour(SpaceColours::recessBg());
             g.fillRoundedRectangle(lr, 4.0f);
             g.setColour(lOn ? lCol.withAlpha(0.55f) : SpaceColours::sectionLine.withAlpha(0.55f));
             g.drawRoundedRectangle(lr, 4.0f, 0.9f);
@@ -1281,7 +1281,7 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
             // Rate + Wave row
             const auto midR = juce::Rectangle<float>(lr.getX() + 6.0f, lr.getY() + 22.0f, lr.getWidth() - 12.0f, 20.0f);
             const float halfW = (midR.getWidth() - 4.0f) * 0.5f;
-            g.setColour(juce::Colour(0xff171a22));
+            g.setColour(SpaceColours::keyOffBg());
             g.fillRoundedRectangle(midR.getX(), midR.getY(), halfW, midR.getHeight(), 3.0f);
             g.fillRoundedRectangle(midR.getX() + halfW + 4.0f, midR.getY(), halfW, midR.getHeight(), 3.0f);
             g.setFont(SpaceArt::monoFont(8.5f, true));
@@ -1295,7 +1295,7 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
             // Depth bar (0..50%)
             const auto depR = juce::Rectangle<float>(lr.getX() + 6.0f, lr.getBottom() - 24.0f, lr.getWidth() - 12.0f, 18.0f);
             const float dep = lc.depth.load(std::memory_order_relaxed);
-            g.setColour(juce::Colour(0xff14171f));
+            g.setColour(SpaceColours::recessBg());
             g.fillRoundedRectangle(depR, 3.0f);
             g.setColour((lOn ? lCol : SpaceColours::textDim).withAlpha(lOn ? 0.50f : 0.22f));
             g.fillRoundedRectangle(depR.getX() + 2.0f, depR.getY() + 2.0f, (dep / 0.50f) * (depR.getWidth() - 4.0f), depR.getHeight() - 4.0f, 2.0f);
@@ -1309,7 +1309,7 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
             const auto qr = stripQuickSlotRect(ch).toFloat();
             const float segW = qr.getWidth() / 4.0f;
             const int actSlot = activeQuickSlot[idx(ch)];
-            g.setColour(th.isLight ? juce::Colour(0xffe6e5df) : juce::Colour(0xff12141a));
+            g.setColour(SpaceColours::keyOffBg());
             g.fillRoundedRectangle(qr, 2.5f);
 
             for (int s = 0; s < 4; ++s)
@@ -1718,7 +1718,7 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
     // Segmented dark container behind Core Screen Tabs (SEQ..PRO)
     {
         const auto tabBarR = juce::Rectangle<float>(static_cast<float>(CORE_X + 6), 177.0f, 292.0f, 24.0f);
-        g.setColour(th.isLight ? juce::Colour(0xffe6e5df) : juce::Colour(0xff0c0e13));
+        g.setColour(SpaceColours::recessBg());
         g.fillRoundedRectangle(tabBarR, 4.0f);
         g.setColour(juce::Colours::white.withAlpha(0.045f));
         g.drawRoundedRectangle(tabBarR, 4.0f, 0.8f);
@@ -1855,7 +1855,7 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
             }
             else
             {
-                g.setColour(inLen ? juce::Colour(0xff192019) : juce::Colour(0xff0b0e0b));
+                g.setColour(inLen ? SpaceColours::oledBg().brighter(0.10f) : SpaceColours::oledBg());
                 g.fillRoundedRectangle(segR, 1.0f);
             }
         }
@@ -1886,10 +1886,10 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
             g.drawText(noteNameFromOffset(sequencer.getBassNoteOffset(ch - 6, absStep)),
                        static_cast<int>(cx), static_cast<int>(midY + 2), static_cast<int>(colW), 14, juce::Justification::centred);
 
-            g.setColour(sld ? SpaceColours::themed(SpaceColours::neonOrange) : juce::Colour(0xff1e221e));
+            g.setColour(sld ? SpaceColours::themed(SpaceColours::neonOrange) : SpaceColours::oledBg().brighter(0.14f));
             g.fillRoundedRectangle(cx + 2.5f, midY + 22.0f, colW - 5.0f, 13.0f, 2.0f);
 
-            g.setColour(acc ? SpaceColours::themed(SpaceColours::neonMagenta) : juce::Colour(0xff1e221e));
+            g.setColour(acc ? SpaceColours::themed(SpaceColours::neonMagenta) : SpaceColours::oledBg().brighter(0.14f));
             g.fillRoundedRectangle(cx + 2.5f, midY + 42.0f, colW - 5.0f, 13.0f, 2.0f);
         }
     }
@@ -1959,7 +1959,7 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
                 // Calm muted amber when 100% (default), bright vivid amber when <100% (real exception!)
                 g.setColour(isException ? probCol.withAlpha(0.92f) : probCol.withAlpha(0.20f));
             else
-                g.setColour(juce::Colour(0xff14161a));
+                g.setColour(SpaceColours::oledBg().brighter(0.08f));
             g.fillRoundedRectangle(segR, 1.0f);
         }
     }
@@ -2047,7 +2047,7 @@ void StepGrid::paintMatrixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
                                                      ry + 3.0f, colW - 2.0f, rowH - 6.0f);
             if (!inLen)
             {
-                g.setColour(juce::Colour(0xff090b09));
+                g.setColour(SpaceColours::oledBg());
                 g.fillRoundedRectangle(cell, 2.5f);
             }
             else if (on)
@@ -2063,7 +2063,7 @@ void StepGrid::paintMatrixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
             else
             {
                 const bool grp = ((s / 4) & 1) == 0;
-                g.setColour(isPlay ? chCol.withAlpha(0.35f) : (grp ? juce::Colour(0xff1d231d) : juce::Colour(0xff131713)));
+                g.setColour(isPlay ? chCol.withAlpha(0.35f) : SpaceColours::oledBg().brighter(grp ? 0.14f : 0.08f));
                 g.fillRoundedRectangle(cell, 2.5f);
             }
         }
@@ -2159,7 +2159,7 @@ void StepGrid::paintLfoScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 
     const float rowStartY = topY + 16.0f;
     const float rowH = (oled.getBottom() - 26.0f - rowStartY) / 8.0f;
-    const auto offTextCol = juce::Colour(0xff929ab0);
+    const auto offTextCol = SpaceColours::txtMid();
 
     for (int ch = 0; ch < NUM_CH; ++ch)
     {
@@ -2192,7 +2192,7 @@ void StepGrid::paintLfoScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         auto drawCell = [&](float cx, float cw, const juce::String& txt, bool lit, juce::Colour col)
         {
             const auto cr = juce::Rectangle<float>(cx, ry + 4.0f, cw, rowH - 8.0f);
-            g.setColour(lit ? col.withAlpha(0.30f) : juce::Colour(0xff191c24));
+            g.setColour(lit ? col.withAlpha(0.30f) : SpaceColours::oledBg().brighter(0.12f));
             g.fillRoundedRectangle(cr, 3.0f);
             if (lit)
             {
@@ -2211,7 +2211,7 @@ void StepGrid::paintLfoScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 
         // Depth bar (0..50%, clickable/draggable!)
         const auto depR = juce::Rectangle<float>(oled.getX() + 260.0f, ry + 5.0f, 74.0f, rowH - 10.0f);
-        g.setColour(juce::Colour(0xff14171f));
+        g.setColour(SpaceColours::oledBg().brighter(0.08f));
         g.fillRoundedRectangle(depR, 3.0f);
         const float fillW = (dep / 0.50f) * (depR.getWidth() - 4.0f);
         if (fillW > 1.0f)
@@ -2271,7 +2271,7 @@ void StepGrid::paintChaosXyScreen(juce::Graphics& g, juce::Rectangle<float> oled
                static_cast<int>(oled.getWidth() - 16), 16, juce::Justification::centred);
 
     const auto padR = oled.reduced(14.0f, 0.0f).withTop(oled.getY() + 58.0f).withBottom(oled.getBottom() - 12.0f);
-    g.setColour(juce::Colour(0xff08090c));
+    g.setColour(SpaceColours::oledBg());
     g.fillRoundedRectangle(padR, 5.0f);
     g.setColour(xyCol.withAlpha(liveOn ? 0.85f : 0.45f));
     g.drawRoundedRectangle(padR, 5.0f, liveOn ? 1.5f : 1.0f);
@@ -2323,7 +2323,7 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 
     // Expanded mixi-style vertical-bar waveform display (+24% taller!) + dedicated Sampler Meter!
     const auto waveR = juce::Rectangle<float>(oled.getX() + 14.0f, oled.getY() + 60.0f, oled.getWidth() - 50.0f, 146.0f);
-    g.setColour(juce::Colour(0xff08090c));
+    g.setColour(SpaceColours::oledBg());
     g.fillRoundedRectangle(waveR, 4.0f);
     g.setColour(magCol.withAlpha(0.32f));
     g.drawRoundedRectangle(waveR, 4.0f, 0.9f);
@@ -2356,14 +2356,14 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         g.drawVerticalLine(static_cast<int>(slX), waveR.getY() + 2.0f, waveR.getBottom() - 2.0f);
         g.fillRoundedRectangle(slX, waveR.getY() + 2.0f, 16.0f, 9.0f, 1.5f);
         g.setFont(SpaceArt::monoFont(6.2f, true));
-        g.setColour(juce::Colour(0xff08090c));
+        g.setColour(SpaceColours::oledBg());
         g.drawText("ST", static_cast<int>(slX), static_cast<int>(waveR.getY() + 2), 16, 9, juce::Justification::centred);
 
         const float endX = waveR.getRight() - 6.0f;
         g.setColour(magCol.withAlpha(0.75f));
         g.drawVerticalLine(static_cast<int>(endX), waveR.getY() + 2.0f, waveR.getBottom() - 2.0f);
         g.fillRoundedRectangle(endX - 18.0f, waveR.getY() + 2.0f, 18.0f, 9.0f, 1.5f);
-        g.setColour(juce::Colour(0xff08090c));
+        g.setColour(SpaceColours::oledBg());
         g.drawText("END", static_cast<int>(endX - 18.0f), static_cast<int>(waveR.getY() + 2), 18, 9, juce::Justification::centred);
     }
 
@@ -2444,7 +2444,7 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 
     // Phase Correlation Bar (-1 .. 0 .. +1 with explicit scale ticks & red/amber warning below 0!)
     const auto phR = juce::Rectangle<float>(oled.getX() + 12.0f, scopeR.getBottom() + 8.0f, oled.getWidth() - 24.0f, 22.0f);
-    g.setColour(juce::Colour(0xff080b09));
+    g.setColour(SpaceColours::oledBg());
     g.fillRoundedRectangle(phR, 3.0f);
     g.setColour(greenCol.withAlpha(0.18f));
     g.drawRoundedRectangle(phR, 3.0f, 0.7f);

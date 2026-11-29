@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ui/UiLayout.h"
 #include "core/UpdateChecker.h"
 #include "BinaryData.h"
 #include "core/ParamIds.h"
@@ -1021,16 +1022,16 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
         g.setColour(SpaceColours::txtDim());
         g.drawText("OLDSCHOOLBOX MKII", 12, 6, 130, 14, juce::Justification::centredLeft);
 
-        auto drawTopGroupPill = [&](float x, float pw) {
-            const auto r = juce::Rectangle<float>(x, 3.0f, pw, 20.0f);
-            g.setColour(th.isLight ? juce::Colour(0xffdfddd6) : juce::Colour(0xff13161d));
+        const auto topLay = UiLayout::TopBar::compute(StepGrid::CORE_X, StepGrid::CORE_W);
+        auto drawTopGroupPill = [&](juce::Rectangle<float> r) {
+            g.setColour(SpaceColours::keyOffBg());
             g.fillRoundedRectangle(r, 3.0f);
-            g.setColour(th.sectionLine.withAlpha(0.65f));
+            g.setColour(SpaceColours::borderSubtle());
             g.drawRoundedRectangle(r, 3.0f, 0.7f);
         };
-        drawTopGroupPill(146.0f, 80.0f);   // Edit & Help [↺ ↻ ?]
-        drawTopGroupPill(234.0f, 128.0f);  // Export [↓WAV ↓MID]
-        drawTopGroupPill(1082.0f, 158.0f); // Auto [AUTO MUT DRF]
+        drawTopGroupPill(topLay.editGroupPill);   // Edit & Help [↺ ↻ ?]
+        drawTopGroupPill(topLay.exportGroupPill); // Export [↓WAV ↓MID]
+        drawTopGroupPill(topLay.autoGroupPill);   // Auto [AUTO MUT DRF]
 
         // Center Pillar (432..848 — pixel-exact alignment with Center Core CRT; right 62px reserved for version/update badge)
         {
@@ -1038,7 +1039,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                                                      static_cast<float>(StepGrid::CORE_W - 62), 20.0f);
             if (activeTopHint.isNotEmpty())
             {
-                g.setColour(th.isLight ? juce::Colour(0xffdfddd6) : juce::Colour(0xff161920));
+                g.setColour(SpaceColours::keyHoverBg());
                 g.fillRoundedRectangle(midR, 3.0f);
                 g.setColour(th.sectionLine.withAlpha(0.75f));
                 g.drawRoundedRectangle(midR, 3.0f, 0.7f);
@@ -1099,7 +1100,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             const auto magCol = SpaceColours::themed(SpaceColours::neonMagenta);
             // Distinct compact 8-segment real audio sampler meter on the left (aligned with channel slots above)
             const auto smR = juce::Rectangle<float>(22.0f, static_cast<float>(modY + 18), 14.0f, 82.0f);
-            g.setColour(juce::Colour(0xff090b0c));
+            g.setColour(SpaceColours::oledBg());
             g.fillRoundedRectangle(smR, 3.0f);
             const float smpVal = std::clamp(processorRef.analyzer.getChaosPeak() * 1.35f, 0.0f, 1.0f);
             const int segs = 8;
@@ -1146,29 +1147,30 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
 
         // ── RIGHT BAY (x = 432..1268): SPACIOUS MASTER FX & PRESSURE + OUT L/R METER ──
         {
-            const auto b2 = juce::Rectangle<float>(432.0f, static_cast<float>(modY), 836.0f, static_cast<float>(modH));
+            const auto bay = UiLayout::BottomBay::compute(getWidth(), modY, modH);
+            const auto b2 = bay.masterBay;
             g.setColour(th.panelBg);
             g.fillRoundedRectangle(b2, 4.0f);
-            g.setColour(juce::Colours::white.withAlpha(0.055f));
+            g.setColour(SpaceColours::bevelLight());
             g.drawHorizontalLine(static_cast<int>(b2.getY()) + 1, b2.getX() + 4.0f, b2.getRight() - 4.0f);
-            g.setColour(juce::Colours::white.withAlpha(0.035f));
+            g.setColour(SpaceColours::borderSubtle());
             g.drawRoundedRectangle(b2, 4.0f, 0.7f);
 
             // Unified Master Bus section titles
             g.setFont(SpaceArt::silkFont(8.8f, true));
-            const auto masterHdrCol = th.isLight ? SpaceColours::txtBright() : juce::Colour(0xffcfd4df);
+            const auto masterHdrCol = SpaceColours::txtBright().withAlpha(0.88f);
             g.setColour(masterHdrCol);
-            g.drawText("DRIVE",  436, modY + 6, 82, 14, juce::Justification::centred);
-            g.drawText("REVERB", 526, modY + 6, 140, 14, juce::Justification::centred);
-            g.drawText("DELAY",  676, modY + 6, 222, 14, juce::Justification::centred);
-            g.drawText("COMP",   906, modY + 6, 88, 14, juce::Justification::centred);
-            g.drawText("WASH",   1004, modY + 6, 134, 14, juce::Justification::centred);
+            g.drawText("DRIVE",  bay.driveSec.withHeight(14),  juce::Justification::centred);
+            g.drawText("REVERB", bay.reverbSec.withHeight(14), juce::Justification::centred);
+            g.drawText("DELAY",  bay.delaySec.withHeight(14),  juce::Justification::centred);
+            g.drawText("COMP",   bay.compSec.withHeight(14),   juce::Justification::centred);
+            g.drawText("WASH",   bay.washSec.withHeight(14),   juce::Justification::centred);
             g.setColour(SpaceColours::txtBright());
-            g.drawText("MASTER", 1146, modY + 6, 118, 14, juce::Justification::centred);
+            g.drawText("MASTER", bay.masterSec.withHeight(14), juce::Justification::centred);
 
             // Consistent grey vertical dividers
             g.setColour(th.sectionLine.withAlpha(0.75f));
-            for (int dx : { 522, 672, 902, 1000, 1142 })
+            for (int dx : bay.dividers)
                 g.drawVerticalLine(dx, static_cast<float>(modY + 8), static_cast<float>(modY + modH - 8));
 
             // Optional Beat-Synced Performance FX Aura (SUBTLE / RAVE: lights only the active FX module!)
@@ -1233,7 +1235,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                 const float grDb = processorRef.analyzer.getCompGrDb();
                 const float grNorm = std::clamp(grDb / 10.0f, 0.0f, 1.0f);
                 const auto grR = juce::Rectangle<float>(972.0f, static_cast<float>(modY + 25), 14.0f, 64.0f);
-                g.setColour(juce::Colour(0xff090b0c));
+                g.setColour(SpaceColours::oledBg());
                 g.fillRoundedRectangle(grR, 2.5f);
                 g.setColour(SpaceColours::sectionLine.withAlpha(0.65f));
                 g.drawRoundedRectangle(grR, 2.5f, 0.75f);
@@ -1266,7 +1268,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             auto drawMasterBar = [&](float bx, float val, float pkHold)
             {
                 const auto r = juce::Rectangle<float>(bx, static_cast<float>(modY + 24), 14.0f, 84.0f);
-                g.setColour(juce::Colour(0xff090b0a));
+                g.setColour(SpaceColours::oledBg());
                 g.fillRoundedRectangle(r, 2.5f);
                 const auto inner = r.reduced(2.0f);
                 SpaceArt::drawLedBar(g, inner, val, 14, true, false);
@@ -1336,7 +1338,7 @@ void OldSchoolBoxView::paintOverChildren(juce::Graphics& g)
                                               static_cast<float>(pBox.getHeight()));
         const bool active = (curLen == (i + 1) * 16);
         const auto col = SpaceColours::themed(SpaceColours::neonGreen);
-        g.setColour(active ? col.withAlpha(0.24f) : (th.isLight ? juce::Colour(0xffe6e5df) : juce::Colour(0xff131614)));
+        g.setColour(active ? col.withAlpha(0.24f) : SpaceColours::keyOffBg());
         g.fillRoundedRectangle(r, 3.0f);
         g.setColour(active ? col : th.sectionLine);
         g.drawRoundedRectangle(r, 3.0f, active ? 1.3f : 0.8f);
@@ -1359,25 +1361,24 @@ void OldSchoolBoxView::resized()
     stepGrid.setBounds(0, TITLE_H, getWidth(), masterY - TITLE_H);
     proHudOverlay.setBounds(0, TITLE_H, getWidth(), masterY - TITLE_H);
 
-    // ── Symmetric 3-Pillar Top Header Utility Controls (uniform 20px height on 4px grid) ──
-    // Left Pillar (0..428): Edit/Help + Export + Preset/Init
-    undoButton.setBounds    (148, 4, 24, 20);
-    redoButton.setBounds    (176, 4, 24, 20);
-    helpButton.setBounds    (204, 4, 24, 20);
+    // ── Symmetric 3-Pillar Top Header Utility Controls (procedural UiLayout::TopBar) ──
+    const auto topLay = UiLayout::TopBar::compute(StepGrid::CORE_X, StepGrid::CORE_W);
+    undoButton.setBounds    (topLay.undo);
+    redoButton.setBounds    (topLay.redo);
+    helpButton.setBounds    (topLay.help);
 
-    dragWavButton.setBounds (236, 4, 60, 20);
-    dragMidiButton.setBounds(300, 4, 60, 20);
-    initButton.setBounds    (368, 4, 56, 20);
-    updateButton.setBounds  (StepGrid::CORE_X + StepGrid::CORE_W - 60, 4, 60, 20);
+    dragWavButton.setBounds (topLay.wav);
+    dragMidiButton.setBounds(topLay.mid);
+    initButton.setBounds    (topLay.init);
+    updateButton.setBounds  (topLay.update);
 
-    // Right Pillar (852..1280): MIDI + Theme + Viz + Auto Group
-    midiOutButton.setBounds (856, 4, 62, 20);
-    themeButton.setBounds   (924, 4, 84, 20);
-    vizButton.setBounds     (1014, 4, 60, 20);
+    midiOutButton.setBounds (topLay.midi);
+    themeButton.setBounds   (topLay.theme);
+    vizButton.setBounds     (topLay.viz);
 
-    autoButton.setBounds    (1084, 4, 42, 20);
-    autoMutKnob->setBounds  (1152, 4, 20, 20);
-    autoDriftKnob->setBounds(1206, 4, 20, 20);
+    autoButton.setBounds    (topLay.autoBtn);
+    autoMutKnob->setBounds  (topLay.autoMut);
+    autoDriftKnob->setBounds(topLay.autoDrift);
 
     // ── Center Core Transport Strip Overlay (all aligned on 28px row) ──
     const int ty = TITLE_H + 134;
