@@ -29,12 +29,13 @@ jobs:
         run: >
           cmake --build build --config Release -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_AU OldSchoolBox_Standalone
-          state_probe toggle_click_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
+          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
 
       - name: Run Verification Probes
         run: |
           ./build/state_probe
           ./build/toggle_click_probe
+          ./build/live_timing_probe
           ./build/acid303_probe
           ./build/kick_probe
           ./build/hats_probe
@@ -84,12 +85,12 @@ jobs:
         run: >
           cmake --build build --config Release -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_Standalone
-          state_probe toggle_click_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
+          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
 
       - name: Run Verification Probes
         shell: pwsh
         run: |
-          $probes = 'state_probe','toggle_click_probe','acid303_probe','kick_probe','hats_probe','aa_probe','master_output_probe'
+          $probes = 'state_probe','toggle_click_probe','live_timing_probe','acid303_probe','kick_probe','hats_probe','aa_probe','master_output_probe'
           foreach ($p in $probes) {
             Write-Host "== $p"
             & ".\build\Release\$p.exe"
@@ -166,12 +167,14 @@ jobs:
         run: >
           cmake --build build -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_Standalone
-          state_probe toggle_click_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
+          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
 
       - name: Run Verification Probes
         run: |
           xvfb-run -a ./build/state_probe
           xvfb-run -a ./build/toggle_click_probe
+          xvfb-run -a ./build/live_timing_probe
+          ./build/live_timing_probe
           ./build/acid303_probe
           ./build/kick_probe
           ./build/hats_probe

@@ -25,7 +25,7 @@ struct TransportSync
     // Sample-accurate scheduled voice event for zero-allocation sub-block splitting
     struct ScheduledEvent
     {
-        enum class Type : uint8_t { DrumTrigger, BassTrigger, BassNoteOff };
+        enum class Type : uint8_t { DrumTrigger, BassTrigger, MidiBassNoteOn, BassNoteOff, ChaosStep };
         int   sampleOffset = 0;
         int   ch           = 0;
         Type  type         = Type::DrumTrigger;
@@ -74,9 +74,14 @@ struct TransportSync
             case ScheduledEvent::Type::BassTrigger:
                 voices.triggerBass303(ev.ch - OsbBus::BASS1, ev.note, ev.vel, ev.slide, ev.accent);
                 break;
+            case ScheduledEvent::Type::MidiBassNoteOn:
+                voices.triggerBass(ev.ch - OsbBus::BASS1, ev.note, ev.vel);
+                break;
             case ScheduledEvent::Type::BassNoteOff:
                 voices.noteOffBass(ev.ch - OsbBus::BASS1);
                 break;
+            case ScheduledEvent::Type::ChaosStep:
+                break; // Handled in PluginProcessor sub-block loop where ChaosSampleBus lives
         }
     }
 
@@ -289,6 +294,10 @@ struct TransportSync
                 lastSteps[idx(ch)] = static_cast<int>(G);
                 seq.currentSteps[idx(ch)].store(localStep, std::memory_order_release);
                 ++firesThisBlock;
+
+                if (ch == 0 && deferredEvents != nullptr)
+                    deferredEvents->push({ sampleOffset, 0, ScheduledEvent::Type::ChaosStep,
+                                           0.0f, static_cast<int>(G & 15), false, false });
 
                 const bool on = seq.getStep(ch, localStep);
                 if (on)

@@ -152,7 +152,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
     voiceBank.consumeUiTriggers();
     midiLearn.processIncomingMidi(midi);
-    MidiRouter::process(midi, voiceBank);
+    TransportSync::EventQueue subBlockEvents;
+    MidiRouter::process(midi, voiceBank, &subBlockEvents, buffer.getNumSamples());
 
     const float swing = apvts.getRawParameterValue(ParamId::SWING)->load();
     const bool  midiOut = apvts.getRawParameterValue(ParamId::MIDI_OUT)->load() > 0.5f;
@@ -204,10 +205,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                           || (apvts.getRawParameterValue(ParamId::DUB_THROW)->load() > 0.5f);
 
     bool autoDubThrow = false;
-    const int prevKickStep = lastSteps[0];
 
     outMidiBuffer.clear();
-    TransportSync::EventQueue subBlockEvents;
     TransportSync::process(getPlayHead(), sequencer, voiceBank, lastSteps, prevBar, swing,
                             scenes.data(), preFillSnapshot, audioRng,
                             midiOut ? &outMidiBuffer : nullptr, pendingMidiNotes,
@@ -215,6 +214,9 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                             autoEnabled ? &autoMode : nullptr, autoMut, autoDr,
                             intPlay, internalPpq, activeBpm, currentSampleRate, buffer.getNumSamples(),
                             &subBlockEvents);
+
+    // Ensure incoming MIDI events are sorted even when sequencer transport is stopped
+    subBlockEvents.sortByOffset();
 
     // Update Beat-Synced 32-Bar LFO Bank deterministically from host PPQ or internal clock
     double activePpq = internalPpq;
@@ -229,14 +231,9 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         beatLfo.update(activePpq);
     }
 
-    // Drive Chaos Sample Bus on every 16th-note step boundary when enabled
-    if (chaosOn && sequencer.isPlaying.load(std::memory_order_acquire) && lastSteps[0] != prevKickStep && lastSteps[0] >= 0)
-    {
-        const int64_t cb = sequencer.currentBar.load(std::memory_order_acquire);
-        const int64_t fb = sequencer.fillStartBar.load(std::memory_order_acquire);
-        const bool inFill = (fb >= 0 && cb == fb);
-        chaosBus.onStep(lastSteps[0] & 15, cb, inFill, chaosBank, chaosDens, chaosGate, chaosPitch, audioRng, autoDubThrow);
-    }
+    const int64_t chaosBar = sequencer.currentBar.load(std::memory_order_acquire);
+    const int64_t chaosFillBar = sequencer.fillStartBar.load(std::memory_order_acquire);
+    const bool chaosInFill = (chaosFillBar >= 0 && chaosBar == chaosFillBar);
 
     // Advance the visual sample counter (drives all decay envelopes in UI)
     visualState.advance(buffer.getNumSamples());
@@ -320,7 +317,16 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     while (nextEventIdx < subBlockEvents.count
            && subBlockEvents.events[static_cast<size_t>(nextEventIdx)].sampleOffset <= offset)
     {
-        TransportSync::dispatchEvent(voiceBank, subBlockEvents.events[static_cast<size_t>(nextEventIdx)]);
+        const auto& ev = subBlockEvents.events[static_cast<size_t>(nextEventIdx)];
+        if (ev.type == TransportSync::ScheduledEvent::Type::ChaosStep)
+        {
+            if (chaosOn)
+                chaosBus.onStep(ev.note, chaosBar, chaosInFill, chaosBank, chaosDens, chaosGate, chaosPitch, audioRng, autoDubThrow);
+        }
+        else
+        {
+            TransportSync::dispatchEvent(voiceBank, ev);
+        }
         ++nextEventIdx;
     }
 
