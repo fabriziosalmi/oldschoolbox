@@ -28,19 +28,30 @@ public:
         noiseLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 8000.0 / sr));
         // Body LP @ 10kHz
         bodyLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 10000.0 / sr));
+        // Output LP @ 13.5kHz + 28 Hz DC blocker
+        outLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 13500.0 / sr));
+        dcCoeff = static_cast<float>(std::exp(-Dsp::TWO_PI * 28.0 / sr));
+        dcX1 = dcY1 = 0.0f;
+        // 1.8 ms retrigger de-click
+        declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
+        declickTail = lastOut = 0.0f;
     }
 
     void setParams(const Params& p) { params = p; }
 
     void trigger(float velocity = 1.0f)
     {
+        if (samplesRemaining > 0)
+            declickTail = std::clamp(declickTail + lastOut, -1.0f, 1.0f);
+
         vel = std::clamp(velocity, 0.0f, 1.0f);
         durationSamples  = static_cast<int>(sampleRate * params.decay * 3.5);
         samplesRemaining = durationSamples;
         phase = 0.0;
         pitchFast = pitchSlow = 1.0f;
-        noiseGen.reset(31337);
-        noiseHpState = noiseLpState = bodyLpState = 0.0f;
+        noiseGen.reset(31337u ^ (++hitCounter * 2654435761u));
+        noiseHpState = noiseLpState = bodyLpState = outLpState = 0.0f;
+        dcX1 = dcY1 = 0.0f;
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
 
@@ -72,7 +83,8 @@ public:
         phase += Dsp::TWO_PI * freq / sampleRate;
         if (phase >= Dsp::TWO_PI) phase -= Dsp::TWO_PI;
 
-        float tone = fastSinD(phase) * (1.0f - params.noise * 0.6f) * envState;
+        const float velAmp = 0.55f + 0.45f * vel;
+        float tone = fastSinD(phase) * (1.0f - params.noise * 0.6f) * envState * velAmp;
 
         // LP filter on tone body
         bodyLpState += bodyLpAlpha * (tone - bodyLpState);
@@ -83,13 +95,26 @@ public:
         noiseHpState += noiseHpAlpha * (raw - noiseHpState);
         float hp = raw - noiseHpState;
         noiseLpState += noiseLpAlpha * (hp - noiseLpState);
-        float n = noiseLpState * params.noise * noiseEnvState;
+        float n = noiseLpState * params.noise * noiseEnvState * velAmp;
 
-        // Mix + saturation
+        // Mix + saturation + out LP + 28 Hz DC blocker
         float out = fastTanh((tone + n) * 1.3f) * 0.8f;
+        outLpState += outLpAlpha * (out - outLpState);
+        out = outLpState;
+        dcY1 = out - dcX1 + dcCoeff * dcY1;
+        dcX1 = out;
+        out = dcY1;
 
         if (attackCounter < attackSamples)
             out *= static_cast<float>(attackCounter++) / static_cast<float>(attackSamples);
+
+        if (std::abs(declickTail) > 1.0e-5f)
+        {
+            out = std::clamp(out + declickTail, -0.98f, 0.98f);
+            declickTail *= declickCoeff;
+        }
+        else declickTail = 0.0f;
+        lastOut = out;
 
         return out;
     }
@@ -107,6 +132,10 @@ private:
     float    noiseHpState = 0.0f, noiseHpAlpha = 0.1f;
     float    noiseLpState = 0.0f, noiseLpAlpha = 0.1f;
     float    bodyLpState = 0.0f, bodyLpAlpha = 0.1f;
+    float    outLpState = 0.0f, outLpAlpha = 0.1f;
+    float    dcCoeff = 0.996f, dcX1 = 0.0f, dcY1 = 0.0f;
+    float    declickCoeff = 0.985f, declickTail = 0.0f, lastOut = 0.0f;
     NoiseGen noiseGen { 31337 };
+    uint32_t hitCounter = 0;
     int      attackSamples = 22, attackCounter = 22;
 };

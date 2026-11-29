@@ -29,6 +29,7 @@ public:
             if (allpassL[idx].size > MAX_AP) allpassL[idx].size = MAX_AP;
             if (allpassR[idx].size > MAX_AP) allpassR[idx].size = MAX_AP;
         }
+        inHpAlpha = static_cast<float>(std::exp(-6.283185307179586 * 160.0 / std::max(8000.0, sr)));
         reset();
     }
 
@@ -38,6 +39,7 @@ public:
         for (auto& c : combR)    { c.buf.fill(0); c.filterStore = 0; c.idx = 0; }
         for (auto& a : allpassL) { a.buf.fill(0); a.idx = 0; }
         for (auto& a : allpassR) { a.buf.fill(0); a.idx = 0; }
+        inHpState = inHpPrev = 0.0f;
     }
 
     // size: 0..1 (room size — feedback). damp: 0..1 (HF damping, sample-rate invariant!).
@@ -53,9 +55,11 @@ public:
     // Output is tuned for ~unity gain at maximum room size.
     void process(float inL, float inR, float& outL, float& outR)
     {
-        // Lower input scale (0.0075 -> 0.0045) — the previous value pushed wet
-        // ≈1.8× input at heavy feedback, which clipped when stacked on dry.
-        const float scaledIn = (inL + inR) * 0.0045f;
+        // Lower input scale (0.0075 -> 0.0045) + 160 Hz HPF so low-end mud never stacks in the reverb tail.
+        const float monoIn = (inL + inR) * 0.0045f;
+        inHpState = inHpAlpha * (inHpState + monoIn - inHpPrev);
+        inHpPrev = monoIn;
+        const float scaledIn = inHpState;
         float wL = 0.0f, wR = 0.0f;
         for (int i = 0; i < 8; ++i)
         {
@@ -114,4 +118,7 @@ private:
     double sampleRate     = 44100.0;
     float  roomFeedback   = 0.85f;
     float  damping        = 0.20f;
+    float  inHpAlpha      = 0.977f;
+    float  inHpState      = 0.0f;
+    float  inHpPrev       = 0.0f;
 };

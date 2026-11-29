@@ -121,56 +121,57 @@ public:
         const double freq = static_cast<double>(std::clamp(params.tune + extraPitch * pitchSweep,
                                                            25.0f, 1300.0f));
 
-        // ── Main body oscillator (2× oversampled for cleaner drive harmonics) ──
+        // ── Main body oscillator (true 2× oversampled through harmonics & DRIVE waveshaper) ──
         const double phaseInc = (Dsp::TWO_PI * freq) / sampleRate;
-
-        // Midpoint sample
-        phase += phaseInc * 0.5;
-        if (phase >= Dsp::TWO_PI) phase -= Dsp::TWO_PI;
-        float bodyMid = fastSinD(phase);
-
-        // Actual sample
-        phase += phaseInc * 0.5;
-        if (phase >= Dsp::TWO_PI) phase -= Dsp::TWO_PI;
-        float bodyEnd = fastSinD(phase);
-
-        // Average for 2× oversampled body
-        float body = (bodyMid + bodyEnd) * 0.5f;
-        double harmonicPhase = phase * 2.0;
-        if (harmonicPhase >= Dsp::TWO_PI) harmonicPhase -= Dsp::TWO_PI;
-        body += fastSinD(harmonicPhase) * (0.035f + params.drive * 0.075f) * bodyEnv;
-        double thirdPhase = phase * 3.0;
-        while (thirdPhase >= Dsp::TWO_PI) thirdPhase -= Dsp::TWO_PI;
-        body += fastSinD(thirdPhase) * params.drive * 0.115f * bodyEnv;
-        body *= 1.0f + punchBodyEnv * params.punch * 4.60f;
-
+        const float punchScale = 1.0f + punchBodyEnv * params.punch * 4.60f;
+        const float h2Gain = (0.035f + params.drive * 0.075f) * bodyEnv;
+        const float h3Gain = params.drive * 0.115f * bodyEnv;
         knockPhase += (Dsp::TWO_PI * (115.0 + params.tune * 1.25 + params.pitchEnv * 85.0)) / sampleRate;
         if (knockPhase >= Dsp::TWO_PI) knockPhase -= Dsp::TWO_PI;
         const float knockAmt = (0.08f + params.punch * 0.16f + params.pitchEnv * 0.06f) * (1.0f - params.sub * 0.18f);
-        body += fastSinD(knockPhase) * knockEnv * knockAmt;
+        const float knockSample = fastSinD(knockPhase) * knockEnv * knockAmt;
 
-        // Body saturation — parallel asymmetric clip keeps weight while adding edge.
-        if (params.drive > 0.001f)
+        auto evalBody = [&](double ph) -> float
         {
-            const float dry = body;
-            const float shapedIn = body + body * body * (0.10f * params.drive);
-            float driven = fastTanh(shapedIn * (1.0f + params.drive * 12.5f));
-            if (driven > 0.0f) driven *= (1.0f - params.drive * 0.10f);
-            float bite = driven - dry;
-            bite = fastTanh(bite * (1.8f + params.drive * 4.4f));
-            body = dry * (1.0f - params.drive * 0.50f)
-                 + driven * (0.30f + params.drive * 0.56f)
-                 + bite * params.drive * 0.30f;
-            body *= 0.88f / (0.72f + params.drive * 0.24f);
-        }
+            float b = fastSinD(ph);
+            double h2 = ph * 2.0;
+            if (h2 >= Dsp::TWO_PI) h2 -= Dsp::TWO_PI;
+            b += fastSinD(h2) * h2Gain;
+            double h3 = ph * 3.0;
+            while (h3 >= Dsp::TWO_PI) h3 -= Dsp::TWO_PI;
+            b += fastSinD(h3) * h3Gain;
+            b = b * punchScale + knockSample;
 
-        body *= bodyEnv;
+            if (params.drive > 0.001f)
+            {
+                const float dry = b;
+                const float shapedIn = b + b * b * (0.10f * params.drive);
+                float driven = fastTanh(shapedIn * (1.0f + params.drive * 12.5f));
+                if (driven > 0.0f) driven *= (1.0f - params.drive * 0.10f);
+                float bite = fastTanh((driven - dry) * (1.8f + params.drive * 4.4f));
+                b = dry * (1.0f - params.drive * 0.50f)
+                  + driven * (0.30f + params.drive * 0.56f)
+                  + bite * params.drive * 0.30f;
+                b *= 0.88f / (0.72f + params.drive * 0.24f);
+            }
+            return b;
+        };
 
-        // ── Sub oscillator (octave below, faded in to keep transient clean) ──
+        phase += phaseInc * 0.5;
+        if (phase >= Dsp::TWO_PI) phase -= Dsp::TWO_PI;
+        const float bodyMid = evalBody(phase);
+
+        phase += phaseInc * 0.5;
+        if (phase >= Dsp::TWO_PI) phase -= Dsp::TWO_PI;
+        const float bodyEnd = evalBody(phase);
+
+        float body = (bodyMid + bodyEnd) * 0.5f * bodyEnv;
+
+        // ── Sub oscillator (octave below, 34 Hz floor to avoid infrasonic headroom loss) ──
         subFade = std::min(1.0f, subFade + subFadeInc);
         const double subTracking = 0.08 + params.pitchEnv * 0.12;
-        const double subFreq = (static_cast<double>(params.tune)
-                              + (freq - static_cast<double>(params.tune)) * subTracking) * 0.5;
+        const double subFreq = std::max(34.0, (static_cast<double>(params.tune)
+                              + (freq - static_cast<double>(params.tune)) * subTracking) * 0.5);
         subPhase += (Dsp::TWO_PI * subFreq) / sampleRate;
         if (subPhase >= Dsp::TWO_PI) subPhase -= Dsp::TWO_PI;
         const float subRaw = fastSinD(subPhase) * subEnv * params.sub * subFade;
@@ -205,8 +206,9 @@ public:
             beaterEnv *= beaterCoeff;
         }
 
-        // ── Final mix ──
-        float out = body * 0.52f + subOsc * 0.41f + click * 0.17f + beater * 0.24f;
+        // ── Final mix (velBody preserves 1.0x at full velocity while giving ghost hits dynamic range) ──
+        const float velBody = 0.55f + 0.45f * vel;
+        float out = (body * 0.52f + subOsc * 0.41f) * velBody + click * 0.17f + beater * 0.24f;
 
         // ── DC blocker (removes drive-asymmetry offset) ──
         // y[n] = (x[n] - x[n-1]) + alpha * y[n-1]

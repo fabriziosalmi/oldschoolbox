@@ -50,7 +50,7 @@ struct BassVoice
         fbHpState = 0.0f;
         sqrHpState = 0.0f;
         subCompLpState = 0.0f;
-        outHpPrev = outHpState = 0.0f;
+        outHpPrev = outHpState = outHpPrev2 = outHpState2 = 0.0f;
         dcBlock = dcPrev = 0.0f;
         decimator.prepare(osRate);
         decimator.reset();
@@ -259,13 +259,16 @@ struct BassVoice
         }
         float filtered = decimator.output();        // steep FIR decimation 4× → 1×
 
-        // Optional output HPF (e.g. 135 Hz on BASS2 so it never clashes with BASS1 sub)
+        // Optional 2-pole (12 dB/oct) output HPF (e.g. 135 Hz on BASS2 so it never clashes with BASS1 sub)
         if (outHpAlpha > 0.0f)
         {
-            const float hp = outHpAlpha * (outHpState + filtered - outHpPrev);
+            const float hp1 = outHpAlpha * (outHpState + filtered - outHpPrev);
             outHpPrev = filtered;
-            outHpState = hp;
-            filtered = hp;
+            outHpState = hp1;
+            const float hp2 = outHpAlpha * (outHpState2 + hp1 - outHpPrev2);
+            outHpPrev2 = hp1;
+            outHpState2 = hp2;
+            filtered = hp2;
         }
 
         // DC blocker
@@ -330,6 +333,7 @@ private:
     float outHpHz = 0.0f;
     float outHpAlpha = 0.0f;
     float outHpPrev = 0.0f, outHpState = 0.0f;
+    float outHpPrev2 = 0.0f, outHpState2 = 0.0f;
     float attackRamp = 1.0f, attackRampInc = 0.05f;
     bool  phaseResetEnabled = false;
     FirDecimator decimator;   // 4× → 1× anti-alias decimation of the nonlinear chain

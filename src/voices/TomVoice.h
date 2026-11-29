@@ -24,6 +24,8 @@ public:
         pitchSlowCoeff = static_cast<float>(std::exp(-1.0 / (0.060 * sr)));
         bodyLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 8000.0 / sr));
         clickHpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 1500.0 / sr));
+        dcCoeff = static_cast<float>(std::exp(-Dsp::TWO_PI * 28.0 / sr));
+        dcX1 = dcY1 = 0.0f;
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
         declickTail = lastOut = 0.0f;
     }
@@ -40,9 +42,10 @@ public:
         phase      = 0.0;
         pitchFast  = 1.0f;
         pitchSlow  = 1.0f;
-        noiseGen.reset(55555);
+        noiseGen.reset(55555u ^ (++hitCounter * 2654435761u));
         bodyLpState = 0.0f;
         clickHpState = 0.0f;
+        dcX1 = dcY1 = 0.0f;
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
 
@@ -54,7 +57,7 @@ public:
         attackEnv = 1.0f;
 
         clickEnv   = 1.0f;
-        clickCoeff = static_cast<float>(std::exp(-1.0 / (0.003 * sampleRate)));
+        clickCoeff = static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate)));
     }
 
     bool isActive() const { return samplesRemaining > 0; }
@@ -80,32 +83,35 @@ public:
 
         float body = fastSinD(phase) * bodyEnv;
         const float velPunch = 0.6f + 0.4f * vel;
-        body *= 1.0f + attackEnv * 0.5f * velPunch;            // velocity-driven attack punch
+        body *= 1.0f + attackEnv * (0.35f + 0.45f * params.attack) * velPunch; // attack- + velocity-driven punch
         double h2 = phase * 2.0; if (h2 >= Dsp::TWO_PI) h2 -= Dsp::TWO_PI;
-        body += fastSinD(h2) * bodyEnv * attackEnv * 0.15f * velPunch;  // 2nd-harmonic thunk at attack
+        body += fastSinD(h2) * bodyEnv * attackEnv * (0.12f + 0.14f * params.attack) * velPunch;  // 2nd-harmonic thunk at attack
 
         // LP filter on body @ 8kHz (warm analog tone)
         bodyLpState += bodyLpAlpha * (body - bodyLpState);
         body = bodyLpState;
 
-        // HP-filtered click transient (clean attack)
+        // HP-filtered click transient (clean, audible stick attack)
         float click = 0.0f;
         if (clickEnv > 0.0001f)
         {
             float raw = noiseGen.tick() * clickEnv;
             clickHpState += clickHpAlpha * (raw - clickHpState);
-            click = (raw - clickHpState) * params.attack * 0.5f * (0.6f + 0.4f * vel);
+            click = (raw - clickHpState) * params.attack * 0.75f * (0.6f + 0.4f * vel);
             clickEnv *= clickCoeff;
         }
 
-        // Output saturation + 0.9x for headroom
+        // Output saturation + 0.9x for headroom + 28 Hz DC/sub guard
         float out = fastTanh((body * 0.85f + click) * 1.2f) * 0.90f;
+        dcY1 = out - dcX1 + dcCoeff * dcY1;
+        dcX1 = out;
+        out = dcY1;
 
         if (attackCounter < attackSamples)
             out *= static_cast<float>(attackCounter++) / static_cast<float>(attackSamples);
         if (std::abs(declickTail) > 1.0e-5f)
         {
-            out += declickTail;
+            out = std::clamp(out + declickTail, -0.98f, 0.98f);
             declickTail *= declickCoeff;
         }
         else declickTail = 0.0f;
@@ -126,7 +132,9 @@ private:
     float    clickEnv = 0.0f, clickCoeff = 0.0f;
     float    bodyLpState = 0.0f, bodyLpAlpha = 0.1f;
     float    clickHpState = 0.0f, clickHpAlpha = 0.1f;
+    float    dcCoeff = 0.996f, dcX1 = 0.0f, dcY1 = 0.0f;
     NoiseGen noiseGen { 55555 };
+    uint32_t hitCounter = 0;
     int      attackSamples = 22, attackCounter = 22;
     float    declickCoeff = 0.985f, declickTail = 0.0f, lastOut = 0.0f;
 };
