@@ -105,7 +105,7 @@ namespace ParamId
     constexpr const char* AUTO_MUTATION = "auto_mutation";
     constexpr const char* AUTO_DRIFT    = "auto_drift";
 
-    // CHAOS // UNDERGROUND SAMPLE BUS
+    // CHAOS // UNDERGROUND SAMPLE BUS A & B
     constexpr const char* CHAOS_ENABLE  = "chaos_enable";
     constexpr const char* CHAOS_BANK    = "chaos_bank";   // 0..7 factory, 8=custom WAV
     constexpr const char* CHAOS_DENSITY = "chaos_density";
@@ -113,6 +113,14 @@ namespace ParamId
     constexpr const char* CHAOS_GRIT    = "chaos_grit";
     constexpr const char* CHAOS_PITCH   = "chaos_pitch";
     constexpr const char* CHAOS_VOL     = "chaos_vol";
+
+    constexpr const char* CHAOS_B_ENABLE  = "chaos_b_enable";
+    constexpr const char* CHAOS_B_BANK    = "chaos_b_bank";
+    constexpr const char* CHAOS_B_DENSITY = "chaos_b_density";
+    constexpr const char* CHAOS_B_GATE    = "chaos_b_gate";
+    constexpr const char* CHAOS_B_GRIT    = "chaos_b_grit";
+    constexpr const char* CHAOS_B_PITCH   = "chaos_b_pitch";
+    constexpr const char* CHAOS_B_VOL     = "chaos_b_vol";
 
     // Live FX & Master Sound System controls
     constexpr const char* DUB_THROW     = "dub_throw";    // momentary delay feedback throw

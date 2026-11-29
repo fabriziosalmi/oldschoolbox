@@ -126,6 +126,7 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
 
     voiceBank.prepare(sampleRate);
     chaosBus.prepare(sampleRate);
+    chaosBusB.prepare(sampleRate);
     spiralFx.prepare(sampleRate);
     plateReverb.prepare(sampleRate);
     bandIsolator.prepare(sampleRate);
@@ -202,6 +203,14 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     const float chaosGrit  = apvts.getRawParameterValue(ParamId::CHAOS_GRIT)->load();
     const float chaosPitch = apvts.getRawParameterValue(ParamId::CHAOS_PITCH)->load();
     const float chaosVol   = apvts.getRawParameterValue(ParamId::CHAOS_VOL)->load();
+
+    const bool  chaosBOn    = apvts.getRawParameterValue(ParamId::CHAOS_B_ENABLE)->load() > 0.5f;
+    const int   chaosBBank  = static_cast<int>(apvts.getRawParameterValue(ParamId::CHAOS_B_BANK)->load());
+    const float chaosBDens  = apvts.getRawParameterValue(ParamId::CHAOS_B_DENSITY)->load();
+    const float chaosBGate  = apvts.getRawParameterValue(ParamId::CHAOS_B_GATE)->load();
+    const float chaosBGrit  = apvts.getRawParameterValue(ParamId::CHAOS_B_GRIT)->load();
+    const float chaosBPitch = apvts.getRawParameterValue(ParamId::CHAOS_B_PITCH)->load();
+    const float chaosBVol   = apvts.getRawParameterValue(ParamId::CHAOS_B_VOL)->load();
     const bool  monoSubOn  = apvts.getRawParameterValue(ParamId::MONO_SUB)->load() > 0.5f;
     const bool  dubThrowUi = dubThrowHeld.load(std::memory_order_acquire)
                           || (apvts.getRawParameterValue(ParamId::DUB_THROW)->load() > 0.5f);
@@ -306,6 +315,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     // BUG FIX: process in chunks to handle buffers > STACK_MAX (offline bounce)
     analyzer.beginBlock(numSamples);
     chaosBus.consumeManualTrigger(chaosBank);
+    chaosBusB.consumeManualTrigger(chaosBBank);
 
     constexpr int STACK_MAX = 2048;
     float tmpL[STACK_MAX], tmpR[STACK_MAX];
@@ -326,6 +336,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         {
             if (chaosOn)
                 chaosBus.onStep(ev.note, chaosBar, chaosInFill, chaosBank, chaosDens, chaosGate, chaosPitch, audioRng, autoDubThrow);
+            if (chaosBOn)
+                chaosBusB.onStep(ev.note, chaosBar, chaosInFill, chaosBBank, chaosBDens, chaosBGate, chaosBPitch, audioRng, autoDubThrow);
         }
         else
         {
@@ -466,7 +478,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     for (int i = 0; i < blockSize; ++i)
         fxDuckBuf[i] = voiceBank.tickFxDuck();
 
-    // ── Underground Chaos Sample Bus (mixed into master pre-FX, ducked by Kick + tapped to Spiral FX) ──
+    // ── Underground Chaos Sample Bus A & B (mixed into master pre-FX, ducked by Kick + tapped to Spiral FX) ──
     if ((chaosOn || chaosBus.isPlaying()) && chaosVol > 0.001f)
     {
         const bool chaosToXy = chaosillator.matchesChaos();
@@ -477,6 +489,22 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             float cL = 0.0f, cR = 0.0f;
             chaosBus.process(cL, cR, chaosGrit, chaosVol, fxDuckBuf[i]);
             analyzer.feedChaosSample(cL, cR);
+            dstL[i] += cL;
+            dstR[i] += cR;
+            spiralInL[i] += cL;
+            spiralInR[i] += cR;
+        }
+    }
+    if ((chaosBOn || chaosBusB.isPlaying()) && chaosBVol > 0.001f)
+    {
+        const bool chaosToXy = chaosillator.matchesChaos();
+        float* dstL = chaosToXy ? xyBusL : (mainL + offset);
+        float* dstR = chaosToXy ? xyBusR : (mainR + offset);
+        for (int i = 0; i < blockSize; ++i)
+        {
+            float cL = 0.0f, cR = 0.0f;
+            chaosBusB.process(cL, cR, chaosBGrit, chaosBVol, fxDuckBuf[i]);
+            analyzer.feedChaosBSample(cL, cR);
             dstL[i] += cL;
             dstR[i] += cR;
             spiralInL[i] += cL;

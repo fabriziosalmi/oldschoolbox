@@ -2568,12 +2568,21 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
             voiceBank.requestTrigger(ch);
             return;
         }
-        // Quick Jam 4-Slot Pattern Preset Pill (Click: load | Shift+Click: save custom | Alt+Click: vary)
+        // Quick Jam 4-Slot Pattern Preset Pill (Click: load | Right-Click: off/clear | Shift+Click: save custom | Alt+Click: vary)
         const auto qr = stripQuickSlotRect(ch);
         if (qr.contains(e.x, e.y))
         {
             const int slotIdx = std::clamp((e.x - qr.getX()) * 4 / std::max(1, qr.getWidth()), 0, 3);
-            if (e.mods.isShiftDown() || e.mods.isCommandDown())
+            if (e.mods.isRightButtonDown())
+            {
+                undoRef.push(sequencer);
+                sequencer.clearChannel(ch);
+                activeQuickSlot[idx(ch)] = -1;
+                MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  QUICK PATTERN OFF";
+                MusicalUnits::hud().activeParamId.clear();
+                MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+            }
+            else if (e.mods.isShiftDown() || e.mods.isCommandDown())
             {
                 quickSlots[idx(ch)][static_cast<size_t>(slotIdx)] = ChannelPatternPresets::capture(sequencer, ch);
                 activeQuickSlot[idx(ch)] = slotIdx;

@@ -54,34 +54,34 @@ namespace UiLayout
 
     struct BottomBay
     {
-        juce::Rectangle<float> samplerBay, masterBay;
-        juce::Rectangle<int> driveSec, reverbSec, delaySec, compSec, washSec, masterSec;
-        int dividers[5] {};
+        juce::Rectangle<float> samplerABay, masterBay, samplerBBay;
+        juce::Rectangle<int> driveSec, compSec, washSec, masterOutSec;
+        juce::Rectangle<int> reverbSec, delaySec;
+        int divA[3] {}; // Face A dividers inside masterBay
+        int divB[2] {}; // Face B dividers inside masterBay
 
         static BottomBay compute(int totalW, int modY, int modH) noexcept
         {
             BottomBay b {};
-            b.samplerBay = { 12.0f, static_cast<float>(modY), 412.0f, static_cast<float>(modH) };
-            b.masterBay  = { 432.0f, static_cast<float>(modY), static_cast<float>(totalW - 444), static_cast<float>(modH) };
+            // 3 symmetric columns aligned 1:1 with Ch 1-4 | Center HUD | Ch 5-8
+            b.samplerABay = { 12.0f,  static_cast<float>(modY), 412.0f, static_cast<float>(modH) };
+            b.masterBay   = { 432.0f, static_cast<float>(modY), 416.0f, static_cast<float>(modH) };
+            b.samplerBBay = { 856.0f, static_cast<float>(modY), static_cast<float>(totalW - 868), static_cast<float>(modH) };
 
-            // Procedural horizontal partitioning of the 836px Master FX bay
-            const int x0 = 436;
-            b.driveSec  = { x0, modY + 6, 82, modH - 12 };
-            b.dividers[0] = b.driveSec.getRight() + 4;
+            // Center MASTER bay: Face A [DRIVE | COMP | WASH] + always-visible [MASTER OUT]
+            b.driveSec     = { 436, modY + 6, 80, modH - 12 };
+            b.divA[0]      = b.driveSec.getRight() + 2;
+            b.compSec      = { b.divA[0] + 2, modY + 6, 88, modH - 12 };
+            b.divA[1]      = b.compSec.getRight() + 2;
+            b.washSec      = { b.divA[1] + 2, modY + 6, 136, modH - 12 };
+            b.divA[2]      = b.washSec.getRight() + 4;
+            b.masterOutSec = { b.divA[2] + 2, modY + 6, 92, modH - 12 };
 
-            b.reverbSec = { b.dividers[0] + 4, modY + 6, 140, modH - 12 };
-            b.dividers[1] = b.reverbSec.getRight() + 6;
-
-            b.delaySec  = { b.dividers[1] + 4, modY + 6, 222, modH - 12 };
-            b.dividers[2] = b.delaySec.getRight() + 4;
-
-            b.compSec   = { b.dividers[2] + 4, modY + 6, 88, modH - 12 };
-            b.dividers[3] = b.compSec.getRight() + 6;
-
-            b.washSec   = { b.dividers[3] + 4, modY + 6, 134, modH - 12 };
-            b.dividers[4] = b.washSec.getRight() + 4;
-
-            b.masterSec = { b.dividers[4] + 4, modY + 6, 118, modH - 12 };
+            // Center MASTER bay: Face B [REVERB | DELAY] + always-visible [MASTER OUT]
+            b.reverbSec    = { 436, modY + 6, 124, modH - 12 };
+            b.divB[0]      = b.reverbSec.getRight() + 2;
+            b.delaySec     = { b.divB[0] + 2, modY + 6, 184, modH - 12 };
+            b.divB[1]      = b.divA[2];
             return b;
         }
     };

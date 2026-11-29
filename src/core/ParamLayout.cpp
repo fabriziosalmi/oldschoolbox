@@ -143,7 +143,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     addF(ParamId::AUTO_MUTATION, "Auto Mutation", 0.f, 1.f, 0.01f, 0.40f);
     addF(ParamId::AUTO_DRIFT,    "Auto Drift",    0.f, 1.f, 0.01f, 0.35f);
 
-    // CHAOS // UNDERGROUND SAMPLE BUS
+    // CHAOS // UNDERGROUND SAMPLE BUS A & B
     layout.add(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamId::CHAOS_ENABLE, 1 }, "Chaos Bus", false));
     layout.add(std::make_unique<juce::AudioParameterInt>(
@@ -153,6 +153,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     addF(ParamId::CHAOS_GRIT,    "Chaos Grit",    0.f, 1.f, 0.01f, 0.45f);
     addF(ParamId::CHAOS_PITCH,   "Chaos Pitch",   0.f, 1.f, 0.01f, 0.40f);
     addF(ParamId::CHAOS_VOL,     "Chaos Volume",  0.f, 1.f, 0.01f, 0.65f);
+
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::CHAOS_B_ENABLE, 1 }, "Sampler B Bus", false));
+    layout.add(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{ ParamId::CHAOS_B_BANK, 1 }, "Sampler B Bank", 0, 8, 1));
+    addF(ParamId::CHAOS_B_DENSITY, "Sampler B Density", 0.f, 1.f, 0.01f, 0.40f);
+    addF(ParamId::CHAOS_B_GATE,    "Sampler B Gate",    0.f, 1.f, 0.01f, 0.50f);
+    addF(ParamId::CHAOS_B_GRIT,    "Sampler B Grit",    0.f, 1.f, 0.01f, 0.35f);
+    addF(ParamId::CHAOS_B_PITCH,   "Sampler B Pitch",   0.f, 1.f, 0.01f, 0.45f);
+    addF(ParamId::CHAOS_B_VOL,     "Sampler B Volume",  0.f, 1.f, 0.01f, 0.65f);
 
     // Live Dub-Throw + Spiral FX Drive + Master Mono-Maker < 120 Hz + Bipolar DJ Isolator ("WASH")
     layout.add(std::make_unique<juce::AudioParameterBool>(
