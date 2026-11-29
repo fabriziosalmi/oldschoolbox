@@ -81,9 +81,9 @@ private:
     std::unique_ptr<juce::Slider> masterVolFader;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterVolAttachment;
 
-    // Chaos Sample Bus controls (live inside Center Screen when CHAOS tab is active + quick toggle in bottom rack!)
-    juce::TextButton chaosEnableButton;
-    juce::TextButton chaosOpenButton;
+    // Chaos Sample Bus A & B controls (symmetric bottom-left & bottom-right 416px bays)
+    juce::TextButton chaosEnableButton, chaosBEnableButton;
+    juce::TextButton chaosOpenButton, chaosBOpenButton;
     juce::TextButton chaosTrigButton;
     juce::TextButton chaosLoopButton;
     juce::TextButton chaosRevButton;
@@ -91,8 +91,14 @@ private:
     juce::TextButton chaosSpiralButton;
     juce::TextButton chaosBankButton;
     juce::TextButton chaosWavButton;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> chaosEnableAttachment;
-    std::array<MasterKnob, 5> chaosKnobs; // DENS, GATE, GRIT, PTCH, VOL
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> chaosEnableAttachment, chaosBEnableAttachment;
+    std::array<MasterKnob, 4> chaosKnobs;  // Sampler A: DENS, GATE, GRIT, PTCH
+    std::array<MasterKnob, 4> chaosBKnobs; // Sampler B: DENS, GATE, GRIT, PTCH
+    std::unique_ptr<juce::Slider> chaosVolFader, chaosBVolFader;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> chaosVolAttachment, chaosBVolAttachment;
+
+    bool masterFlipped = false;
+    juce::TextButton masterFlipButton;
 
     // Master FX extra controls + Top-bar THEME switch
     juce::TextButton dubThrowButton;
@@ -146,6 +152,7 @@ private:
     void layoutChaosControls();
     void updateSyncLabel();
     void updateChaosBankLabel();
+    void updateMasterFaceVisibility();
     void refreshSceneVisuals();
     void syncAllGhosts();
     void toggleProHud(bool open);

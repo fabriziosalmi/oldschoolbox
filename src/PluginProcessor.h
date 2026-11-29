@@ -90,6 +90,7 @@ public:
     VisualState     visualState;
     AutoMode        autoMode;
     ChaosSampleBus  chaosBus;
+    ChaosSampleBus  chaosBusB;
     SpiralFx        spiralFx;
     BeatLfoBank     beatLfo;
     BandIsolator    bandIsolator;

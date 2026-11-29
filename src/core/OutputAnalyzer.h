@@ -49,6 +49,8 @@ public:
         }
         chaosPeakLocal = 0.0f;
         chaosPeakOut.store(0.0f, std::memory_order_relaxed);
+        chaosBPeakLocal = 0.0f;
+        chaosBPeakOut.store(0.0f, std::memory_order_relaxed);
         compGrDbOut.store(0.0f, std::memory_order_relaxed);
         corrNum = corrDenL = corrDenR = 0.0f;
         phaseCorrOut.store(1.0f, std::memory_order_relaxed);
@@ -69,6 +71,7 @@ public:
         for (int v = 0; v < NUM_VOICES; ++v)
             voicePeakLocal[static_cast<std::size_t>(v)] *= decay;
         chaosPeakLocal *= decay;
+        chaosBPeakLocal *= decay;
     }
 
     // Audio thread: feed post-fader stereo audio for voice 0..7
@@ -90,6 +93,11 @@ public:
     {
         const float a = std::max(std::abs(L), std::abs(R));
         if (a > chaosPeakLocal) chaosPeakLocal = a;
+    }
+    void feedChaosBSample(float L, float R)
+    {
+        const float a = std::max(std::abs(L), std::abs(R));
+        if (a > chaosBPeakLocal) chaosBPeakLocal = a;
     }
 
     // Audio thread: store Glue Compressor Gain Reduction (dB)
@@ -144,6 +152,7 @@ public:
         for (int v = 0; v < NUM_VOICES; ++v)
             voicePeakOut[static_cast<std::size_t>(v)].store(voicePeakLocal[static_cast<std::size_t>(v)], std::memory_order_relaxed);
         chaosPeakOut.store(chaosPeakLocal, std::memory_order_relaxed);
+        chaosBPeakOut.store(chaosBPeakLocal, std::memory_order_relaxed);
 
         const float denom = std::sqrt(std::max(1.0e-12f, corrDenL * corrDenR));
         const float corr = (corrDenL + corrDenR > 1.0e-7f) ? std::clamp(corrNum / denom, -1.0f, 1.0f) : 1.0f;
@@ -168,7 +177,8 @@ public:
     {
         return (v >= 0 && v < NUM_VOICES) ? voicePeakOut[static_cast<std::size_t>(v)].load(std::memory_order_relaxed) : 0.0f;
     }
-    float getChaosPeak() const { return chaosPeakOut.load(std::memory_order_relaxed); }
+    float getChaosPeak()  const { return chaosPeakOut.load(std::memory_order_relaxed); }
+    float getChaosBPeak() const { return chaosBPeakOut.load(std::memory_order_relaxed); }
     float getCompGrDb()  const { return compGrDbOut.load(std::memory_order_relaxed); }
     float getPhaseCorr() const { return phaseCorrOut.load(std::memory_order_relaxed); }
     float getBand(int b) const
@@ -196,7 +206,7 @@ private:
     float peakLLocal = 0.0f, peakRLocal = 0.0f;
     float rmsLLocal  = 0.0f, rmsRLocal  = 0.0f;
     std::array<float, NUM_VOICES> voicePeakLocal {};
-    float chaosPeakLocal = 0.0f;
+    float chaosPeakLocal = 0.0f, chaosBPeakLocal = 0.0f;
     float corrNum = 0.0f, corrDenL = 0.0f, corrDenR = 0.0f;
     float svfLp[NUM_BANDS] {}, svfBp[NUM_BANDS] {};
     float svfG[NUM_BANDS]  {}, svfDamp[NUM_BANDS] {};
@@ -207,7 +217,8 @@ private:
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f };
     std::atomic<float> rmsL  { 0.0f }, rmsR  { 0.0f };
     std::array<std::atomic<float>, NUM_VOICES> voicePeakOut {};
-    std::atomic<float> chaosPeakOut { 0.0f };
+    std::atomic<float> chaosPeakOut  { 0.0f };
+    std::atomic<float> chaosBPeakOut { 0.0f };
     std::atomic<float> compGrDbOut  { 0.0f };
     std::atomic<float> phaseCorrOut { 1.0f };
     std::array<std::atomic<float>, NUM_BANDS> bandEnv;
