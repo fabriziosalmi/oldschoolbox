@@ -149,16 +149,33 @@
       color: #f4f4f5;
       -webkit-text-fill-color: #f4f4f5;
     }
-    .badge {
-      font-size: 12px;
-      font-weight: 500;
-      color: #e4e4e7;
+    .format-badges {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      padding: 6px 16px;
+      border-radius: 999px;
       border: 1px solid var(--border);
       background: var(--surface);
       backdrop-filter: blur(8px);
-      padding: 3px 9px;
-      border-radius: 999px;
-      font-variant-numeric: tabular-nums;
+    }
+    .format-badges svg {
+      height: 20px;
+      width: auto;
+      display: block;
+      color: #e4e4e7;
+      opacity: 0.92;
+      transition: opacity 140ms ease, color 140ms ease;
+    }
+    .format-badges svg:hover {
+      opacity: 1;
+      color: #ffffff;
+    }
+    .format-badges .fmt-sep {
+      width: 1px;
+      height: 13px;
+      background: rgba(255, 255, 255, 0.18);
     }
     .footer-credit {
       display: inline-flex;
@@ -490,7 +507,27 @@
       </div>
     </div>
 
-    <span class="badge">VST3 &middot; AU &middot; Standalone</span>
+    <div class="format-badges" aria-label="Supported formats: VST3, Audio Unit, Standalone">
+      <!-- VST3 airgapped vector mark (borderless) -->
+      <svg viewBox="0 0 60 22" role="img" aria-label="VST3" title="Steinberg VST3">
+        <path d="M2 11h3.5l2.5-5.5 3 11 2.5-5.5h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="21" y="15" fill="currentColor" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="0.06em">VST3</text>
+      </svg>
+      <span class="fmt-sep" aria-hidden="true"></span>
+      <!-- Audio Unit (AU) airgapped vector mark (borderless) -->
+      <svg viewBox="0 0 42 22" role="img" aria-label="Audio Unit" title="Apple Audio Unit (AU)">
+        <circle cx="8" cy="11" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <circle cx="8" cy="11" r="1.7" fill="currentColor"/>
+        <text x="17" y="15" fill="currentColor" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="0.08em">AU</text>
+      </svg>
+      <span class="fmt-sep" aria-hidden="true"></span>
+      <!-- Standalone airgapped vector mark (borderless) -->
+      <svg viewBox="0 0 48 22" role="img" aria-label="Standalone" title="Standalone Desktop App">
+        <rect x="2" y="5" width="12.5" height="11.5" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <line x1="2" y1="8.5" x2="14.5" y2="8.5" stroke="currentColor" stroke-width="1.3"/>
+        <text x="19" y="15" fill="currentColor" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" font-weight="700" letter-spacing="0.06em">APP</text>
+      </svg>
+    </div>
     <p class="footer-credit">
       Made with &lt;3 and free spirit by
       <a href="https://github.com/fabriziosalmi" target="_blank" rel="noopener noreferrer">
