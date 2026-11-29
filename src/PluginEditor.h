@@ -58,7 +58,7 @@ private:
     static std::size_t idx(int i) { return static_cast<std::size_t>(i); }
 
     static constexpr int TITLE_H    = 26;
-    static constexpr int MASTER_H   = 130;
+    static constexpr int MASTER_H   = 154; // 142px inner card height = exact match with Ch 1-8 strips
     static constexpr int MK_SZ      = 48;  // Big uniform Master FX knobs
     static constexpr int CK_SZ      = 46;  // Big Chaos Sampler knobs inside Center Screen
 

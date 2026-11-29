@@ -1119,8 +1119,8 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
 
     // ── Symmetric Bottom Hardware Rack (y = getHeight() - MASTER_H) ──
     const int masterY = getHeight() - MASTER_H;
-    const int modY    = masterY + 6;
-    const int modH    = MASTER_H - 12;
+    const int modY    = masterY + 2;
+    const int modH    = 142; // Exact match with StepGrid::STRIP_H - 4
     {
         g.setColour(th.bg);
         g.fillRect(0, masterY, getWidth(), MASTER_H);
@@ -1131,7 +1131,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
         const auto magCol = SpaceColours::themed(SpaceColours::neonMagenta);
         const auto mstrCol = SpaceColours::themed(SpaceColours::neonYellow);
 
-        // Shared 26px strip header matching Ch 1-8 (SAMPLER A | MASTER | SAMPLER B)
+        // Shared 30px strip header matching Ch 1-8 (SAMPLER A | MASTER | SAMPLER B)
         auto drawBottomStripFrame = [&](juce::Rectangle<float> bayR, const char* badgeTxt,
                                         const char* titleTxt, juce::Colour accentCol)
         {
@@ -1140,7 +1140,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             g.setColour(SpaceColours::bevelLight());
             g.drawHorizontalLine(static_cast<int>(bayR.getY()) + 1, bayR.getX() + 4.0f, bayR.getRight() - 4.0f);
 
-            const auto hdr = bayR.withHeight(26.0f);
+            const auto hdr = bayR.withHeight(30.0f);
             g.setColour(th.stripHeader);
             g.fillRoundedRectangle(hdr, 3.0f);
             g.setColour(juce::Colours::black.withAlpha(0.35f));
@@ -1148,40 +1148,40 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             g.setColour(accentCol.withAlpha(0.32f));
             g.drawHorizontalLine(static_cast<int>(hdr.getBottom()) - 1, hdr.getX() + 8.0f, hdr.getRight() - 8.0f);
 
-            const auto badge = juce::Rectangle<float>(bayR.getX() + 7.0f, bayR.getY() + 5.0f, 16.0f, 16.0f);
+            const auto badge = juce::Rectangle<float>(bayR.getX() + 7.0f, bayR.getY() + 7.0f, 16.0f, 16.0f);
             g.setColour(accentCol.withAlpha(0.92f));
             g.fillRoundedRectangle(badge, 3.0f);
             g.setFont(SpaceArt::uiFont(10.0f, true));
             g.setColour(th.bg);
             g.drawText(badgeTxt, badge.toNearestInt(), juce::Justification::centred);
 
-            g.setFont(SpaceArt::uiFont(11.5f, true));
+            g.setFont(SpaceArt::uiFont(12.0f, true));
             g.setColour(SpaceColours::txtBright());
-            g.drawText(titleTxt, static_cast<int>(badge.getRight() + 8), static_cast<int>(bayR.getY() + 3),
-                       130, 20, juce::Justification::centredLeft);
+            g.drawText(titleTxt, static_cast<int>(badge.getRight() + 8), static_cast<int>(bayR.getY() + 5),
+                       140, 20, juce::Justification::centredLeft);
 
             g.setColour(SpaceColours::borderSubtle());
             g.drawRoundedRectangle(bayR, 4.0f, 0.7f);
         };
 
-        // Shared symmetric Sampler Bay painter (matches Ch 1-8: 26px header + [Meter + VOL] -> [4 Knobs])
+        // Shared symmetric Sampler Bay painter (matches Ch 1-8: 30px header + [Meter + VOL] -> [4x 52px Knobs])
         auto drawSamplerBay = [&](juce::Rectangle<float> bayR, const char* badgeTxt, const char* title,
                                   float peakVal, const std::array<MasterKnob, 4>& knobs, const juce::Slider* volFader)
         {
             drawBottomStripFrame(bayR, badgeTxt, title, magCol);
 
             const float bx = bayR.getX();
-            const auto smR = juce::Rectangle<float>(bx + 10.0f, static_cast<float>(modY + 32), 8.0f, 64.0f);
+            const auto smR = juce::Rectangle<float>(bx + 9.0f, static_cast<float>(modY + 38), 8.0f, static_cast<float>(modH - 54));
             g.setColour(SpaceColours::oledBg());
             g.fillRoundedRectangle(smR, 2.5f);
             const float smpVal = std::clamp(peakVal * 1.35f, 0.0f, 1.0f);
-            const int segs = 8;
+            const int segs = 10;
             const int lit = static_cast<int>(std::round(smpVal * static_cast<float>(segs)));
             const float sh = (smR.getHeight() - 8.0f - static_cast<float>(segs - 1) * 2.0f) / static_cast<float>(segs);
             for (int i = 0; i < segs; ++i)
             {
                 const float sy = smR.getBottom() - 4.0f - static_cast<float>(i + 1) * sh - static_cast<float>(i) * 2.0f;
-                const auto c = (i >= 6) ? SpaceColours::themed(SpaceColours::neonCyan) : magCol;
+                const auto c = (i >= 7) ? SpaceColours::themed(SpaceColours::neonCyan) : magCol;
                 g.setColour(i < lit ? c : c.withAlpha(0.10f));
                 g.fillRoundedRectangle(smR.getX() + 1.5f, sy, smR.getWidth() - 3.0f, sh, 1.2f);
             }
@@ -1191,22 +1191,22 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             if (volFader)
             {
                 const auto fb = volFader->getBounds();
-                g.setFont(SpaceArt::silkFont(7.2f, true));
+                g.setFont(SpaceArt::silkFont(7.6f, true));
                 g.setColour(SpaceColours::txtDim());
-                g.drawText("VOL", fb.getX() - 4, modY + modH - 15, fb.getWidth() + 8, 12, juce::Justification::centred);
+                g.drawText("VOL", fb.getX() - 4, modY + modH - 17, fb.getWidth() + 8, 12, juce::Justification::centred);
             }
 
             for (const auto& ck : knobs)
             {
                 if (ck.knob)
                 {
-                    const auto r = juce::Rectangle<int>(ck.knob->getX() - 6, ck.knob->getBottom() + 3,
-                                                        ck.knob->getWidth() + 12, 13);
+                    const auto r = juce::Rectangle<int>(ck.knob->getX() - 10, ck.knob->getBottom() + 4,
+                                                        ck.knob->getWidth() + 20, 13);
                     if (ck.knob->isShowingValue())
-                        SpaceArt::drawValueWithUnit(g, ck.knob->getCompactValueText(), r, 8.0f, SpaceColours::txtBright());
+                        SpaceArt::drawValueWithUnit(g, ck.knob->getCompactValueText(), r, 8.5f, SpaceColours::txtBright());
                     else
                     {
-                        g.setFont(SpaceArt::silkFont(8.6f, true));
+                        g.setFont(SpaceArt::silkFont(9.0f, true));
                         g.setColour(SpaceColours::txtMid());
                         g.drawText(ck.label, r, juce::Justification::centred);
                     }
@@ -1222,44 +1222,44 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             const auto b2 = bay.masterBay;
             drawBottomStripFrame(b2, "M", masterFlipped ? "MASTER // FX B" : "MASTER // FX A", mstrCol);
 
-            g.setFont(SpaceArt::silkFont(7.8f, true));
+            g.setFont(SpaceArt::silkFont(8.2f, true));
             g.setColour(SpaceColours::txtDim());
             if (!masterFlipped)
             {
-                g.drawText("DRIVE", 436, modY + 28, 62, 11, juce::Justification::centred);
-                g.drawText("COMP",  504, modY + 28, 78, 11, juce::Justification::centred);
-                g.drawText("WASH",  588, modY + 28, 152, 11, juce::Justification::centred);
+                g.drawText("DRIVE", 436, modY + 34, 62, 12, juce::Justification::centred);
+                g.drawText("COMP",  504, modY + 34, 78, 12, juce::Justification::centred);
+                g.drawText("WASH",  588, modY + 34, 152, 12, juce::Justification::centred);
             }
             else
             {
-                g.drawText("REVERB", 436, modY + 28, 108, 11, juce::Justification::centred);
-                g.drawText("DELAY",  548, modY + 28, 196, 11, juce::Justification::centred);
+                g.drawText("REVERB", 436, modY + 34, 108, 12, juce::Justification::centred);
+                g.drawText("DELAY",  548, modY + 34, 196, 12, juce::Justification::centred);
             }
             g.setColour(SpaceColours::txtBright());
-            g.drawText("OUT", 756, modY + 28, 28, 11, juce::Justification::centred);
+            g.drawText("OUT", 756, modY + 34, 28, 12, juce::Justification::centred);
 
             g.setColour(th.sectionLine.withAlpha(0.65f));
             if (!masterFlipped)
             {
                 for (int dx : { 500, 584, 746 })
-                    g.drawVerticalLine(dx, static_cast<float>(modY + 30), static_cast<float>(modY + modH - 8));
+                    g.drawVerticalLine(dx, static_cast<float>(modY + 34), static_cast<float>(modY + modH - 8));
             }
             else
             {
                 for (int dx : { 546, 746 })
-                    g.drawVerticalLine(dx, static_cast<float>(modY + 30), static_cast<float>(modY + modH - 8));
+                    g.drawVerticalLine(dx, static_cast<float>(modY + 34), static_cast<float>(modY + modH - 8));
             }
 
             // Visible Master Knob Labels
             for (const auto& mk : masterKnobs)
                 if (mk.knob && mk.knob->isVisible())
                 {
-                    const auto r = juce::Rectangle<int>(mk.knob->getX() - 10, mk.knob->getBottom() + 2, mk.knob->getWidth() + 20, 12);
+                    const auto r = juce::Rectangle<int>(mk.knob->getX() - 10, mk.knob->getBottom() + 3, mk.knob->getWidth() + 20, 12);
                     if (mk.knob->isShowingValue())
-                        SpaceArt::drawValueWithUnit(g, mk.knob->getCompactValueText(), r, 8.0f, SpaceColours::txtBright());
+                        SpaceArt::drawValueWithUnit(g, mk.knob->getCompactValueText(), r, 8.2f, SpaceColours::txtBright());
                     else
                     {
-                        g.setFont(SpaceArt::silkFont(8.0f, true));
+                        g.setFont(SpaceArt::silkFont(8.4f, true));
                         g.setColour(SpaceColours::txtMid());
                         g.drawText(mk.label, r, juce::Justification::centred);
                     }
@@ -1268,7 +1268,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             if (!masterFlipped)
             {
                 // CLIP LED under DRIVE
-                const int clipX = 448, clipY = modY + 98;
+                const int clipX = 448, clipY = modY + 120;
                 g.setColour(isClipping ? SpaceColours::neonRed : SpaceColours::neonRed.withAlpha(0.20f));
                 g.fillEllipse(static_cast<float>(clipX), static_cast<float>(clipY), 7.0f, 7.0f);
                 g.setFont(SpaceArt::monoFont(7.2f, true));
@@ -1278,7 +1278,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                 // Vertical 1176/SSL-style Gain Reduction (GR) meter right next to COMP GLUE knob
                 const float grDb = processorRef.analyzer.getCompGrDb();
                 const float grNorm = std::clamp(grDb / 10.0f, 0.0f, 1.0f);
-                const auto grR = juce::Rectangle<float>(562.0f, static_cast<float>(modY + 38), 12.0f, 54.0f);
+                const auto grR = juce::Rectangle<float>(562.0f, static_cast<float>(modY + 48), 12.0f, 64.0f);
                 g.setColour(SpaceColours::oledBg());
                 g.fillRoundedRectangle(grR, 2.5f);
                 g.setColour(SpaceColours::sectionLine.withAlpha(0.65f));
@@ -1297,13 +1297,13 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                 g.setFont(SpaceArt::monoFont(7.0f, true));
                 g.setColour(grDb > 0.2f ? SpaceColours::themed(SpaceColours::neonOrange) : SpaceColours::textMid);
                 g.drawText(grDb > 0.2f ? ("-" + juce::String(grDb, 1) + "dB") : "GR",
-                           550, modY + 95, 36, 12, juce::Justification::centred);
+                           550, modY + 118, 36, 12, juce::Justification::centred);
             }
             else
             {
-                g.setFont(SpaceArt::silkFont(7.0f, true));
+                g.setFont(SpaceArt::silkFont(7.2f, true));
                 g.setColour(SpaceColours::themed(SpaceColours::neonYellow).brighter(0.15f));
-                g.drawText("DRV", 698, modY + 95, 20, 12, juce::Justification::centredRight);
+                g.drawText("DRV", 698, modY + 118, 20, 12, juce::Justification::centredRight);
             }
 
             // Always-visible Center MASTER OUT L/R Stereo Meter
@@ -1311,7 +1311,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             const float liveR = std::max(masterMeterR, std::min(1.0f, processorRef.analyzer.getPeakR()));
             auto drawMasterBar = [&](float bx, float val, float pkHold)
             {
-                const auto r = juce::Rectangle<float>(bx, static_cast<float>(modY + 32), 14.0f, 72.0f);
+                const auto r = juce::Rectangle<float>(bx, static_cast<float>(modY + 38), 14.0f, static_cast<float>(modH - 50));
                 g.setColour(SpaceColours::oledBg());
                 g.fillRoundedRectangle(r, 2.5f);
                 const auto inner = r.reduced(2.0f);
@@ -1329,9 +1329,9 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             drawMasterBar(808.0f, liveR, std::max(masterPeakHoldR, liveR));
             g.setFont(SpaceArt::monoFont(6.5f, true));
             g.setColour(SpaceColours::txtDim());
-            g.drawText("0",   825, modY + 30, 18, 10, juce::Justification::centredLeft);
-            g.drawText("-6",  825, modY + 58, 18, 10, juce::Justification::centredLeft);
-            g.drawText("-18", 825, modY + 86, 22, 10, juce::Justification::centredLeft);
+            g.drawText("0",   825, modY + 36, 18, 10, juce::Justification::centredLeft);
+            g.drawText("-6",  825, modY + 74, 18, 10, juce::Justification::centredLeft);
+            g.drawText("-18", 825, modY + 112, 22, 10, juce::Justification::centredLeft);
         }
 
         SpaceArt::drawTorxScrew(g, 11.0f, h - 10.0f, 3.6f);
@@ -1399,7 +1399,7 @@ void OldSchoolBoxView::paintOverChildren(juce::Graphics& g)
 void OldSchoolBoxView::resized()
 {
     const int masterY = getHeight() - MASTER_H;
-    const int modY    = masterY + 6;
+    const int modY    = masterY + 2;
 
     stepGrid.setBounds(0, TITLE_H, getWidth(), masterY - TITLE_H);
     proHudOverlay.setBounds(0, TITLE_H, getWidth(), masterY - TITLE_H);
@@ -1435,52 +1435,58 @@ void OldSchoolBoxView::resized()
     fillButton.setBounds (cx + 320, ty, 42, 28);
     tightButton.setBounds(cx + 366, ty, 44, 28);
 
-    // ── Symmetric 3x416px Bottom Bays with uniform 26px headers: SAMPLER A | MASTER | SAMPLER B ──
-    const int modH = MASTER_H - 12;
+    // ── Symmetric 3-Column Bottom Bays (424 | 416 | 424, 142px height = pixel-exact parity with Ch 1-8!) ──
+    const int modH = 142;
     const auto bay = UiLayout::BottomBay::compute(getWidth(), modY, modH);
 
     auto layoutSamplerBay = [&](const juce::Rectangle<float>& bayR, juce::TextButton& enBtn, juce::TextButton& edBtn,
                                 juce::Slider* fader, std::array<MasterKnob, 4>& knobs)
     {
         const int bx = static_cast<int>(bayR.getX());
+        const int bw = static_cast<int>(bayR.getWidth());
         const int right = static_cast<int>(bayR.getRight());
-        // Header pills aligned right (matching Ch 1-8 header pill row)
-        enBtn.setBounds(right - 64, modY + 4, 58, 18);
-        edBtn.setBounds(right - 110, modY + 4, 42, 18);
-        // Body: [Meter + VOL Fader] on left, [4 uniform 48px Knobs] across right
-        if (fader) fader->setBounds(bx + 24, modY + 32, 24, 62);
+        // 30px Header pills aligned right (exact match with Ch 1-8)
+        enBtn.setBounds(right - 64, modY + 6, 58, 18);
+        edBtn.setBounds(right - 110, modY + 6, 42, 18);
+        // Body: exact same [Meter + VOL Fader] + [4x 52px Knobs] formula as StepGrid::resized()
+        if (fader) fader->setBounds(bx + 24, modY + 34, 26, modH - 52);
+        const int knobAreaX = bx + 86;
+        const float pitch = static_cast<float>(bw - 92) / 4.0f;
         for (size_t i = 0; i < knobs.size(); ++i)
             if (knobs[i].knob)
-                knobs[i].knob->setBounds(bx + 76 + static_cast<int>(i) * 84, modY + 36, 48, 48);
+            {
+                const int kx = knobAreaX + static_cast<int>(std::round((static_cast<float>(i) + 0.5f) * pitch)) - 26;
+                knobs[i].knob->setBounds(kx, modY + 45, 52, 52);
+            }
     };
     layoutSamplerBay(bay.samplerABay, chaosEnableButton,  chaosOpenButton,  chaosVolFader.get(),  chaosKnobs);
     layoutSamplerBay(bay.samplerBBay, chaosBEnableButton, chaosBOpenButton, chaosBVolFader.get(), chaosBKnobs);
 
-    // Center MASTER Bay: 26px header pill + always-visible OUT fader + Face A / Face B controls
-    masterFlipButton.setBounds(static_cast<int>(bay.masterBay.getRight()) - 48, modY + 4, 42, 18);
-    if (masterVolFader) masterVolFader->setBounds(758, modY + 42, 24, 62);
+    // Center MASTER Bay: 30px header pill + always-visible OUT fader + Face A / Face B controls
+    masterFlipButton.setBounds(static_cast<int>(bay.masterBay.getRight()) - 48, modY + 6, 42, 18);
+    if (masterVolFader) masterVolFader->setBounds(758, modY + 50, 26, modH - 68);
 
-    const int fxKy = modY + 40;
+    const int fxKy = modY + 52;
     // Face A: DRIVE, COMP, WASH
-    if (masterKnobs[0].knob) masterKnobs[0].knob->setBounds(446, fxKy, 42, 42); // DRIVE
-    if (masterKnobs[3].knob) masterKnobs[3].knob->setBounds(512, fxKy, 42, 42); // COMP
-    isoHighButton.setBounds(594, modY + 40, 36, 15);
-    isoMidButton.setBounds (594, modY + 57, 36, 15);
-    isoLowButton.setBounds (594, modY + 74, 36, 15);
-    if (masterKnobs[7].knob) masterKnobs[7].knob->setBounds(650, fxKy, 42, 42); // WASH
-    monoSubButton.setBounds(594, modY + 92, 66, 16);
-    killSubButton.setBounds(664, modY + 92, 60, 16);
+    if (masterKnobs[0].knob) masterKnobs[0].knob->setBounds(444, fxKy, 46, 46); // DRIVE
+    if (masterKnobs[3].knob) masterKnobs[3].knob->setBounds(510, fxKy, 46, 46); // COMP
+    isoHighButton.setBounds(594, modY + 50, 36, 16);
+    isoMidButton.setBounds (594, modY + 69, 36, 16);
+    isoLowButton.setBounds (594, modY + 88, 36, 16);
+    if (masterKnobs[7].knob) masterKnobs[7].knob->setBounds(650, fxKy, 46, 46); // WASH
+    monoSubButton.setBounds(594, modY + 114, 66, 18);
+    killSubButton.setBounds(664, modY + 114, 60, 18);
 
     // Face B: REVERB, DELAY
-    if (masterKnobs[1].knob) masterKnobs[1].knob->setBounds(440, fxKy, 42, 42); // SIZE
-    if (masterKnobs[2].knob) masterKnobs[2].knob->setBounds(494, fxKy, 42, 42); // VERB
-    if (masterKnobs[4].knob) masterKnobs[4].knob->setBounds(556, fxKy, 40, 40); // TIME
-    if (masterKnobs[5].knob) masterKnobs[5].knob->setBounds(608, fxKy, 40, 40); // FDBK
-    if (masterKnobs[6].knob) masterKnobs[6].knob->setBounds(660, fxKy, 40, 40); // MIX
-    syncButton.setBounds     (556, modY + 92, 42, 16);
-    dubThrowButton.setBounds (602, modY + 92, 40, 16);
-    spiralButton.setBounds   (646, modY + 92, 48, 16);
-    if (spiralDriveKnob) spiralDriveKnob->setBounds(718, modY + 89, 20, 20);
+    if (masterKnobs[1].knob) masterKnobs[1].knob->setBounds(440, fxKy, 44, 44); // SIZE
+    if (masterKnobs[2].knob) masterKnobs[2].knob->setBounds(494, fxKy, 44, 44); // VERB
+    if (masterKnobs[4].knob) masterKnobs[4].knob->setBounds(556, fxKy, 42, 42); // TIME
+    if (masterKnobs[5].knob) masterKnobs[5].knob->setBounds(608, fxKy, 42, 42); // FDBK
+    if (masterKnobs[6].knob) masterKnobs[6].knob->setBounds(660, fxKy, 42, 42); // MIX
+    syncButton.setBounds     (556, modY + 114, 42, 18);
+    dubThrowButton.setBounds (602, modY + 114, 40, 18);
+    spiralButton.setBounds   (646, modY + 114, 48, 18);
+    if (spiralDriveKnob) spiralDriveKnob->setBounds(718, modY + 112, 22, 22);
 
     layoutChaosControls();
 }
