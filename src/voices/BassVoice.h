@@ -55,15 +55,17 @@ struct BassVoice
         decimator.prepare(osRate);
         decimator.reset();
         // Component tolerance: per-stage mismatch (±0.5% from seed)
-        const auto self = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this));
-        uint32_t seed = 0x5DEECE66u
-                      ^ static_cast<uint32_t>(self)
-                      ^ static_cast<uint32_t>(self >> 32);
+        // Seeded per voice (not from the object address) so the same session
+        // renders the same audio on every load and every export.
+        uint32_t seed = toleranceSeed;
         for (int i = 0; i < 4; ++i) {
             seed = seed * 1103515245u + 12345u;
             stageMismatch[i] = 1.0f + (static_cast<float>(seed & 0xFFFF) / 65536.0f - 0.5f) * 0.01f;
         }
     }
+
+    // Fixed per-voice seed for the component-tolerance mismatch; call before prepare().
+    void setToleranceSeed(uint32_t seed) { toleranceSeed = seed; }
 
     void setParams(const Params& p)
     {
@@ -306,6 +308,7 @@ private:
     // Filter state
     float stage[4] = {};                                // TPT integrator states
     float stageMismatch[4] = {1.0f, 1.0f, 1.0f, 1.0f};  // component tolerance
+    uint32_t toleranceSeed = 0x5DEECE66u;                // per-voice, set by VoiceBank
     float lastY4 = 0.0f;                                // resonance feedback tap
     float fbHpState = 0.0f;
     float fbHpAlpha = 0.01f;
