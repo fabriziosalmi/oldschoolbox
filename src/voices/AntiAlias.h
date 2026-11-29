@@ -49,7 +49,7 @@ struct FirDecimator
 {
     static constexpr int TAPS = 96;
     float h[TAPS] = {};
-    float z[TAPS] = {};
+    float z[TAPS * 2] = {}; // doubled ring buffer: branchless contiguous reads in output()
     int   pos = 0;
 
     void prepare(double osRate)
@@ -75,13 +75,19 @@ struct FirDecimator
 
     void reset() { for (auto& v : z) v = 0.0f; pos = 0; }
 
-    void push(float x) { z[pos] = x; pos = (pos + 1) % TAPS; }
+    void push(float x)
+    {
+        z[pos] = x;
+        z[pos + TAPS] = x;
+        if (++pos == TAPS) pos = 0;
+    }
 
     float output() const
     {
         float acc = 0.0f;
-        int idx = pos;
-        for (int i = 0; i < TAPS; ++i) { idx = (idx == 0 ? TAPS - 1 : idx - 1); acc += h[i] * z[idx]; }
+        const int base = pos + TAPS - 1;
+        for (int i = 0; i < TAPS; ++i)
+            acc += h[i] * z[base - i];
         return acc;
     }
 };

@@ -90,7 +90,7 @@ private:
             const float out = buf[static_cast<std::size_t>(idx)];
             filterStore = out * (1.0f - damp) + filterStore * damp;
             buf[static_cast<std::size_t>(idx)] = in + filterStore * fb;
-            idx = (idx + 1) % size;
+            if (++idx >= size) idx = 0;
             return out;
         }
     };
@@ -104,7 +104,7 @@ private:
             const float bufout = buf[static_cast<std::size_t>(idx)];
             const float out    = bufout - in;
             buf[static_cast<std::size_t>(idx)] = in + bufout * 0.5f;
-            idx = (idx + 1) % size;
+            if (++idx >= size) idx = 0;
             return out;
         }
     };

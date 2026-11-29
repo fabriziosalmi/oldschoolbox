@@ -105,6 +105,7 @@ private:
     float  lastHostBpm = -1.0f;
     uint32_t audioRng = 0xC0FFEE42u;  // audio-thread RNG for probability/humanise
     std::array<int, Sequencer::NUM_CHANNELS> pendingMidiNotes;  // currently-on out-MIDI notes per channel
+    juce::MidiBuffer outMidiBuffer;                             // pre-allocated in prepareToPlay, zero RT allocs
 
     // Mono crossover: LP filter states per bus, per channel (L/R)
     // Below ~300Hz → mono, above → stereo. TIGHT toggle uses a tighter
@@ -146,15 +147,25 @@ private:
     float smMasterVol = 1.0f;
     std::array<float, OsbBus::COUNT> smVol {};
     std::array<float, OsbBus::COUNT> smPan {};
+    std::array<float, OsbBus::COUNT> cachedPanIn {};
+    std::array<float, OsbBus::COUNT> cachedPanL {};
+    std::array<float, OsbBus::COUNT> cachedPanR {};
+    std::array<std::atomic<float>*, OsbBus::COUNT> volParams {};
+    std::array<std::atomic<float>*, OsbBus::COUNT> panParams {};
     // Click-free on/off: linear ~5 ms gain ramps for channel mute/solo and the
     // TIGHT / MONO<120 master switches (filters always run so their state is warm).
     std::array<float, OsbBus::COUNT> smAudible {};
     float smTight = 0.0f, smMonoSub = 0.0f;
     float toggleRampStep = 1.0f / 220.0f;
+    float delaySmoothCoeff = 0.0004f, delayThrowAlpha = 0.0045f;
+    float cachedRevMix = -1.0f, cachedRevWetBase = 0.0f, cachedRevDry = 1.0f;
 
     // Master Bipolar DJ Isolator ("WASH") — 2-pole SVF per channel (LP < 0, bypass 0, HP > 0)
     struct DjSvf { float ic1 = 0.0f, ic2 = 0.0f; };
     DjSvf djSvfL {}, djSvfR {};
+    float cachedDjVal = 0.0f, cachedDjA1 = 0.0f, cachedDjA2 = 0.0f, cachedDjA3 = 0.0f;
+    float cachedDjK = 1.0f, cachedDjMix = 0.0f;
+    bool  cachedDjIsHp = false, cachedDjValid = false;
     // Momentary KILL SUB (24 dB/oct HPF @ 120 Hz with 12 ms clickless wet/dry crossfade!)
     float killHp1L = 0.0f, killHp1PrevL = 0.0f, killHp2L = 0.0f, killHp2PrevL = 0.0f;
     float killHp1R = 0.0f, killHp1PrevR = 0.0f, killHp2R = 0.0f, killHp2PrevR = 0.0f;

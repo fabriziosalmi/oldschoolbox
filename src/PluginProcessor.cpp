@@ -27,6 +27,11 @@ OldSchoolBoxProcessor::OldSchoolBoxProcessor()
     pendingMidiNotes.fill(-1);
     for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
         sequencer.setPattern(ch, kDefaultPatterns[ch]);
+    for (int ch = 0; ch < OsbBus::COUNT; ++ch)
+    {
+        volParams[idx(ch)] = apvts.getRawParameterValue(ParamId::vol(ch));
+        panParams[idx(ch)] = apvts.getRawParameterValue(ParamId::pan(ch));
+    }
 
     midiLearn.init(apvts);
     voiceBank.setLfoBank(&beatLfo);
@@ -103,6 +108,10 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     smDjFilter  = apvts.getRawParameterValue(ParamId::DJ_FILTER)->load();
     smMasterVol = apvts.getRawParameterValue(ParamId::MASTER_VOL)->load();
     djSvfL = {}; djSvfR = {};
+    cachedDjValid = false;
+    cachedRevMix = -1.0f;
+    delaySmoothCoeff = 1.0f - static_cast<float>(std::exp(-1.0 / (0.055 * sampleRate))); // 55 ms tape glide
+    delayThrowAlpha  = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate))); // 5 ms send gate
     killHpAlpha   = static_cast<float>(std::exp(-Dsp::TWO_PI * 120.0 / sampleRate));
     killFadeAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.012 * sampleRate))); // 12 ms clickless crossfade
     smKillSub     = 0.0f;
@@ -110,8 +119,9 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     killHp1R = killHp1PrevR = killHp2R = killHp2PrevR = 0.0f;
     for (int ch = 0; ch < OsbBus::COUNT; ++ch)
     {
-        smVol[idx(ch)] = apvts.getRawParameterValue(ParamId::vol(ch))->load();
-        smPan[idx(ch)] = apvts.getRawParameterValue(ParamId::pan(ch))->load();
+        smVol[idx(ch)] = volParams[idx(ch)]->load();
+        smPan[idx(ch)] = panParams[idx(ch)]->load();
+        cachedPanIn[idx(ch)] = -1.0f;
     }
 
     voiceBank.prepare(sampleRate);
@@ -123,6 +133,7 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     masterLimiter.prepare(sampleRate);
     masterLimiter.setThreshold(0.90f);
     masterLimiter.setCeiling(0.966f); // -0.3 dBTP True-Peak ceiling (#30)
+    outMidiBuffer.ensureSize(2048);
     masterLimiter.setHeadroomDb(-1.5f);
     analyzer.prepare(sampleRate);
     for (auto& cs : crossover) { cs.lpL = 0.0f; cs.lpR = 0.0f; }
@@ -195,11 +206,11 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     bool autoDubThrow = false;
     const int prevKickStep = lastSteps[0];
 
-    juce::MidiBuffer outMidi;
+    outMidiBuffer.clear();
     TransportSync::EventQueue subBlockEvents;
     TransportSync::process(getPlayHead(), sequencer, voiceBank, lastSteps, prevBar, swing,
                             scenes.data(), preFillSnapshot, audioRng,
-                            midiOut ? &outMidi : nullptr, pendingMidiNotes,
+                            midiOut ? &outMidiBuffer : nullptr, pendingMidiNotes,
                             visualState,
                             autoEnabled ? &autoMode : nullptr, autoMut, autoDr,
                             intPlay, internalPpq, activeBpm, currentSampleRate, buffer.getNumSamples(),
@@ -234,7 +245,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     {
         // Replace the input MIDI buffer with our generated events for the host
         midi.clear();
-        midi.addEvents(outMidi, 0, buffer.getNumSamples(), 0);
+        midi.addEvents(outMidiBuffer, 0, buffer.getNumSamples(), 0);
     }
     else
     {
@@ -339,8 +350,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             continue;
         }
 
-        const float targetVol = apvts.getRawParameterValue(ParamId::vol(voice))->load();
-        const float targetPan = apvts.getRawParameterValue(ParamId::pan(voice))->load();
+        const float targetVol = volParams[idx(voice)]->load();
+        const float targetPan = panParams[idx(voice)]->load();
 
         // Render voice at unity into temp buffer, then apply click-free smoothed vol + equal-power pan
         std::memset(tmpL, 0, static_cast<size_t>(blockSize) * sizeof(float));
@@ -350,17 +361,24 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         // ── Smoothed per-voice volume & equal-power panning (#28) ──
         float& vSm = smVol[idx(voice)];
         float& pSm = smPan[idx(voice)];
+        float& cIn = cachedPanIn[idx(voice)];
+        float& cL  = cachedPanL[idx(voice)];
+        float& cR  = cachedPanR[idx(voice)];
         for (int i = 0; i < blockSize; ++i)
         {
             vSm += paramSmoothAlpha * (targetVol - vSm);
             pSm += paramSmoothAlpha * (targetPan - pSm);
-            const float panR = fastSin(pSm * Dsp::HALF_PI_F);
-            const float panL = fastSin((1.0f - pSm) * Dsp::HALF_PI_F);
+            if (pSm != cIn)
+            {
+                cIn = pSm;
+                cR  = fastSin(pSm * Dsp::HALF_PI_F);
+                cL  = fastSin((1.0f - pSm) * Dsp::HALF_PI_F);
+            }
             gSm = gTarget > gSm ? std::min(gTarget, gSm + toggleRampStep)
                                 : std::max(gTarget, gSm - toggleRampStep);
             const float s = tmpL[i] * vSm * gSm;  // mono render
-            tmpL[i] = s * panL;
-            tmpR[i] = s * panR;
+            tmpL[i] = s * cL;
+            tmpR[i] = s * cR;
         }
         analyzer.feedVoiceBlock(voice, tmpL, tmpR, blockSize);
 
@@ -461,18 +479,18 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     {
         auto& dl = delay;
         const float targetDelay = static_cast<float>(delaySamples);
-        const float smoothCoeff = 1.0f - std::exp(-1.0f / (0.055f * static_cast<float>(currentSampleRate))); // 55 ms tape glide
-        const float throwAlpha  = 1.0f - std::exp(-1.0f / (0.005f * static_cast<float>(currentSampleRate))); // 5 ms send gate
+        const float smoothCoeff = delaySmoothCoeff;
+        const float throwAlpha  = delayThrowAlpha;
         const float effDelayFb  = (throwActive || dl.tailEnergy > 0.0015f) ? std::max(baseDelayFb, 0.78f) : baseDelayFb;
         const float targetWet   = (throwActive || dl.tailEnergy > 0.0015f) ? std::max(delayMix, 0.58f) : delayMix;
 
         auto readHermite = [](const std::vector<float>& buf, int wPos, int sz, float del) -> float {
             const int di = static_cast<int>(del);
             const float f = del - static_cast<float>(di);
-            const int i0 = (wPos - di + 1 + sz) % sz;
-            const int i1 = (wPos - di     + sz) % sz;
-            const int i2 = (wPos - di - 1 + sz) % sz;
-            const int i3 = (wPos - di - 2 + sz) % sz;
+            int i1 = wPos - di;     if (i1 < 0)   i1 += sz;
+            int i0 = i1 + 1;        if (i0 >= sz) i0 -= sz;
+            int i2 = i1 - 1;        if (i2 < 0)   i2 += sz;
+            int i3 = i2 - 1;        if (i3 < 0)   i3 += sz;
             const float y0 = buf[static_cast<size_t>(i0)];
             const float y1 = buf[static_cast<size_t>(i1)];
             const float y2 = buf[static_cast<size_t>(i2)];
@@ -524,7 +542,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             mainR[offset + i] += (wetMid - wetSide) * wetAmt;
 
             blockTailPeak = std::max(blockTailPeak, std::max(std::abs(dL), std::abs(dR)));
-            dl.writePos = (dl.writePos + 1) % dl.size;
+            if (++dl.writePos >= dl.size) dl.writePos = 0;
         }
         dl.tailEnergy = blockTailPeak;
     }
@@ -535,8 +553,15 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         for (int i = 0; i < blockSize; ++i)
         {
             smReverbMix += paramSmoothAlpha * (reverbMix - smReverbMix);
-            const float wetGain = std::sqrt(std::clamp(smReverbMix, 0.0f, 1.0f)) * fxDuckBuf[i];
-            const float dryGain = std::sqrt(1.0f - std::clamp(smReverbMix, 0.0f, 1.0f));
+            if (smReverbMix != cachedRevMix)
+            {
+                cachedRevMix = smReverbMix;
+                const float clamped = std::clamp(smReverbMix, 0.0f, 1.0f);
+                cachedRevWetBase = std::sqrt(clamped);
+                cachedRevDry     = std::sqrt(1.0f - clamped);
+            }
+            const float wetGain = cachedRevWetBase * fxDuckBuf[i];
+            const float dryGain = cachedRevDry;
             float wL = 0.0f, wR = 0.0f;
             plateReverb.process(mainL[offset + i], mainR[offset + i], wL, wR);
             revWetHpL = fxWetHpAlpha * (revWetHpL + wL - revWetPrevL); revWetPrevL = wL;
@@ -626,17 +651,26 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             const float amt = std::abs(smDjFilter);
             if (amt > 0.008f)
             {
-                const bool isHp = (smDjFilter > 0.0f);
-                // Exponential musical sweep: LP 18kHz → 160Hz | HP 35Hz → 7.5kHz
-                const float fc = isHp
-                    ? (35.0f * std::pow(215.0f, amt))
-                    : (18000.0f * std::pow(160.0f / 18000.0f, amt));
-                const float g = std::tan(Dsp::PI_F * std::clamp(fc, 25.0f, srF * 0.44f) / srF);
-                const float k = 1.15f - 0.55f * amt; // subtle resonant DJ peak as you sweep
-                const float a1 = 1.0f / (1.0f + g * (g + k));
-                const float a2 = g * a1;
-                const float a3 = g * a2;
+                if (!cachedDjValid || smDjFilter != cachedDjVal)
+                {
+                    cachedDjValid = true;
+                    cachedDjVal   = smDjFilter;
+                    cachedDjIsHp  = (smDjFilter > 0.0f);
+                    // Exponential musical sweep: LP 18kHz → 160Hz | HP 35Hz → 7.5kHz
+                    const float fc = cachedDjIsHp
+                        ? (35.0f * std::pow(215.0f, amt))
+                        : (18000.0f * std::pow(160.0f / 18000.0f, amt));
+                    const float g = std::tan(Dsp::PI_F * std::clamp(fc, 25.0f, srF * 0.44f) / srF);
+                    cachedDjK   = 1.15f - 0.55f * amt; // subtle resonant DJ peak as you sweep
+                    cachedDjA1  = 1.0f / (1.0f + g * (g + cachedDjK));
+                    cachedDjA2  = g * cachedDjA1;
+                    cachedDjA3  = g * cachedDjA2;
+                    cachedDjMix = std::min(1.0f, amt * 12.0f); // smooth fade-in around center detent
+                }
 
+                const float a1 = cachedDjA1, a2 = cachedDjA2, a3 = cachedDjA3, k = cachedDjK;
+                const bool  isHp = cachedDjIsHp;
+                const float mix  = cachedDjMix;
                 auto procSvf = [&](float x, DjSvf& st) {
                     const float v3 = x - st.ic2;
                     const float v1 = a1 * st.ic1 + a2 * v3;
@@ -647,7 +681,6 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                 };
                 const float wetL = procSvf(mainL[offset + i], djSvfL);
                 const float wetR = procSvf(mainR[offset + i], djSvfR);
-                const float mix = std::min(1.0f, amt * 12.0f); // smooth fade-in around center detent
                 mainL[offset + i] = mainL[offset + i] * (1.0f - mix) + wetL * mix;
                 mainR[offset + i] = mainR[offset + i] * (1.0f - mix) + wetR * mix;
             }

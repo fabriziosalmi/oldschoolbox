@@ -54,6 +54,8 @@ struct BassVoice
         dcBlock = dcPrev = 0.0f;
         decimator.prepare(osRate);
         decimator.reset();
+        cachedResoIn = -1.0f;
+        cachedBaseReso = 0.0f;
         // Component tolerance: per-stage mismatch (±0.5% from seed)
         // Seeded per voice (not from the object address) so the same session
         // renders the same audio on every load and every export.
@@ -197,7 +199,13 @@ struct BassVoice
         // ── Resonance ── nonlinear mapping: the useful acid range starts earlier.
         // Allowed all the way to 1.0 so the ladder can reach self-oscillation
         // (k≈4 inside ladderTick) and actually SING — the acid squelch.
-        const float baseReso = 1.0f - std::pow(1.0f - std::clamp(smoothReso, 0.0f, 1.0f), 1.65f);
+        const float clampedReso = std::clamp(smoothReso, 0.0f, 1.0f);
+        if (clampedReso != cachedResoIn)
+        {
+            cachedResoIn   = clampedReso;
+            cachedBaseReso = 1.0f - std::pow(1.0f - clampedReso, 1.65f);
+        }
+        const float baseReso = cachedBaseReso;
         // The big accent resonance push now happens via k inside ladderTick
         // (driven by accResAmt); this is just a gentle static lift.
         float modReso = baseReso + accResAmt * 0.08f + filterEnv * params.envMod * 0.045f;
@@ -212,6 +220,8 @@ struct BassVoice
         const float teknoFold   = accentAmt * 0.16f + modReso * 0.08f;
 
         // ── Fully oversampled oscillator + ZDF Diode Ladder + Tekno RAT/Wavefolder (4× → 1×) ──
+        // Hoist ladder coefficients out of the 4x oversampling loop (modCutoff/modReso/accResAmt are constant across it).
+        const auto lCoeffs = computeLadderCoeffs(modCutoff, modReso, accResAmt);
         const double dt = (currentFreq * drift) / osRate;
         const float  fd = static_cast<float>(dt);
         for (int os = 0; os < 4; ++os)
@@ -237,7 +247,7 @@ struct BassVoice
             // Pre-filter 120 Hz low-pass tap for low-end resonance compensation (#6)
             subCompLpState += subCompLpAlpha * (osc - subCompLpState);
 
-            float y = ladderTick(osc, modCutoff, modReso, accResAmt);
+            float y = ladderTick(osc, lCoeffs);
             // Restore sub weight when resonance climbs high (prevents hollowing out the groove)
             y += subCompLpState * (modReso * 0.24f);
 
@@ -309,6 +319,7 @@ private:
     float stage[4] = {};                                // TPT integrator states
     float stageMismatch[4] = {1.0f, 1.0f, 1.0f, 1.0f};  // component tolerance
     uint32_t toleranceSeed = 0x5DEECE66u;                // per-voice, set by VoiceBank
+    float cachedResoIn = -1.0f, cachedBaseReso = 0.0f;
     float lastY4 = 0.0f;                                // resonance feedback tap
     float fbHpState = 0.0f;
     float fbHpAlpha = 0.01f;
@@ -333,13 +344,15 @@ private:
         ampDecayCoeff = static_cast<float>(std::exp(-1.0 / (std::max(0.045, static_cast<double>(params.decay) * 1.35) * sampleRate)));
     }
 
-    // Zero-delay-feedback (TPT) 4-pole TB-303 Diode Ladder (18 dB/oct real slope).
-    //
-    // Stage 0 uses half the capacitance (2× cutoff frequency) of stages 1..3,
-    // reproducing the real 303's brighter 18 dB/oct rolloff and acid nasal bite.
-    // Feedback is solved zero-delay via TPT with a 150 Hz high-pass in the loop
-    // and gentle diode saturation so high resonance sings without blowing up.
-    float ladderTick(float input, float cutoffHz, float resonance, float accentRes)
+    struct LadderCoeffs
+    {
+        float G0, G1, G2, G3;
+        float k;
+        float denom;
+        float outGain;
+    };
+
+    LadderCoeffs computeLadderCoeffs(float cutoffHz, float resonance, float accentRes) const
     {
         const float fsOS = static_cast<float>(osRate);
         const float nyq  = fsOS * 0.45f;
@@ -357,20 +370,30 @@ private:
         const float G3    = g3Raw / (1.0f + g3Raw);
 
         // Resonance gain k calibrated for unbalanced 18 dB/oct ladder + accent "Wow" push
-        const float k = resonance * 5.2f + accentRes * 1.6f;
+        const float k    = resonance * 5.2f + accentRes * 1.6f;
+        const float Gtot = G0 * G1 * G2 * G3;
+        return { G0, G1, G2, G3, k, 1.0f + k * Gtot * 0.65f, 1.0f + resonance * 0.42f };
+    }
 
+    // Zero-delay-feedback (TPT) 4-pole TB-303 Diode Ladder (18 dB/oct real slope).
+    //
+    // Stage 0 uses half the capacitance (2× cutoff frequency) of stages 1..3,
+    // reproducing the real 303's brighter 18 dB/oct rolloff and acid nasal bite.
+    // Feedback is solved zero-delay via TPT with a 150 Hz high-pass in the loop
+    // and gentle diode saturation so high resonance sings without blowing up.
+    float ladderTick(float input, const LadderCoeffs& c)
+    {
         // Zero-delay state prediction S + 150 Hz feedback HPF (303 low-end thinning)
-        const float S = G3 * (G2 * (G1 * stage[0] + stage[1]) + stage[2]) + stage[3];
+        const float S = c.G3 * (c.G2 * (c.G1 * stage[0] + stage[1]) + stage[2]) + stage[3];
         fbHpState += fbHpAlpha * (S - fbHpState);
         const float fbHp = S - fbHpState;
 
-        const float Gtot = G0 * G1 * G2 * G3;
         const float fbSat = fastTanh(fbHp * 0.85f) * 1.18f;
-        const float u = (input - k * fbSat) / (1.0f + k * Gtot * 0.65f);
+        const float u = (input - c.k * fbSat) / c.denom;
 
         // TPT integration with subtle per-stage diode nonlinearity
         float y = fastTanh(u * 0.90f) * 1.11f;
-        const float Gs[4] = { G0, G1, G2, G3 };
+        const float Gs[4] = { c.G0, c.G1, c.G2, c.G3 };
         for (int s = 0; s < 4; ++s)
         {
             const float v = (y - stage[s]) * Gs[s];
@@ -380,7 +403,7 @@ private:
         }
 
         lastY4 = y;
-        return y * (1.0f + resonance * 0.42f);
+        return y * c.outGain;
     }
 
     static float polyBLEP(float t, float dt)
