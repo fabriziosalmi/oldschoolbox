@@ -6,7 +6,7 @@ All 8 synth and drum voices are synthesized from scratch, paired with an RT-safe
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Format](https://img.shields.io/badge/format-VST3%20%7C%20AU%20%7C%20Standalone-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/version-0.7.5--MKII-orange)
+![Version](https://img.shields.io/badge/version-0.8.4--MKII-orange)
 
 ![OldSchoolBox MKII](screenshot.png)
 
@@ -42,13 +42,18 @@ Muted or non-soloed channels still tick their sidechain envelopes to avoid state
 
 ## What's New in MKII
 
-### Sound System DSP & Chaos Sample Bus
-- **303 Diode Ladder (18 dB/oct)**: asymmetric square shaper, sub-bass resonance compensation, phase-reset on non-slid attacks, and BASS1 (sub/offbeat) vs BASS2 (screaming 303) role split.
+### Sound System DSP & Dual Sampler A/B
+- **303 Diode Ladder (18 dB/oct, 4× Oversampled)**: ZDF diode ladder with FIR decimator, asymmetric square shaper, sub-bass resonance compensation, phase-reset on non-slid attacks, and BASS1 (sub/offbeat) vs BASS2 (2-pole 135 Hz HPF screaming 303).
+- **Calibrated Analog Drum Voices**: Kick `2×` oversampled DRIVE waveshaper + `34 Hz` sub floor; Snare 14 ms time-based high-passed SNAP + 1.8 ms retrigger de-click + deterministic seed rotation; Hats with all 6 metallic partials kept under Nyquist + tone-tracked 12 dB/oct HPF; Perc1 linear decay + `2×` oversampled DRIVE.
 - **Anti-click Sidechain**: 1 ms smoothed kick-to-bass ducking.
-- **Chaos Sample Bus (`/// CHAOS // SAMPLE BUS`)**: 8 built-in procedural Tekno DNA one-shots (`WHISTLE_98`, `SIREN_23`, `RADIO_GLITCH`, `TRIBE_CHANT`, `SUB_ALARM`, `LASER_ZAP`, `INDUSTRIAL_CLANG`, `RAVE_HOOVER`) plus lock-free custom WAV/AIFF loading (max 8s, drag & drop onto window or `WAV` button), 24 dB/oct 400 Hz HPF + megaphone bandpass, Akai S950 SR reducer/grit, bar-aware triggering, rising-pitch `FILL` stutter, 1/16 Euclidean auto-gate, kick ducking, auto-panning, and `DUB THROW`.
-- **Master Sound System Chain**: 2x oversampled Mackie 1202 Drive, M/S Mono-Maker (`MONO <120`), wet HPF @ 250 Hz + kick ducking on Delay and Reverb, Bipolar DJ Isolator (`WASH`), Momentary `KILL SUB` (< 150 Hz), and -0.3 dBTP True-Peak Limiter.
+- **Dual Sampler A & B (`SAMPLER A` / `SAMPLER B`)**: two independent sample buses with `[A | B]` selector in `SMPL` & `SAMPLER PRO`, 8 built-in procedural Tekno DNA one-shots, lock-free custom WAV/AIFF loading (max 8s), independent slice points, 1.3 ms one-shot end fade-out, 24 dB/oct 400 Hz HPF + megaphone bandpass, Akai S950 SR reducer/grit + 13.5 kHz analog LP, Euclidean auto-gate, kick ducking, auto-panning, and `DUB THROW`.
+- **Master Sound System Chain**: 2x oversampled Mackie 1202 Drive, M/S Mono-Maker (`MONO <120`), wet HPF @ 250 Hz + kick ducking on Delay, 160 Hz input HPF on PlateReverb, Bipolar DJ Isolator (`WASH`), Momentary `KILL SUB` (< 150 Hz), and -0.3 dBTP True-Peak Limiter.
 
-### DJ & Live Performance Controls
+### DJ, MIDI & Live Performance Controls
+- **MIDI CC Persistence, Controller Presets & DAW Templates**: `MidiLearn` CC mappings persist inside DAW project state and update at 60 Hz even with the plugin window closed. Right-click **`MIDI`** for 1-click presets (`Standard / Generic 16-Knob`, `Novation LaunchControl XL`, `Akai MidiMix`, `Live 303 + Master`). See [`daw-templates/`](daw-templates/README.md) for Ableton Live (`UserConfiguration.txt`) and generic DAW CC maps.
+- **MIDI Channel 16 Performance Control**: Notes `36..43` toggle Mute (ch `1..8`), `44..51` toggle Solo (ch `1..8`), `52..55` queue Scene `A..D`, `56` toggles Fill, `57` toggles Play/Stop.
+- **User Presets (`.osb`) & 8-Bus WAV Stems**: Save/Load full user presets (`.osb`) from the **`INIT`** menu; drag **`WAV>`** for a 4-bar 24-bit mixdown or **Right-Click `WAV>`** to export all 8 individual stereo bus stems.
+- **160 BPM Default + Kick Solo**: starts at 160 BPM with Kick soloed for instant live soundcheck.
 - **Snap-Back / Panic Reload (`REVERT` / `V` / `Alt+Scene`)**: `Shift+Click` on `A/B/C/D` saves both sequencer state and all synth/FX knob values; `REVERT` snaps everything back on the next quantized boundary.
 - **Quantized Scene & Mute (`QNT: 1B / 1/4 / OFF`)**: queued Mute and Scene buttons flash and snap sample-accurately on the next beat or bar (`Shift+Click` on `M` for instant mute).
 - **Spring-Back Tweaking (`Alt+Drag`)**: drag any knob while holding `Alt` and it snaps back to its starting value on release.

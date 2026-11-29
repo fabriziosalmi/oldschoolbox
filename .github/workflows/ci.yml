@@ -18,13 +18,35 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Check if code files changed
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch origin "${{ github.base_ref }}" --depth=1
+            CHANGED=$(git diff --name-only FETCH_HEAD HEAD || echo "src/")
+          else
+            git fetch origin "${{ github.ref_name }}" --depth=2 2>/dev/null || true
+            CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "src/")
+          fi
+          echo "Changed files:"
+          echo "$CHANGED"
+          if echo "$CHANGED" | grep -qvE '^(docs/|daw-templates/|.*\.md$|screenshot\.png$)'; then
+            echo "run_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_build=false" >> "$GITHUB_OUTPUT"
+            echo "Docs/site-only change — skipping C++ build and audio probes."
+          fi
+
       - name: Configure
+        if: steps.filter.outputs.run_build == 'true'
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build probes and plugin
+        if: steps.filter.outputs.run_build == 'true'
         run: cmake --build build -j4 --target state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe OldSchoolBox_VST3 OldSchoolBox_AU OldSchoolBox_Standalone
 
       - name: Run verification probes
+        if: steps.filter.outputs.run_build == 'true'
         run: |
           ./build/state_probe
           ./build/toggle_click_probe
