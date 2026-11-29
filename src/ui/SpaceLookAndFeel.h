@@ -310,10 +310,13 @@ public:
         const float angle   = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
         const float diam    = radius * 2.0f;
 
+        const bool isDimmed = static_cast<bool>(slider.getProperties()["dimmed"]);
         juce::Colour arcCol = SpaceColours::themed(
             slider.isColourSpecified(juce::Slider::rotarySliderFillColourId)
                 ? slider.findColour(juce::Slider::rotarySliderFillColourId)
                 : SpaceColours::neonGreen);
+        if (isDimmed)
+            arcCol = arcCol.withMultipliedSaturation(0.38f).withMultipliedBrightness(0.78f);
 
         // 1. Complete 270-degree recessed machined track (adapts to Light Porcelain vs Dark/Piano-Gloss!)
         const bool lightTheme  = SpaceColours::isLight();
@@ -338,9 +341,9 @@ public:
             {
                 juce::Path arc;
                 arc.addCentredArc(centreX, centreY, arcR, arcR, 0.0f, std::min(midAngle, angle), std::max(midAngle, angle), true);
-                g.setColour(arcCol.withAlpha(0.18f));
+                g.setColour(arcCol.withAlpha(isDimmed ? 0.06f : 0.18f));
                 g.strokePath(arc, juce::PathStrokeType(4.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                g.setColour(arcCol.withAlpha(0.95f));
+                g.setColour(arcCol.withAlpha(isDimmed ? 0.52f : 0.95f));
                 g.strokePath(arc, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             }
         }
@@ -348,9 +351,9 @@ public:
         {
             juce::Path arc;
             arc.addCentredArc(centreX, centreY, arcR, arcR, 0.0f, rotaryStartAngle, angle, true);
-            g.setColour(arcCol.withAlpha(0.18f));
+            g.setColour(arcCol.withAlpha(isDimmed ? 0.06f : 0.18f));
             g.strokePath(arc, juce::PathStrokeType(4.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour(arcCol.withAlpha(0.94f));
+            g.setColour(arcCol.withAlpha(isDimmed ? 0.52f : 0.94f));
             g.strokePath(arc, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
@@ -638,20 +641,23 @@ public:
             return;
         }
 
-        // Core screen tabs: SEQ / MATRIX / MIX / LFO / CHAOS / SCOPE (1:1 underline color with OLED CRT bezel!)
-        if (text == "SEQ" || text == "MATRIX" || text == "MIX" || text == "LFO" || text == "CHAOS" || text == "SCOPE")
+        // Core screen tabs: SEQ / MATRX / MIX / LFO / SMPL / CHAOS / SCOPE
+        if (text == "SEQ" || text == "MATRX" || text == "MATRIX" || text == "MIX" || text == "LFO"
+            || text == "SMPL" || text == "CHAOS" || text == "SCOPE")
         {
-            const bool isChaosTab = (text == "CHAOS") && (btn.getComponentID() == "tabChaos");
+            const bool isChaosTab = (text == "CHAOS") && (btn.getComponentID() == "tabChaosXy");
+            const bool isSmplTab  = (text == "SMPL")  || ((text == "CHAOS") && (btn.getComponentID() == "tabChaos"));
             const bool isChLfo    = (text == "LFO")   && (btn.getComponentID() == "chLfo");
-            if ((text != "CHAOS" || isChaosTab) && !isChLfo)
+            if ((text != "CHAOS" || isChaosTab || isSmplTab) && !isChLfo)
             {
                 juce::Colour col = SpaceColours::neonGreen;
-                if      (text == "MATRIX") col = SpaceColours::neonCyan;
-                else if (text == "MIX")    col = SpaceColours::neonYellow;
-                else if (text == "LFO")    col = SpaceColours::neonPurple;
-                else if (isChaosTab)       col = SpaceColours::neonMagenta;
-                else if (text == "SCOPE")  col = SpaceColours::neonGreen;
-                else if (text == "SEQ")    col = SpaceColours::neonGreen;
+                if      (text == "MATRX" || text == "MATRIX") col = SpaceColours::neonCyan;
+                else if (text == "MIX")                       col = SpaceColours::neonYellow;
+                else if (text == "LFO")                       col = SpaceColours::neonPurple;
+                else if (isSmplTab)                           col = SpaceColours::neonMagenta;
+                else if (isChaosTab)                          col = SpaceColours::neonPurple;
+                else if (text == "SCOPE")                     col = SpaceColours::neonGreen;
+                else if (text == "SEQ")                       col = SpaceColours::neonGreen;
                 col = SpaceColours::themed(col);
 
                 g.setColour(toggled ? (lightTheme ? juce::Colour(0xffdcdad3) : juce::Colour(0xff1e222b))
@@ -729,28 +735,36 @@ public:
 
         if (text == "DUB THROW" || text == "DUB")
         {
-            const auto col = SpaceColours::themed(SpaceColours::neonCyan);
-            g.setColour(down ? col.withAlpha(0.45f) : (hover ? col.withAlpha(0.18f) : juce::Colour(0xff191d25)));
+            const auto col = SpaceColours::themed(SpaceColours::neonYellow);
+            g.setColour(down ? col.withAlpha(0.36f) : (hover ? keyHoverBg : keyOffBg));
             g.fillRoundedRectangle(r, 3.0f);
             drawSubtleBevel(r);
             return;
         }
         if (text == "SPIRAL")
         {
-            const auto col = SpaceColours::themed(SpaceColours::neonPurple);
-            g.setColour((toggled || down) ? col.withAlpha(0.55f) : (hover ? col.withAlpha(0.22f) : juce::Colour(0xff1e1928)));
+            const auto col = SpaceColours::themed(SpaceColours::neonYellow);
+            g.setColour((toggled || down) ? col.withAlpha(0.32f) : (hover ? keyHoverBg : keyOffBg));
             g.fillRoundedRectangle(r, 3.0f);
             drawSubtleBevel(r);
-            g.setColour(col.withAlpha((toggled || down) ? 0.92f : 0.42f));
-            g.drawRoundedRectangle(r, 3.0f, (toggled || down) ? 1.1f : 0.8f);
+            if (toggled || down)
+            {
+                g.setColour(col.withAlpha(0.75f));
+                g.drawRoundedRectangle(r, 3.0f, 0.9f);
+            }
             return;
         }
         if (text == "MONO <120")
         {
-            const auto col = SpaceColours::themed(SpaceColours::neonOrange);
-            g.setColour(toggled ? col.withAlpha(0.28f) : juce::Colour(0xff1a1d24));
+            const auto col = SpaceColours::themed(SpaceColours::neonYellow);
+            g.setColour(toggled ? col.withAlpha(0.24f) : (hover ? keyHoverBg : keyOffBg));
             g.fillRoundedRectangle(r, 3.0f);
             drawSubtleBevel(r);
+            if (toggled)
+            {
+                g.setColour(col.withAlpha(0.65f));
+                g.drawRoundedRectangle(r, 3.0f, 0.8f);
+            }
             return;
         }
         if (text == "HI" || text == "MID" || text == "LOW")
