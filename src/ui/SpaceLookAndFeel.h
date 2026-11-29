@@ -217,6 +217,37 @@ namespace SpaceColours
     inline juce::Colour txtMid()    { return theme().textMid; }
     inline juce::Colour txtDim()    { return theme().textDim; }
 
+    // Procedural semantic surface tokens derived from the active ThemePalette
+    inline juce::Colour recessBg()
+    {
+        const auto& th = theme();
+        return th.isLight ? th.panelBg.darker(0.08f) : th.bg.darker(0.28f);
+    }
+    inline juce::Colour oledBg()
+    {
+        const auto& th = theme();
+        return th.isLight ? juce::Colour(0xff14171d) : th.bg.darker(0.36f);
+    }
+    inline juce::Colour keyOffBg()
+    {
+        const auto& th = theme();
+        return th.isLight ? th.panelBg.darker(0.06f) : (th.isGlossy ? th.bg.brighter(0.04f) : th.stripHeader.brighter(0.02f));
+    }
+    inline juce::Colour keyHoverBg()
+    {
+        const auto& th = theme();
+        return th.isLight ? th.panelBg.darker(0.12f) : keyOffBg().brighter(0.10f);
+    }
+    inline juce::Colour bevelLight()
+    {
+        const auto& th = theme();
+        return juce::Colours::white.withAlpha(th.isLight ? 0.65f : (th.isGlossy ? 0.14f : 0.055f));
+    }
+    inline juce::Colour borderSubtle()
+    {
+        return theme().isLight ? juce::Colours::black.withAlpha(0.10f) : juce::Colours::white.withAlpha(0.04f);
+    }
+
     // Optional Beat-Synced Visual FX mode (100% UI-thread, zero audio-thread overhead)
     static constexpr int VIZ_OFF    = 0;
     static constexpr int VIZ_SUBTLE = 1;
