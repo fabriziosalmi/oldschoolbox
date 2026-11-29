@@ -213,6 +213,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >
           gh release create "${GITHUB_REF_NAME}"
+          --repo "${GITHUB_REPOSITORY}"
           release-assets/*
           --title "OldSchoolBox ${GITHUB_REF_NAME}"
           --generate-notes
