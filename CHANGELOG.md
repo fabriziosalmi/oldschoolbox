@@ -2,6 +2,15 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
+## [0.7.4] - 2026-11-29
+
+### Fixed
+- Windows binaries link the MSVC runtime statically and start on machines without the Visual C++ Redistributable.
+
+### Added
+- Windows ARM64 release build.
+- Release CI gate that fails if Windows binaries import the dynamic MSVC runtime.
+
 ## [0.6.1] - 2026-11-26
 
 ### Added

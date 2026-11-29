@@ -1,12 +1,12 @@
 # OldSchoolBox MKII
 
-An 8-channel procedural Acid / Free Tekno groovebox + underground sample chaos bus, built with JUCE 8 as a **cross-platform VST3 / AU plugin and Standalone app (macOS Universal, Windows x64, Linux x86_64 & arm64)**.
+An 8-channel procedural Acid / Free Tekno groovebox + underground sample chaos bus, built with JUCE 8 as a **cross-platform VST3 / AU plugin and Standalone app (macOS Universal, Windows x64 & ARM64, Linux x86_64 & arm64)**.
 All 8 synth and drum voices are synthesized from scratch, paired with an RT-safe Chaos Sample Bus, SpiralFx performance dub unit, 13 hardware skins, and live DJ performance controls.
 
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Format](https://img.shields.io/badge/format-VST3%20%7C%20AU%20%7C%20Standalone-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/version-0.7.3--MKII-orange)
+![Version](https://img.shields.io/badge/version-0.7.4--MKII-orange)
 
 ![OldSchoolBox MKII](screenshot.png)
 
