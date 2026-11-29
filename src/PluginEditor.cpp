@@ -493,7 +493,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     addAndMakeVisible(qntButton);
 
     dragWavButton.setButtonText("WAV>");
-    dragWavButton.setTooltip("Drag & drop 4-bar 24-bit WAV into DAW");
+    dragWavButton.setTooltip("Drag & drop 4-bar 24-bit WAV into DAW (Left-drag) | Export 8 WAV Stems (Right-click)");
+    dragWavButton.addMouseListener(this, false);
     dragWavButton.onGenerateFile = [this] {
         return LoopExporter::exportWav4Bars(processorRef.sequencer, processorRef.apvts,
                                             processorRef.currentBpm.load(std::memory_order_relaxed),
@@ -583,6 +584,10 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         juce::PopupMenu menu;
         menu.addItem(1, "Init (clear all)");
         menu.addSeparator();
+        menu.addSectionHeader("User Presets (.osb)");
+        menu.addItem(9001, "Save User Preset (.osb)...");
+        menu.addItem(9002, "Load User Preset (.osb)...");
+        menu.addSeparator();
         menu.addSectionHeader("Factory Presets");
         const auto& presets = FactoryPresets::all();
         for (size_t i = 0; i < presets.size(); ++i)
@@ -593,6 +598,47 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
             [this](int result)
             {
                 if (result == 0) return;
+                if (result == 9001)
+                {
+                    ioChooser = std::make_unique<juce::FileChooser>(
+                        "Save OldSchoolBox User Preset",
+                        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OldSchoolBox_Preset.osb"),
+                        "*.osb");
+                    ioChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                        [this](const juce::FileChooser& fc)
+                        {
+                            auto f = fc.getResult();
+                            if (f == juce::File{}) return;
+                            if (!f.hasFileExtension(".osb"))
+                                f = f.withFileExtension(".osb");
+                            juce::MemoryBlock mb;
+                            processorRef.getStateInformation(mb);
+                            f.replaceWithData(mb.getData(), mb.getSize());
+                        });
+                    return;
+                }
+                if (result == 9002)
+                {
+                    ioChooser = std::make_unique<juce::FileChooser>(
+                        "Load OldSchoolBox User Preset",
+                        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                        "*.osb");
+                    ioChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                        [this](const juce::FileChooser& fc)
+                        {
+                            const auto f = fc.getResult();
+                            if (!f.existsAsFile()) return;
+                            juce::MemoryBlock mb;
+                            if (f.loadFileAsData(mb) && mb.getSize() > 0)
+                            {
+                                processorRef.setStateInformation(mb.getData(), static_cast<int>(mb.getSize()));
+                                stepGrid.repaint();
+                                refreshSceneVisuals();
+                                repaint();
+                            }
+                        });
+                    return;
+                }
                 auto& seq = processorRef.sequencer;
                 processorRef.sequencerUndo.push(seq);
                 if (result == 1)
@@ -686,6 +732,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
 OldSchoolBoxView::~OldSchoolBoxView()
 {
+    dragWavButton.removeMouseListener(this);
     midiOutButton.removeMouseListener(this);
     stopTimer();
     setLookAndFeel(nullptr);
@@ -903,6 +950,24 @@ void OldSchoolBoxView::timerCallback()
 
 void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
 {
+    if (e.eventComponent == &dragWavButton && e.mods.isPopupMenu())
+    {
+        ioChooser = std::make_unique<juce::FileChooser>(
+            "Export 8 Bus Stems (24-bit 4-Bar WAVs)",
+            juce::File::getSpecialLocation(juce::File::userDesktopDirectory));
+        ioChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+            [this](const juce::FileChooser& fc)
+            {
+                const auto dir = fc.getResult();
+                if (dir == juce::File{}) return;
+                LoopExporter::exportStems4Bars(
+                    processorRef.sequencer, processorRef.apvts,
+                    processorRef.currentBpm.load(std::memory_order_relaxed),
+                    processorRef.getSampleRateSafe(), dir);
+            });
+        return;
+    }
+
     if (e.eventComponent == &midiOutButton && e.mods.isPopupMenu())
     {
         juce::PopupMenu menu;

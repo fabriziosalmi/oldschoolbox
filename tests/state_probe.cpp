@@ -712,6 +712,30 @@ int main(int argc, char** argv)
         pB->midiLearn.flushToParameters();
         CHECK(std::abs(pB->apvts.getRawParameterValue("vol_0")->load() - 1.0f) < 0.02f);
         std::printf("PASS: MIDI controller presets + XML state round-trip + headless CC flush\n");
+
+        // MIDI Channel 16 Performance Control + 8-Stem WAV Export
+        {
+            juce::MidiBuffer perfMidi;
+            perfMidi.addEvent(juce::MidiMessage::noteOn(16, 36, 1.0f), 0); // Mute Ch 1
+            perfMidi.addEvent(juce::MidiMessage::noteOn(16, 44, 1.0f), 1); // Solo Ch 1
+            perfMidi.addEvent(juce::MidiMessage::noteOn(16, 54, 1.0f), 2); // Queue Scene C (2)
+            perfMidi.addEvent(juce::MidiMessage::noteOn(16, 56, 1.0f), 3); // Toggle Fill
+            pB->processBlock(buf, perfMidi);
+            CHECK(pB->sequencer.mute[0].load(std::memory_order_relaxed) == true);
+            CHECK(pB->sequencer.solo[0].load(std::memory_order_relaxed) == false); // was true by default
+            CHECK(pB->sequencer.queuedScene.load(std::memory_order_relaxed) == 2);
+            CHECK(pB->sequencer.fillStartBar.load(std::memory_order_relaxed) >= 0);
+
+            const auto stemsDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                      .getChildFile("osb_stems_probe");
+            stemsDir.deleteRecursively();
+            const int nStems = LoopExporter::exportStems4Bars(
+                pB->sequencer, pB->apvts, 160.0f, 44100.0, stemsDir);
+            CHECK(nStems == OsbBus::COUNT);
+            CHECK(stemsDir.findChildFiles(juce::File::findFiles, false, "*.wav").size() == OsbBus::COUNT);
+            stemsDir.deleteRecursively();
+            std::printf("PASS: MIDI Ch16 Performance Control + 8-Bus WAV Stems export\n");
+        }
     }
     return 0;
 }
