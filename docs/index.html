@@ -23,7 +23,7 @@
     html, body {
       height: 100%;
       background:
-        radial-gradient(ellipse 70% 55% at 50% 58%, rgba(255, 255, 255, 0.045) 0%, rgba(160, 210, 255, 0.018) 38%, transparent 72%),
+        radial-gradient(ellipse 85% 60% at 50% 62%, rgba(74, 222, 128, 0.065) 0%, rgba(56, 189, 248, 0.035) 36%, rgba(255, 255, 255, 0.02) 55%, transparent 78%),
         var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
@@ -53,9 +53,27 @@
       gap: 10px;
     }
     h1 {
-      font-size: clamp(22px, 2.6vw, 30px);
+      font-size: clamp(30px, 3.6vw, 44px);
+      font-weight: 700;
+      letter-spacing: -0.045em;
+      line-height: 1.05;
+      background: linear-gradient(180deg, #ffffff 18%, #a1a1aa 100%);
+      -webkit-background-clip: text;
+      color: transparent;
+    }
+    h1 span.mk {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.40em;
       font-weight: 600;
-      letter-spacing: -0.025em;
+      letter-spacing: 0.14em;
+      vertical-align: 0.34em;
+      margin-left: 6px;
+      padding: 3px 7px;
+      border-radius: 5px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.04);
+      color: #d4d4d8;
+      -webkit-text-fill-color: #d4d4d8;
     }
     .badge {
       font-size: 12px;
@@ -141,9 +159,9 @@
     .shot::before {
       content: "";
       position: absolute;
-      inset: -14% -6%;
-      background: radial-gradient(ellipse at 50% 50%, rgba(255, 255, 255, 0.085) 0%, rgba(180, 220, 255, 0.03) 42%, transparent 72%);
-      filter: blur(28px);
+      inset: -18% -10%;
+      background: radial-gradient(ellipse at 50% 52%, rgba(74, 222, 128, 0.16) 0%, rgba(56, 189, 248, 0.10) 36%, rgba(255, 255, 255, 0.05) 56%, transparent 76%);
+      filter: blur(56px);
       pointer-events: none;
       z-index: 0;
     }
@@ -243,7 +261,7 @@
   <main>
     <header>
       <div class="title-row">
-        <h1>OldSchoolBox MKII</h1>
+        <h1>OldSchoolBox<span class="mk">MKII</span></h1>
         <span class="badge">VST3 &middot; AU &middot; Standalone</span>
       </div>
       <p class="sub">8-channel procedural Acid &amp; Free Tekno groovebox, Sampler &amp; Chaos X-Y pad.</p>
