@@ -1054,6 +1054,19 @@ void StepGrid::timerCallback()
     }
     if (swingKnob) swingKnob->refreshLearnVisual();
 
+    if (coreScreen == CoreScreen::ChaosXy)
+    {
+        const auto tgtText = "TGT: " + juce::String(Chaosillator::targetName(chaosillatorRef.target.load(std::memory_order_relaxed)));
+        if (xyTargetBtn.getButtonText() != tgtText)
+            xyTargetBtn.setButtonText(tgtText);
+        const auto modeText = juce::String(Chaosillator::modeName(chaosillatorRef.mode.load(std::memory_order_relaxed)));
+        if (xyModeBtn.getButtonText() != modeText)
+            xyModeBtn.setButtonText(modeText);
+        const bool hOn = chaosillatorRef.hold.load(std::memory_order_relaxed);
+        if (xyHoldBtn.getToggleState() != hOn)
+            xyHoldBtn.setToggleState(hOn, juce::dontSendNotification);
+    }
+
     repaint();
 }
 
