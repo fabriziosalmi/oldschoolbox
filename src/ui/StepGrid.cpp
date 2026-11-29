@@ -323,6 +323,7 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     addAndMakeVisible(tabChaosBtn);
 
     tabChaosXyBtn.setButtonText("CHAOS");
+    tabChaosXyBtn.setComponentID("tabChaosXy");
     tabChaosXyBtn.setTooltip("Compact Chaosillator X-Y Live FX Pad (per channel, group or MASTER)");
     tabChaosXyBtn.onClick = [this] { setCoreScreen(CoreScreen::ChaosXy); };
     addAndMakeVisible(tabChaosXyBtn);
@@ -798,10 +799,8 @@ juce::Rectangle<float> StepGrid::stripFlipLfoRect(int ch) const
 juce::Rectangle<int> StepGrid::stripQuickSlotRect(int ch) const
 {
     const auto sr = stripRect(ch);
-    const bool rightCol = (ch >= 4);
-    // Mirror-symmetric 4-slot segmented pill right next to FLIP (zero knob overlap!)
-    const int x = rightCol ? (sr.getX() + 42) : (sr.getRight() - 112);
-    return { x, sr.getBottom() - 20, 68, 15 };
+    // Uniform left-to-right flow across all 8 channels: Quick Slots sit right next to FLIP
+    return { sr.getRight() - 112, sr.getBottom() - 20, 68, 15 };
 }
 
 void StepGrid::resized()
@@ -817,11 +816,10 @@ void StepGrid::resized()
     }
     if (mixHatsPanKnob) mixHatsPanKnob->setVisible(false);
 
-    // ── 8 Mirror-Symmetric Channel Strips: 30px Header + FLIP (Face A Live / Face B Setup+LFO) ──
+    // ── 8 Uniform Left-to-Right Channel Strips: 30px Header + [Meter + Fader + M/S] -> [4 Knobs] ──
     for (int ch = 0; ch < NUM_CH; ++ch)
     {
         const auto sr = stripRect(ch);
-        const bool rightCol = (ch >= 4);
         const int hdrY = sr.getY() + 6;
 
         selectButtons[idx(ch)].setBounds(sr.getRight() - 52,  hdrY, 46, 18);
@@ -830,32 +828,20 @@ void StepGrid::resized()
         varButtons[idx(ch)].setBounds   (sr.getRight() - 128, hdrY, 27, 18);
         lfoButtons[idx(ch)].setBounds   (sr.getRight() - 158, hdrY, 28, 18);
 
-        // Mirror-symmetric Meter + Vertical VOL Fader + M/S + FLIP button
+        // Uniform Meter + Vertical VOL Fader + M/S on left, Knobs + FLIP on right
         const int bodyY = sr.getY() + 34;
         const int bodyH = sr.getHeight() - 40;
-        int knobAreaX = 0;
+        const int knobAreaX = sr.getX() + 86;
         const int knobAreaW = sr.getWidth() - 92;
 
-        if (!rightCol)
-        {
-            volFaders[idx(ch)]->setBounds(sr.getX() + 24, bodyY, 26, bodyH - 12);
-            muteButtons[idx(ch)].setBounds(sr.getX() + 57, bodyY + 14, 20, 20);
-            soloButtons[idx(ch)].setBounds(sr.getX() + 57, bodyY + 42, 20, 20);
-            flipButtons[idx(ch)].setBounds(sr.getRight() - 38, sr.getBottom() - 20, 32, 15);
-            knobAreaX = sr.getX() + 86;
-        }
-        else
-        {
-            knobAreaX = sr.getX() + 6;
-            muteButtons[idx(ch)].setBounds(sr.getRight() - 77, bodyY + 14, 20, 20);
-            soloButtons[idx(ch)].setBounds(sr.getRight() - 77, bodyY + 42, 20, 20);
-            flipButtons[idx(ch)].setBounds(sr.getX() + 6, sr.getBottom() - 20, 32, 15);
-            volFaders[idx(ch)]->setBounds(sr.getRight() - 50, bodyY, 26, bodyH - 12);
-        }
+        volFaders[idx(ch)]->setBounds(sr.getX() + 24, bodyY, 26, bodyH - 12);
+        muteButtons[idx(ch)].setBounds(sr.getX() + 57, bodyY + 14, 20, 20);
+        soloButtons[idx(ch)].setBounds(sr.getX() + 57, bodyY + 42, 20, 20);
+        flipButtons[idx(ch)].setBounds(sr.getRight() - 38, sr.getBottom() - 20, 32, 15);
 
         if (!isFlipped[idx(ch)])
         {
-            // FACE A (LIVE): 4 uniform 52px knobs centered horizontally below 30px header
+            // FACE A (LIVE): 4 knobs; on 303 Bass channels (6, 7), CUTOFF & RES are slightly larger (58px)
             const auto slots = getStripKnobSlots(ch);
             const float pitch = static_cast<float>(knobAreaW) / 4.0f;
             const int knobY = sr.getY() + 45;
@@ -863,8 +849,10 @@ void StepGrid::resized()
             {
                 if (auto* k = slots[static_cast<size_t>(col)].knob)
                 {
-                    const int kx = knobAreaX + static_cast<int>(std::round((static_cast<float>(col) + 0.5f) * pitch)) - KNOB_SZ / 2;
-                    k->setBounds(kx, knobY, KNOB_SZ, KNOB_SZ);
+                    const int ksz = ((ch == 6 || ch == 7) && col < 2) ? (KNOB_SZ + 6) : KNOB_SZ;
+                    const int kx = knobAreaX + static_cast<int>(std::round((static_cast<float>(col) + 0.5f) * pitch)) - ksz / 2;
+                    const int ky = knobY - (ksz - KNOB_SZ) / 2;
+                    k->setBounds(kx, ky, ksz, ksz);
                     k->setVisible(true);
                 }
             }
@@ -1035,7 +1023,11 @@ void StepGrid::timerCallback()
             glow = hit ? 1.0f : (glow * 0.82f);
         }
         channelParams[idx(ch)].refreshMidiLearnVisuals();
-        if (panKnobs[idx(ch)]) panKnobs[idx(ch)]->refreshLearnVisual();
+        if (panKnobs[idx(ch)])
+        {
+            panKnobs[idx(ch)]->refreshLearnVisual();
+            panKnobs[idx(ch)]->getProperties().set("dimmed", ch != selectedChannel);
+        }
 
         // Drive Live Modulation Rings (#11) on BeatLfo target knobs!
         // Target mapping matches VoiceBank.cpp (ch -> slot0 param idx, slot1 param idx)
@@ -1049,7 +1041,10 @@ void StepGrid::timerCallback()
             if (k == kTargetEntry[ch][0]) mOff = lfoBankRef.getOffsetFor(ch, 0);
             else if (k == kTargetEntry[ch][1]) mOff = lfoBankRef.getOffsetFor(ch, 1);
             if (auto* kn = channelParams[idx(ch)].entries[static_cast<size_t>(k)].knob.get())
+            {
                 kn->setModOffset(mOff);
+                kn->getProperties().set("dimmed", ch != selectedChannel);
+            }
         }
     }
     if (swingKnob) swingKnob->refreshLearnVisual();
@@ -1094,9 +1089,9 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
     for (int ch = 0; ch < NUM_CH; ++ch)
     {
         const auto sr = stripRect(ch).toFloat();
-        const bool rightCol = (ch >= 4);
-        const auto chCol = SpaceColours::channelColor(ch);
         const bool selected = (ch == selectedChannel);
+        const auto rawChCol = SpaceColours::channelColor(ch);
+        const auto chCol = selected ? rawChCol : rawChCol.withMultipliedSaturation(0.45f).withMultipliedBrightness(0.80f);
         const bool muted = sequencer.mute[idx(ch)].load(std::memory_order_acquire);
         // Real post-fader per-channel audio peak meter (reacts to VOL fader & synth decay!)
         const float voiceAudio = analyzerRef.getVoicePeak(ch);
@@ -1203,14 +1198,14 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
                        66, 14, juce::Justification::centredLeft);
         }
 
-        // Mirror-Symmetric Per-Channel Vertical LED Meter with 500ms Peak-Hold
+        // Uniform Left-to-Right Per-Channel Vertical LED Meter with 500ms Peak-Hold
         {
-            const float mx = rightCol ? (sr.getRight() - 17.0f) : (sr.getX() + 9.0f);
+            const float mx = sr.getX() + 9.0f;
             const auto meterR = juce::Rectangle<float>(mx, sr.getY() + 38.0f, 8.0f, sr.getHeight() - 54.0f);
             drawChannelPillMeter(g, meterR, liveLevel, 10, chCol, false, muted ? 0.0f : voicePeakHold[idx(ch)]);
 
             const auto fb = volFaders[idx(ch)]->getBounds();
-            g.setFont(SpaceArt::silkFont(7.2f, true));
+            g.setFont(SpaceArt::silkFont(7.6f, true));
             g.setColour(SpaceColours::txtDim());
             g.drawText("VOL", fb.getX() - 4, static_cast<int>(sr.getBottom()) - 17, fb.getWidth() + 8, 12, juce::Justification::centred);
         }
@@ -1241,7 +1236,7 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
                         SpaceArt::drawValueWithUnit(g, sl.knob->getCompactValueText(), lblR, 8.5f, SpaceColours::txtBright());
                     else
                     {
-                        g.setFont(SpaceArt::silkFont(8.2f, true));
+                        g.setFont(SpaceArt::silkFont(9.0f, true));
                         g.setColour(muted ? SpaceColours::txtDim() : SpaceColours::txtMid());
                         g.drawText(sl.label, lblR, juce::Justification::centred);
                     }
@@ -1359,7 +1354,7 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
         }
         else
         {
-            g.setColour(SpaceColours::sectionLine.withAlpha(0.60f));
+            g.setColour(juce::Colours::white.withAlpha(0.035f));
             g.drawRoundedRectangle(sr, 4.0f, 0.7f);
         }
     }
@@ -1718,6 +1713,15 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
         g.drawText("SWING", CORE_X + 44,  118, 38, 12, juce::Justification::centred);
         g.drawText("TRANS", CORE_X + 86,  118, 102, 12, juce::Justification::centred);
         g.drawText("SCENE", CORE_X + 196, 118, 118, 12, juce::Justification::centred);
+    }
+
+    // Segmented dark container behind Core Screen Tabs (SEQ..PRO)
+    {
+        const auto tabBarR = juce::Rectangle<float>(static_cast<float>(CORE_X + 6), 177.0f, 292.0f, 24.0f);
+        g.setColour(th.isLight ? juce::Colour(0xffe6e5df) : juce::Colour(0xff0c0e13));
+        g.fillRoundedRectangle(tabBarR, 4.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.045f));
+        g.drawRoundedRectangle(tabBarR, 4.0f, 0.8f);
     }
 
     // Page indicator between < and >

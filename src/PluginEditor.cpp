@@ -262,7 +262,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     spiralDriveKnob = std::make_unique<DjKnob>(ParamId::SPIRAL_DRIVE, &p.apvts, &p.midiLearn, "SPIRAL DRV");
     spiralDriveKnob->setTooltip("Spiral FX Distortion / Grit range (0% clean dub flange .. 100% Spiral scream)");
-    spiralDriveKnob->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::neonPurple);
+    spiralDriveKnob->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::neonYellow);
     spiralDriveKnob->setPopupDisplayEnabled(false, false, nullptr);
     spiralDriveAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         p.apvts, ParamId::SPIRAL_DRIVE, *spiralDriveKnob);
@@ -1151,8 +1151,8 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             g.fillRoundedRectangle(b2, 4.0f);
             g.setColour(juce::Colours::white.withAlpha(0.055f));
             g.drawHorizontalLine(static_cast<int>(b2.getY()) + 1, b2.getX() + 4.0f, b2.getRight() - 4.0f);
-            g.setColour(th.sectionLine.withAlpha(0.60f));
-            g.drawRoundedRectangle(b2, 4.0f, 0.8f);
+            g.setColour(juce::Colours::white.withAlpha(0.035f));
+            g.drawRoundedRectangle(b2, 4.0f, 0.7f);
 
             // Unified Master Bus section titles
             g.setFont(SpaceArt::silkFont(8.8f, true));
@@ -1256,9 +1256,9 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             }
 
             // Master Fader "OUT" label
-            g.setFont(SpaceArt::silkFont(7.2f, true));
+            g.setFont(SpaceArt::silkFont(7.6f, true));
             g.setColour(SpaceColours::txtMid());
-            g.drawText("OUT", 1150, modY + 102, 30, 11, juce::Justification::centred);
+            g.drawText("OUT", 1146, modY + 102, 30, 11, juce::Justification::centred);
 
             // Clean Master Stereo OUT L/R Pill Meter with 500ms Peak-Hold (#16)
             const float liveL = std::max(masterMeterL, std::min(1.0f, processorRef.analyzer.getPeakL()));
@@ -1276,11 +1276,11 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                     g.setColour(juce::Colours::white.withAlpha(0.92f));
                     g.fillRect(inner.getX(), py, inner.getWidth(), 2.0f);
                 }
-                g.setColour(SpaceColours::sectionLine.withAlpha(0.75f));
+                g.setColour(juce::Colours::white.withAlpha(0.06f));
                 g.drawRoundedRectangle(r, 2.5f, 0.8f);
             };
-            drawMasterBar(1192.0f, liveL, std::max(masterPeakHoldL, liveL));
-            drawMasterBar(1210.0f, liveR, std::max(masterPeakHoldR, liveR));
+            drawMasterBar(1186.0f, liveL, std::max(masterPeakHoldL, liveL));
+            drawMasterBar(1204.0f, liveR, std::max(masterPeakHoldR, liveR));
 
             g.setFont(SpaceArt::monoFont(6.5f, true));
             g.setColour(SpaceColours::txtDim());
@@ -1359,37 +1359,37 @@ void OldSchoolBoxView::resized()
     stepGrid.setBounds(0, TITLE_H, getWidth(), masterY - TITLE_H);
     proHudOverlay.setBounds(0, TITLE_H, getWidth(), masterY - TITLE_H);
 
-    // ── Symmetric 3-Pillar Top Header Utility Controls ──
+    // ── Symmetric 3-Pillar Top Header Utility Controls (uniform 20px height on 4px grid) ──
     // Left Pillar (0..428): Edit/Help + Export + Preset/Init
-    undoButton.setBounds    (149, 4, 24, 18);
-    redoButton.setBounds    (175, 4, 24, 18);
-    helpButton.setBounds    (201, 4, 22, 18);
+    undoButton.setBounds    (148, 4, 24, 20);
+    redoButton.setBounds    (176, 4, 24, 20);
+    helpButton.setBounds    (204, 4, 24, 20);
 
-    dragWavButton.setBounds (237, 5, 60, 16);
-    dragMidiButton.setBounds(299, 5, 60, 16);
-    initButton.setBounds    (370, 4, 54, 18);
-    updateButton.setBounds  (StepGrid::CORE_X + StepGrid::CORE_W - 58, 4, 58, 18);
+    dragWavButton.setBounds (236, 4, 60, 20);
+    dragMidiButton.setBounds(300, 4, 60, 20);
+    initButton.setBounds    (368, 4, 56, 20);
+    updateButton.setBounds  (StepGrid::CORE_X + StepGrid::CORE_W - 60, 4, 60, 20);
 
     // Right Pillar (852..1280): MIDI + Theme + Viz + Auto Group
-    midiOutButton.setBounds (856, 4, 62, 18);
-    themeButton.setBounds   (924, 4, 84, 18);
-    vizButton.setBounds     (1014, 4, 60, 18);
+    midiOutButton.setBounds (856, 4, 62, 20);
+    themeButton.setBounds   (924, 4, 84, 20);
+    vizButton.setBounds     (1014, 4, 60, 20);
 
-    autoButton.setBounds    (1085, 5, 40, 16);
-    autoMutKnob->setBounds  (1152, 3, 20, 20);
-    autoDriftKnob->setBounds(1206, 3, 20, 20);
+    autoButton.setBounds    (1084, 4, 42, 20);
+    autoMutKnob->setBounds  (1152, 4, 20, 20);
+    autoDriftKnob->setBounds(1206, 4, 20, 20);
 
-    // ── Center Core Transport Strip Overlay ──
+    // ── Center Core Transport Strip Overlay (all aligned on 28px row) ──
     const int ty = TITLE_H + 134;
     const int cx = StepGrid::CORE_X;
-    qntButton.setBounds   (cx + 6,   ty + 1, 36, 26);
-    revertButton.setBounds(cx + 138, ty,     52, 28);
+    qntButton.setBounds   (cx + 6,   ty, 36, 28);
+    revertButton.setBounds(cx + 138, ty, 52, 28);
 
     for (int i = 0; i < Scenes::COUNT; ++i)
-        sceneButtons[idx(i)].setBounds(cx + 196 + i * 30, ty + 1, 26, 26);
+        sceneButtons[idx(i)].setBounds(cx + 196 + i * 30, ty, 26, 28);
 
-    fillButton.setBounds (cx + 324, TITLE_H + 118, 82, 22);
-    tightButton.setBounds(cx + 324, TITLE_H + 144, 82, 22);
+    fillButton.setBounds (cx + 320, ty, 42, 28);
+    tightButton.setBounds(cx + 366, ty, 44, 28);
 
     // ── Bottom Left Bay: Dedicated Chaos Sampler Slot (meter left + ON/EDIT + 5 knobs) ──
     chaosEnableButton.setBounds(44, modY + 30, 88, 26);
@@ -1419,7 +1419,7 @@ void OldSchoolBoxView::resized()
     monoSubButton.setBounds(1008, modY + 92, 64, 19);
     killSubButton.setBounds(1076, modY + 92, 58, 19);
 
-    if (masterVolFader) masterVolFader->setBounds(1152, modY + 22, 26, 78);            // MASTER OUT Fader next to OUT L/R!
+    if (masterVolFader) masterVolFader->setBounds(1148, modY + 22, 26, 78);            // MASTER OUT Fader next to OUT L/R!
 
     layoutChaosControls();
 }
