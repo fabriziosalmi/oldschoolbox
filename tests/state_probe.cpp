@@ -12,6 +12,7 @@
 #include "PluginEditor.h"
 #include "core/FactoryPresets.h"
 #include "core/LoopExporter.h"
+#include "core/MidiControllerPresets.h"
 #include "core/ParamIds.h"
 #include "core/UpdateChecker.h"
 
@@ -682,5 +683,35 @@ int main(int argc, char** argv)
     testDjLivePerformance();
     testMultiSampleRateOddBlocksCorruptXmlAndCpuBudget();
     testUpdateCheckerParsing();
+
+    // Verify MIDI Controller presets + state persistence + headless CC flush
+    {
+        auto pA = std::make_unique<OldSchoolBoxProcessor>();
+        pA->prepareToPlay(44100.0, 256);
+        MidiControllerPresets::apply(pA->midiLearn, MidiControllerPresets::PresetId::LaunchControlXL);
+        CHECK(pA->midiLearn.getMappedCc("vol_0") == 77);
+        CHECK(pA->midiLearn.getMappedCc(ParamId::BASS1_CUTOFF) == 29);
+        CHECK(pA->midiLearn.getMappedCc(ParamId::MASTER_VOL) == 56);
+
+        juce::MemoryBlock stateBlob;
+        pA->getStateInformation(stateBlob);
+
+        auto pB = std::make_unique<OldSchoolBoxProcessor>();
+        pB->prepareToPlay(44100.0, 256);
+        pB->setStateInformation(stateBlob.getData(), static_cast<int>(stateBlob.getSize()));
+        CHECK(pB->midiLearn.getMappedCc("vol_0") == 77);
+        CHECK(pB->midiLearn.getMappedCc(ParamId::BASS1_CUTOFF) == 29);
+        CHECK(pB->midiLearn.getMappedCc(ParamId::MASTER_VOL) == 56);
+
+        // Headless CC application (no editor created)
+        juce::AudioBuffer<float> buf(pB->getTotalNumOutputChannels(), 256);
+        buf.clear();
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::controllerEvent(1, 77, 127), 0);
+        pB->processBlock(buf, midi);
+        pB->midiLearn.flushToParameters();
+        CHECK(std::abs(pB->apvts.getRawParameterValue("vol_0")->load() - 1.0f) < 0.02f);
+        std::printf("PASS: MIDI controller presets + XML state round-trip + headless CC flush\n");
+    }
     return 0;
 }

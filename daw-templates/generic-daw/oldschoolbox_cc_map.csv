@@ -1,0 +1,35 @@
+cc,param_id,section,label
+102,vol_0,Mixer,Ch 1 Kick Vol
+103,vol_1,Mixer,Ch 2 Snare Vol
+104,vol_2,Mixer,Ch 3 Hats Vol
+105,vol_3,Mixer,Ch 4 Tom Vol
+106,vol_4,Mixer,Ch 5 Perc1 Vol
+107,vol_5,Mixer,Ch 6 Perc2 Vol
+108,vol_6,Mixer,Ch 7 Bass1 Vol
+109,vol_7,Mixer,Ch 8 Bass2 Vol
+14,kick_tune,Kick,Kick Tune
+15,kick_decay,Kick,Kick Decay
+16,kick_punch,Kick,Kick Punch
+17,kick_drive,Kick,Kick Drive
+18,kick_pitchenv,Kick,Kick Pitch Env
+19,kick_sub,Kick,Kick Sub
+20,snare_tune,Snare,Snare Tune
+21,snare_snap,Snare,Snare Snap
+22,bass1_cutoff,Bass 1 303,Bass 1 Cutoff
+23,bass1_reso,Bass 1 303,Bass 1 Reso
+24,bass1_envmod,Bass 1 303,Bass 1 EnvMod
+25,bass1_decay,Bass 1 303,Bass 1 Decay
+26,bass1_accent,Bass 1 303,Bass 1 Accent
+27,bass2_cutoff,Bass 2 303,Bass 2 Cutoff
+28,bass2_reso,Bass 2 303,Bass 2 Reso
+29,bass2_envmod,Bass 2 303,Bass 2 EnvMod
+30,bass2_decay,Bass 2 303,Bass 2 Decay
+31,bass2_accent,Bass 2 303,Bass 2 Accent
+40,master_drive,Master,Master Drive
+41,comp_amount,Master,Master Glue Comp
+42,dj_filter,Master,Wash DJ Isolator
+43,delay_mix,Master,Delay Mix
+44,delay_fb,Master,Delay Feedback
+45,reverb_mix,Master,Reverb Mix
+46,reverb_size,Master,Reverb Size
+47,master_vol,Master,Master Output Vol

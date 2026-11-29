@@ -1,0 +1,34 @@
+# OldSchoolBox — DAW & Controller Templates
+
+Ready-to-use MIDI CC maps and controller templates for Ableton Live, Bitwig Studio, Logic Pro, Reaper, and FL Studio.
+
+## Quick Setup in OldSchoolBox
+Right-click the **MIDI** button in the top bar of OldSchoolBox and select your controller preset:
+- **Standard / Generic 16-Knob** (matches `ableton-live/UserConfiguration.txt` and `generic-daw/`)
+- **Novation LaunchControl XL** (Factory Template 1)
+- **Akai MidiMix**
+- **Live 303 + Master (Compact 16)**
+
+All mappings are saved automatically inside your DAW project/preset state and work even with the plugin window closed.
+
+## MIDI Note & Channel Map
+| Target | Channel | MIDI Note |
+|---|---|---|
+| `1 KICK 909` | Any except 1 & 2 (e.g. Ch 10) | `36` (C1) |
+| `2 SNARE` | Any except 1 & 2 (e.g. Ch 10) | `38` (D1) |
+| `3 HATS` | Any except 1 & 2 (e.g. Ch 10) | `42` (F#1) |
+| `4 TOM` | Any except 1 & 2 (e.g. Ch 10) | `45` (A1) |
+| `5 PERC 1` | Any except 1 & 2 (e.g. Ch 10) | `48` (C2) |
+| `6 PERC 2` | Any except 1 & 2 (e.g. Ch 10) | `50` (D2) |
+| `7 BASS 1 303` | **Ch 1** | Melodic Notes (`C1..C4`) |
+| `8 BASS 2 303` | **Ch 2** | Melodic Notes (`C1..C4`) |
+
+## Ableton Live Installation
+1. Copy `daw-templates/ableton-live/UserConfiguration.txt` into:
+   - **macOS**: `~/Music/Ableton/User Library/Remote Scripts/OldSchoolBox/UserConfiguration.txt`
+   - **Windows**: `Documents\Ableton\User Library\Remote Scripts\OldSchoolBox\UserConfiguration.txt`
+2. Restart Ableton Live -> **Settings -> Link, Tempo & MIDI -> Control Surface -> OldSchoolBox**.
+3. In OldSchoolBox, right-click **MIDI** -> **Standard / Generic 16-Knob**.
+
+## Other DAWs (Reaper, Bitwig, Logic Pro, FL Studio)
+Import or reference `daw-templates/generic-daw/oldschoolbox_cc_map.csv` or `.json`.

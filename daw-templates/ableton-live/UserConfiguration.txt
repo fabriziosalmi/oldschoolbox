@@ -1,0 +1,39 @@
+# Ableton Live User Remote Script for OldSchoolBox (Standard / Generic 16-Knob Preset)
+# Copy this file to:
+#   macOS:   ~/Music/Ableton/User Library/Remote Scripts/OldSchoolBox/UserConfiguration.txt
+#   Windows: Documents\Ableton\User Library\Remote Scripts\OldSchoolBox\UserConfiguration.txt
+
+[Globals]
+GlobalChannel: 0
+InputName: None
+OutputName: None
+PadTranslationChannel: 9
+
+[DeviceControls]
+Encoder1: 22
+Encoder2: 23
+Encoder3: 24
+Encoder4: 25
+Encoder5: 27
+Encoder6: 28
+Encoder7: 29
+Encoder8: 30
+Encoder9: 14
+Encoder10: 15
+Encoder11: 16
+Encoder12: 17
+Encoder13: 40
+Encoder14: 41
+Encoder15: 42
+Encoder16: 43
+
+[MixerControls]
+VolumeSlider1: 102
+VolumeSlider2: 103
+VolumeSlider3: 104
+VolumeSlider4: 105
+VolumeSlider5: 106
+VolumeSlider6: 107
+VolumeSlider7: 108
+VolumeSlider8: 109
+MasterVolumeSlider: 47
