@@ -4,24 +4,35 @@
 #include <functional>
 #include "../Sequencer.h"
 #include "../core/SequencerUndo.h"
+#include "../core/ChaosSampleBus.h"
+#include "../core/Chaosillator.h"
 #include "SpaceLookAndFeel.h"
 
 // Full-cockpit resizable PRO HUD overlay (opened via Tab or [PRO] button, closed via Esc/Tab).
-// Renders all 64 steps simultaneously with aligned Velocity, Probability, Micro-Timing,
-// and (for BASS1/BASS2) 303 Acid Note/Slide/Accent/Octave lanes.
+// Supports 3 dedicated views:
+//  - SEQ PRO: all 64 steps simultaneously + Velocity, Probability, Micro-Timing, and 303 Acid lanes.
+//  - SAMPLER PRO: full-width CRT waveform with draggable START slice marker, live playhead, and Euclidean gate.
+//  - CHAOS X-Y: full-size Kaoss-style X-Y FX pad with exclusive target routing (channel, group, or MASTER).
 class ProHudOverlay : public juce::Component,
                       public juce::Timer
 {
 public:
-    ProHudOverlay(Sequencer& seq, SequencerUndo& undo);
+    enum class Tab { Seq = 0, Sampler = 1, ChaosXy = 2 };
+
+    ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
+                  ChaosSampleBus& chaos, Chaosillator& xy,
+                  juce::AudioProcessorValueTreeState& apvts);
     ~ProHudOverlay() override;
 
     void setSelectedChannel(int ch);
     int  getSelectedChannel() const { return selectedChannel; }
+    void setActiveTab(Tab t);
+    Tab  getActiveTab() const { return activeTab; }
 
     std::function<void(int)> onSelectedChannelChanged;
     std::function<void()>    onRequestClose;
     std::function<void()>    onPatternChanged;
+    std::function<void()>    onRequestChaosLoadWav;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -33,31 +44,33 @@ public:
     void timerCallback() override;
 
 private:
-    enum class DragZone { None, Steps, Velocity, Probability, MicroTiming, BassNote, BassSlide, BassAccent, BassOctUp, BassOctDown };
+    enum class DragZone { None, Steps, Velocity, Probability, MicroTiming, BassNote, BassSlide, BassAccent, BassOctUp, BassOctDown, ChaosWave, ChaosXy };
 
-    Sequencer&     sequencer;
-    SequencerUndo& undoRef;
+    Sequencer&                          sequencer;
+    SequencerUndo&                      undoRef;
+    ChaosSampleBus&                     chaosBus;
+    Chaosillator&                       chaosillator;
+    juce::AudioProcessorValueTreeState& apvtsRef;
+
     int selectedChannel = 0;
+    Tab activeTab = Tab::Seq;
 
+    juce::TextButton tabSeqProBtn, tabSamplerProBtn, tabChaosXyBtn;
     juce::TextButton closeBtn;
+
+    // SEQ PRO controls
     std::array<juce::TextButton, Sequencer::NUM_CHANNELS> chButtons;
-    juce::TextButton lenBtn;
-    juce::TextButton rndBtn;
-    juce::TextButton clrBtn;
-    juce::TextButton acidRndBtn;
-    juce::TextButton acidScaleBtn;
+    juce::TextButton lenBtn, rndBtn, clrBtn, acidRndBtn, acidScaleBtn;
+
+    // CHAOS PRO controls
+    juce::TextButton chaosBankBtn, chaosTrigBtn, chaosLoopBtn, chaosRevBtn, chaosStutBtn, chaosWavBtn;
+    juce::TextButton xyTargetBtn, xyModeBtn, xyHoldBtn;
 
     // Dynamically computed layout rects from getLocalBounds()
     juce::Rectangle<int> gridArea;
-    juce::Rectangle<int> stepRowRect;
-    juce::Rectangle<int> velRowRect;
-    juce::Rectangle<int> probRowRect;
-    juce::Rectangle<int> microRowRect;
-    juce::Rectangle<int> bassNoteRect;
-    juce::Rectangle<int> bassSlideRect;
-    juce::Rectangle<int> bassAccentRect;
-    juce::Rectangle<int> bassOctUpRect;
-    juce::Rectangle<int> bassOctDownRect;
+    juce::Rectangle<int> stepRowRect, velRowRect, probRowRect, microRowRect;
+    juce::Rectangle<int> bassNoteRect, bassSlideRect, bassAccentRect, bassOctUpRect, bassOctDownRect;
+    juce::Rectangle<int> chaosWaveRect, chaosXyRect, chaosGateRect;
 
     static constexpr int kLabelW = 54;
     static constexpr int kGroupGap = 4;
@@ -70,11 +83,15 @@ private:
     int      noteDragStartVal = 0;
     int      noteDragStep = -1;
     int      lastDrawnPlayStep = -2;
+    float    lastChaosPlayhead = -2.0f;
 
     int  stepAtX(int x) const;
     juce::Rectangle<int> stepColRect(int step, const juce::Rectangle<int>& row) const;
     void applyDragAt(const juce::MouseEvent& e, bool isDown);
     void refreshHeaderControls();
+    void paintSeqPro(juce::Graphics& g);
+    void paintSamplerPro(juce::Graphics& g);
+    void paintChaosXy(juce::Graphics& g);
     static juce::String noteNameFromOffset(int semis);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ProHudOverlay)

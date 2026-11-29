@@ -59,7 +59,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     : processorRef(p),
       stepGrid(p.sequencer, p.voiceBank, p.apvts, p.currentBpm, p.internalPlay, p.hostPlaying,
                p.visualState, p.analyzer, p.sequencerUndo, p.chaosBus, p.beatLfo, &p.midiLearn),
-      proHudOverlay(p.sequencer, p.sequencerUndo)
+      proHudOverlay(p.sequencer, p.sequencerUndo, p.chaosBus, p.chaosillator, p.apvts)
 {
     setLookAndFeel(&spaceLnf);
     setOpaque(true);
@@ -83,6 +83,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     };
     proHudOverlay.onRequestClose = [this] { toggleProHud(false); };
     proHudOverlay.onPatternChanged = [this] { stepGrid.repaint(); };
+    proHudOverlay.onRequestChaosLoadWav = [this] { chaosWavButton.triggerClick(); };
 
     // ── Master FX knobs ──
     auto makeMK = [&](int idx, const char* paramId, const juce::String& label, juce::Colour col) {
@@ -131,10 +132,23 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     addAndMakeVisible(chaosEnableButton);
 
     chaosOpenButton.setButtonText("EDIT");
-    chaosOpenButton.setTooltip("Open Chaos Sampler inside Center Screen");
+    chaosOpenButton.setTooltip("Open CHAOS PRO Sampler (Click) | Compact Center Screen (Shift+Click)");
     chaosOpenButton.onClick = [this] {
-        stepGrid.setCoreScreen(stepGrid.getCoreScreen() == StepGrid::CoreScreen::Chaos
-            ? StepGrid::CoreScreen::Seq : StepGrid::CoreScreen::Chaos);
+        if (juce::ModifierKeys::getCurrentModifiers().isShiftDown())
+        {
+            if (proHudOverlay.isVisible()) toggleProHud(false);
+            stepGrid.setCoreScreen(stepGrid.getCoreScreen() == StepGrid::CoreScreen::Chaos
+                ? StepGrid::CoreScreen::Seq : StepGrid::CoreScreen::Chaos);
+            return;
+        }
+        const bool closing = proHudOverlay.isVisible() && (proHudOverlay.getActiveTab() == ProHudOverlay::Tab::Sampler);
+        if (closing)
+            toggleProHud(false);
+        else
+        {
+            proHudOverlay.setActiveTab(ProHudOverlay::Tab::Sampler);
+            toggleProHud(true);
+        }
     };
     addAndMakeVisible(chaosOpenButton);
 

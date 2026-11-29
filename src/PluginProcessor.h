@@ -18,6 +18,7 @@
 #include "core/SpiralFx.h"
 #include "core/BeatLfo.h"
 #include "core/BandIsolator.h"
+#include "core/Chaosillator.h"
 #include "core/MidiLearn.h"
 #include "Sequencer.h"
 
@@ -92,6 +93,7 @@ public:
     SpiralFx        spiralFx;
     BeatLfoBank     beatLfo;
     BandIsolator    bandIsolator;
+    Chaosillator    chaosillator;
     bool            autoPrevEnabled = false;
     std::atomic<bool> dubThrowHeld { false };
     std::atomic<bool> killSubHeld  { false };
