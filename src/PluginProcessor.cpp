@@ -34,6 +34,7 @@ OldSchoolBoxProcessor::OldSchoolBoxProcessor()
     }
 
     midiLearn.init(apvts);
+    midiFlushTimer.startTimerHz(60);
     voiceBank.setLfoBank(&beatLfo);
     for (int s = 0; s < Scenes::COUNT; ++s)
     {
@@ -916,6 +917,9 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
     }
     seqNode.setProperty("activeScene",
                         sequencer.activeScene.load(std::memory_order_acquire), nullptr);
+    const auto midiMappings = midiLearn.serializeMappings();
+    if (midiMappings.isNotEmpty())
+        seqNode.setProperty("midiMappings", midiMappings, nullptr);
 
     state.addChild(seqNode, -1, nullptr);
     copyXmlToBinary(*state.createXml(), destData);
@@ -1094,6 +1098,7 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
             std::memory_order_release);
         sequencer.queuedScene.store(-1, std::memory_order_release);
         sequencer.fillStartBar.store(-1, std::memory_order_release);
+        midiLearn.deserializeMappings(seq.getProperty("midiMappings", "").toString());
     }
 }
 

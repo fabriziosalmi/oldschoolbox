@@ -189,5 +189,14 @@ private:
     };
     DelayState delay {};
 
+    // Headless-safe 60 Hz flush of incoming MIDI CC values to APVTS (works even with editor closed)
+    struct MidiFlushTimer : juce::Timer
+    {
+        MidiLearnManager& mgr;
+        explicit MidiFlushTimer(MidiLearnManager& m) : mgr(m) {}
+        ~MidiFlushTimer() override { stopTimer(); }
+        void timerCallback() override { mgr.flushToParameters(); }
+    } midiFlushTimer { midiLearn };
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OldSchoolBoxProcessor)
 };

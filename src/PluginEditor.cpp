@@ -7,6 +7,7 @@
 #include "core/OutputAnalyzer.h"
 #include "core/FactoryPresets.h"
 #include "core/LoopExporter.h"
+#include "core/MidiControllerPresets.h"
 #include "ui/SpaceArt.h"
 
 namespace
@@ -637,8 +638,9 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     addAndMakeVisible(initButton);
 
     midiOutButton.setButtonText("MIDI");
-    midiOutButton.setTooltip("MIDI Out — sequence external gear (drums ch10, basses ch1/ch2)");
+    midiOutButton.setTooltip("MIDI Out — sequence external gear (Left-click) | Controller CC Presets (Right-click)");
     midiOutButton.setClickingTogglesState(true);
+    midiOutButton.addMouseListener(this, false);
     midiOutAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         p.apvts, ParamId::MIDI_OUT, midiOutButton);
     addAndMakeVisible(midiOutButton);
@@ -684,6 +686,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
 OldSchoolBoxView::~OldSchoolBoxView()
 {
+    midiOutButton.removeMouseListener(this);
     stopTimer();
     setLookAndFeel(nullptr);
 }
@@ -900,6 +903,29 @@ void OldSchoolBoxView::timerCallback()
 
 void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
 {
+    if (e.eventComponent == &midiOutButton && e.mods.isPopupMenu())
+    {
+        juce::PopupMenu menu;
+        menu.addSectionHeader("MIDI CONTROLLER CC PRESETS");
+        menu.addItem(1, "Standard / Generic 16-Knob");
+        menu.addItem(2, "Novation LaunchControl XL");
+        menu.addItem(3, "Akai MidiMix");
+        menu.addItem(4, "Live 303 + Master (Compact 16)");
+        menu.addSeparator();
+        menu.addItem(99, "Clear All MIDI CC Mappings");
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&midiOutButton),
+            [this](int r)
+            {
+                if (r >= 1 && r <= 4)
+                    MidiControllerPresets::apply(processorRef.midiLearn,
+                        static_cast<MidiControllerPresets::PresetId>(r));
+                else if (r == 99)
+                    processorRef.midiLearn.deserializeMappings("");
+                repaint();
+            });
+        return;
+    }
+
     if (e.y < TITLE_H && e.x > getWidth() - 34)
     {
         processorRef.sequencerUndo.push(processorRef.sequencer);
