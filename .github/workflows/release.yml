@@ -29,11 +29,12 @@ jobs:
         run: >
           cmake --build build --config Release -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_AU OldSchoolBox_Standalone
-          state_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
+          state_probe toggle_click_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
 
       - name: Run Verification Probes
         run: |
           ./build/state_probe
+          ./build/toggle_click_probe
           ./build/acid303_probe
           ./build/kick_probe
           ./build/hats_probe
@@ -83,12 +84,13 @@ jobs:
         run: >
           cmake --build build --config Release -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_Standalone
-          state_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
+          state_probe toggle_click_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
 
       - name: Run Verification Probes
         shell: pwsh
         run: |
           .\build\Release\state_probe.exe
+          .\build\Release\toggle_click_probe.exe
           .\build\Release\acid303_probe.exe
           .\build\Release\kick_probe.exe
           .\build\Release\hats_probe.exe
@@ -163,11 +165,12 @@ jobs:
         run: >
           cmake --build build -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_Standalone
-          state_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
+          state_probe toggle_click_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
 
       - name: Run Verification Probes
         run: |
           xvfb-run -a ./build/state_probe
+          xvfb-run -a ./build/toggle_click_probe
           ./build/acid303_probe
           ./build/kick_probe
           ./build/hats_probe

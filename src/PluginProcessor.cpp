@@ -91,6 +91,11 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
 
     // Parameter smoothing (~10 ms) (#28)
     paramSmoothAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.010 * sampleRate)));
+    toggleRampStep   = static_cast<float>(1.0 / (0.005 * sampleRate));
+    for (int v = 0; v < OsbBus::COUNT; ++v)
+        smAudible[idx(v)] = sequencer.isChannelAudible(v) ? 1.0f : 0.0f;
+    smTight   = apvts.getRawParameterValue(ParamId::TIGHT)->load()    > 0.5f ? 1.0f : 0.0f;
+    smMonoSub = apvts.getRawParameterValue(ParamId::MONO_SUB)->load() > 0.5f ? 1.0f : 0.0f;
     smDrive     = apvts.getRawParameterValue(ParamId::MASTER_DRIVE)->load();
     smDelayMix  = apvts.getRawParameterValue(ParamId::DELAY_MIX)->load();
     smReverbMix = apvts.getRawParameterValue(ParamId::REVERB_MIX)->load();
@@ -321,9 +326,14 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         const bool active = voiceBank.isActive(voice);
         const bool audible = sequencer.isChannelAudible(voice);
 
-        // Always tick sidechain for bass even when inactive or muted
-        if (!active || !audible)
+        // Inactive voices only tick the bass sidechain. Muted voices keep rendering
+        // (so their envelopes advance in real time) and fade through a ~5 ms ramp,
+        // so mute, unmute and solo never cut a waveform mid-cycle.
+        float& gSm = smAudible[idx(voice)];
+        const float gTarget = audible ? 1.0f : 0.0f;
+        if (!active)
         {
+            gSm = gTarget;
             if (voice >= OsbBus::BASS1)
                 voiceBank.renderBus(voice, nullptr, nullptr, blockSize, 0.0f);
             continue;
@@ -346,7 +356,9 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             pSm += paramSmoothAlpha * (targetPan - pSm);
             const float panR = fastSin(pSm * Dsp::HALF_PI_F);
             const float panL = fastSin((1.0f - pSm) * Dsp::HALF_PI_F);
-            const float s = tmpL[i] * vSm;  // mono render
+            gSm = gTarget > gSm ? std::min(gTarget, gSm + toggleRampStep)
+                                : std::max(gTarget, gSm - toggleRampStep);
+            const float s = tmpL[i] * vSm * gSm;  // mono render
             tmpL[i] = s * panL;
             tmpR[i] = s * panR;
         }
@@ -562,7 +574,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     }
 
     // ── Master Linkwitz-Riley LR4 (24 dB/oct) Elliptical M/S Mono-Maker (< 120 Hz Side HPF) ──
-    if (monoSubOn)
+    // Always run so the filter state is warm when the switch flips on.
     {
         auto runBiquad = [&](float x, BiquadState& st) -> float {
             const float y = lr4B0 * x + st.z1;
@@ -574,25 +586,31 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         {
             const float mid  = 0.5f * (mainL[offset + i] + mainR[offset + i]);
             const float side = 0.5f * (mainL[offset + i] - mainR[offset + i]);
+            smMonoSub = monoSubOn ? std::min(1.0f, smMonoSub + toggleRampStep)
+                                  : std::max(0.0f, smMonoSub - toggleRampStep);
             const float sideLr4 = runBiquad(runBiquad(side, sideLr4A), sideLr4B);
-            mainL[offset + i] = mid + sideLr4;
-            mainR[offset + i] = mid - sideLr4;
+            const float sideOut = side + smMonoSub * (sideLr4 - side);
+            mainL[offset + i] = mid + sideOut;
+            mainR[offset + i] = mid - sideOut;
         }
     }
 
     // ── TIGHT low-cut HP (pre-limiter) ──
-    if (tightMode)
+    // Always run so the HP state is warm when TIGHT flips on.
     {
         for (int i = 0; i < blockSize; ++i)
         {
+            smTight = tightMode ? std::min(1.0f, smTight + toggleRampStep)
+                                : std::max(0.0f, smTight - toggleRampStep);
             const float xL = mainL[offset + i];
             const float xR = mainR[offset + i];
             tightHpL = tightHpAlpha * (tightHpL + xL - tightHpPrevL);
             tightHpR = tightHpAlpha * (tightHpR + xR - tightHpPrevR);
             tightHpPrevL = xL;
             tightHpPrevR = xR;
-            mainL[offset + i] = tightHpL * 0.85f + xL * 0.15f;
-            mainR[offset + i] = tightHpR * 0.85f + xR * 0.15f;
+            const float wet = 0.85f * smTight;
+            mainL[offset + i] = tightHpL * wet + xL * (1.0f - wet);
+            mainR[offset + i] = tightHpR * wet + xR * (1.0f - wet);
         }
     }
 
