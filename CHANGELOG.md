@@ -2,6 +2,18 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
+## [0.8.6] - 2026-12-01
+
+### Added
+- **Kick SOTA (`KickVoice`):** Split-Band Dual-Stage Drive at 85 Hz (clean monolithic sub below 85 Hz, Valve A asymmetric tube tanh + Valve B hard-shoulder punch clipper above 85 Hz), phase-locked sub oscillator, deterministic per-hit click seed rotation, and Berghain/Tekno `RUMBLE` (`kick_rumble`, exposed as `RMBL` on Kick Face B) with kick-ducked sidechain.
+- **Short-Term LUFS Metering (ITU-R BS.1770):** K-weighted biquad cascade in `OutputAnalyzer` with color-coded `LU` readout under the Master L/R meter.
+- **Live Pattern Ops:** Pattern Rotate (`[` / `]`) preserving all per-step lanes and 303 attributes, plus Elektron-style Duplicate-on-Expand (`16->32`, `32->48/64`).
+- **Procedural EN/IT Reference Manuals & Site i18n:** `scripts/generate_manuals.py` + hardware-styled Typst PDF template generating 91-parameter EN/IT manuals automatically on every release; automatic EN/IT language detection on `docs/index.html`.
+- **CI Zero-Drift Gates:** automated `perf_bench` RT allocation check (`0` allocations in `processBlock`) and procedural manual sync verification.
+
+### Fixed
+- Set `COMPANY_NAME "Fabrizio Salmi"` and explicit `BUNDLE_ID "com.fabriziosalmi.oldschoolbox"`, moving user preferences to `OldSchoolBox/OldSchoolBox.settings`.
+
 ## [0.8.5] - 2026-12-01
 
 ### Added
