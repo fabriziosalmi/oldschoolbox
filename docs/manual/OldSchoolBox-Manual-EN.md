@@ -1,7 +1,7 @@
 ---
 title: "OldSchoolBox MKII - User Manual"
 subtitle: "8-Channel Procedural Acid & Free Tekno Groovebox (v0.8.5)"
-author: "Fabrizio Salmi (FabLab)"
+author: "Fabrizio Salmi <fabrizio.salmi@gmail.com>"
 date: "2026-12-01"
 lang: en
 ---
@@ -12,6 +12,7 @@ lang: en
 **Formats:** VST3, Audio Unit (AU, macOS), Standalone App  
 **Platforms:** macOS Universal (arm64 + x86_64), Windows (x64 & ARM64, static runtime), Linux (x86_64 & arm64)  
 **License:** MIT  
+**Author:** Fabrizio Salmi (fabrizio.salmi@gmail.com)  
 **Source & Releases:** https://github.com/fabriziosalmi/oldschoolbox
 
 ---
@@ -166,7 +167,7 @@ OldSchoolBox starts at **160 BPM with Kick soloed** for immediate live soundchec
   - Right-click **`WAV>`** to export individual 24-bit 4-bar stereo stems (`01_KICK..08_BASS2`, plus `09_SAMPLER_A` and `10_SAMPLER_B` when active).
   - Left-drag **`MID>`** to drop a 4-bar Standard MIDI File (Drums on Ch 10, Bass1 on Ch 1, Bass2 on Ch 2) with swing, micro-timing, and 303 slide/accent/octave data.
 - **User Presets (`.osb`):** Open the **`INIT`** menu to save/load full `.osb` snapshots. Presets saved in `~/Documents/OldSchoolBox/Presets/` appear directly in the `INIT` menu for 1-click recall (plus `Open Presets Folder`).
-- **Global User Preferences:** Your selected **Theme**, **VIZ** mode, and **Window Zoom** are automatically saved to `FabLab/OldSchoolBox.settings` and restored across new plugin instances and DAW sessions.
+- **Global User Preferences:** Your selected **Theme**, **VIZ** mode, and **Window Zoom** are automatically saved to `OldSchoolBox/OldSchoolBox.settings` and restored across new plugin instances and DAW sessions.
 
 ---
 
