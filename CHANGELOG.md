@@ -2,7 +2,7 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
-## [Unreleased]
+## [0.8.5] - 2026-12-01
 
 ### Added
 - **1:1 Master WAV Export & Sampler Stems:** `WAV>` drag-and-drop now renders offline through the full Master FX + Sampler A/B + SpiralFx + BeatLFO chain (`exportMasterWav4Bars`); stem export (`Right-Click WAV>`) includes `09_SAMPLER_A` and `10_SAMPLER_B` whenever active.
