@@ -8,6 +8,7 @@
 #let rule_col = rgb("#d4d4d8")
 #let zebra = rgb("#f4f5f7")
 #let code_bg = rgb("#f1f3f5")
+#let horizontalrule = line(length: 100%, stroke: 0.45pt + rule_col)
 
 #let doc_title = [$title$]
 #let doc_subtitle = [$subtitle$]
