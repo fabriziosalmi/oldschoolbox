@@ -838,6 +838,7 @@ def main() -> int:
             cmd = [
                 "pandoc",
                 str(md_path),
+                "--wrap=none",
                 "--pdf-engine=typst",
                 f"--template={tpl}",
                 "--resource-path", str(ROOT),
