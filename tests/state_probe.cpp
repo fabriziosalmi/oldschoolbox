@@ -880,6 +880,38 @@ int main(int argc, char** argv)
             CHECK(std::abs(loadedPrefs.zoom - 1.25) < 1e-4);
             tmpPrefs.deleteFile();
             std::printf("PASS: 1:1 Master WAV export + 10-stem Sampler A/B export + UserPrefs round-trip\n");
+
+            // 9. Pattern Rotate + Duplicate-on-Expand (16->32) + Short-Term LUFS metering
+            pDst->sequencer.setPatternLength(6, 16);
+            pDst->sequencer.setPattern(6, 0x0005ULL); // steps 0 & 2
+            pDst->sequencer.setVelocity(6, 0, 111);
+            pDst->sequencer.setBassNoteOffset(0, 2, 7);
+            pDst->sequencer.rotateChannel(6, 1); // shift right: 0->1, 2->3
+            CHECK(pDst->sequencer.getPattern(6) == 0x000AULL);
+            CHECK(pDst->sequencer.getVelocity(6, 1) == 111);
+            CHECK(pDst->sequencer.getBassNoteOffset(0, 3) == 7);
+            pDst->sequencer.rotateChannel(6, -1); // back to 0 & 2
+            CHECK(pDst->sequencer.getPattern(6) == 0x0005ULL);
+
+            pDst->sequencer.expandPatternLength(6, 32);
+            CHECK(pDst->sequencer.getPatternLength(6) == 32);
+            CHECK(pDst->sequencer.getPattern(6) == 0x00050005ULL); // tiled into steps 16 & 18
+            CHECK(pDst->sequencer.getVelocity(6, 16) == 111);
+            CHECK(pDst->sequencer.getBassNoteOffset(0, 18) == 7);
+
+            OutputAnalyzer lufsCheck;
+            lufsCheck.prepare(44100.0);
+            lufsCheck.publish();
+            CHECK(lufsCheck.getShortTermLufs() <= -59.5f);
+            for (int i = 0; i < 44100; ++i)
+            {
+                const float s = 0.5f * std::sin(2.0f * 3.14159265f * 1000.0f * static_cast<float>(i) / 44100.0f);
+                lufsCheck.process(s, s);
+            }
+            lufsCheck.publish();
+            const float lufsVal = lufsCheck.getShortTermLufs();
+            CHECK(std::isfinite(lufsVal) && lufsVal > -18.0f && lufsVal < 0.0f);
+            std::printf("PASS: Pattern Rotate + Duplicate-on-Expand (16->32) + Short-Term LUFS (%.1f LU)\n", lufsVal);
         }
     }
     return 0;

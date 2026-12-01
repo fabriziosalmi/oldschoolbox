@@ -55,6 +55,38 @@ public:
         corrNum = corrDenL = corrDenR = 0.0f;
         phaseCorrOut.store(1.0f, std::memory_order_relaxed);
 
+        // ITU-R BS.1770 K-weighting biquads (Stage 1: +4 dB high-shelf @ 1681.97 Hz; Stage 2: RLB HPF @ 38.135 Hz)
+        {
+            const double fs = std::max(8000.0, sr);
+            // Stage 1: pre-filter high-shelf (+4 dB, f0=1681.97445 Hz, Q=0.707175237)
+            const double G = std::pow(10.0, 4.0 / 20.0);
+            const double K1 = std::tan(M_PI * 1681.974450955533 / fs);
+            const double Vh = G;
+            const double Vb = std::pow(G, 0.4996667741545416);
+            const double Q1 = 0.7071752369554196;
+            const double a0_1 = 1.0 + K1 / Q1 + K1 * K1;
+            k1B0 = static_cast<float>((Vh + Vb * K1 / Q1 + K1 * K1) / a0_1);
+            k1B1 = static_cast<float>(2.0 * (K1 * K1 - Vh) / a0_1);
+            k1B2 = static_cast<float>((Vh - Vb * K1 / Q1 + K1 * K1) / a0_1);
+            k1A1 = static_cast<float>(2.0 * (K1 * K1 - 1.0) / a0_1);
+            k1A2 = static_cast<float>((1.0 - K1 / Q1 + K1 * K1) / a0_1);
+
+            // Stage 2: RLB high-pass (f0=38.13547 Hz, Q=0.500327037)
+            const double K2 = std::tan(M_PI * 38.13547087602444 / fs);
+            const double Q2 = 0.5003270373238773;
+            const double a0_2 = 1.0 + K2 / Q2 + K2 * K2;
+            k2B0 = static_cast<float>(1.0 / a0_2);
+            k2B1 = static_cast<float>(-2.0 / a0_2);
+            k2B2 = static_cast<float>(1.0 / a0_2);
+            k2A1 = static_cast<float>(2.0 * (K2 * K2 - 1.0) / a0_2);
+            k2A2 = static_cast<float>((1.0 - K2 / Q2 + K2 * K2) / a0_2);
+
+            k1L = {}; k1R = {}; k2L = {}; k2R = {};
+            lufsCoef = 1.0f - static_cast<float>(std::exp(-1.0 / (1.50 * fs))); // ~3 s short-term window equivalent
+            lufsPowLocal = 0.0f;
+            shortTermLufsOut.store(-60.0f, std::memory_order_relaxed);
+        }
+
         peakLLocal = peakRLocal = 0.0f;
         rmsLLocal  = rmsRLocal  = 0.0f;
         scopeLocal.fill(0.0f);
@@ -124,6 +156,18 @@ public:
         corrDenL += corrCoef * (L * L - corrDenL);
         corrDenR += corrCoef * (R * R - corrDenR);
 
+        // ITU-R BS.1770 K-weighted Short-Term LUFS power integrator
+        auto runBq = [](float x, Bq& st, float b0, float b1, float b2, float a1, float a2) -> float {
+            const float y = b0 * x + st.z1;
+            st.z1 = b1 * x - a1 * y + st.z2;
+            st.z2 = b2 * x - a2 * y;
+            return y;
+        };
+        const float kwL = runBq(runBq(L, k1L, k1B0, k1B1, k1B2, k1A1, k1A2), k2L, k2B0, k2B1, k2B2, k2A1, k2A2);
+        const float kwR = runBq(runBq(R, k1R, k1B0, k1B1, k1B2, k1A1, k1A2), k2R, k2B0, k2B1, k2B2, k2A1, k2A2);
+        const float instPow = kwL * kwL + kwR * kwR;
+        lufsPowLocal += lufsCoef * (instPow - lufsPowLocal);
+
         // Spectrum: mono mix through 8 SVF bandpasses
         const float mono = (L + R) * 0.5f;
         if ((scopeDiv++ & 1) == 0)
@@ -158,6 +202,11 @@ public:
         const float corr = (corrDenL + corrDenR > 1.0e-7f) ? std::clamp(corrNum / denom, -1.0f, 1.0f) : 1.0f;
         phaseCorrOut.store(corr, std::memory_order_relaxed);
 
+        const float lufsDb = (lufsPowLocal > 1.0e-7f)
+            ? std::clamp(-0.691f + 10.0f * std::log10(lufsPowLocal), -60.0f, 6.0f)
+            : -60.0f;
+        shortTermLufsOut.store(lufsDb, std::memory_order_relaxed);
+
         for (int b = 0; b < NUM_BANDS; ++b)
         {
             const auto idx = bandIndex(b);
@@ -181,6 +230,7 @@ public:
     float getChaosBPeak() const { return chaosBPeakOut.load(std::memory_order_relaxed); }
     float getCompGrDb()  const { return compGrDbOut.load(std::memory_order_relaxed); }
     float getPhaseCorr() const { return phaseCorrOut.load(std::memory_order_relaxed); }
+    float getShortTermLufs() const { return shortTermLufsOut.load(std::memory_order_relaxed); }
     float getBand(int b) const
     {
         return b >= 0 && b < NUM_BANDS
@@ -221,6 +271,13 @@ private:
     std::atomic<float> chaosBPeakOut { 0.0f };
     std::atomic<float> compGrDbOut  { 0.0f };
     std::atomic<float> phaseCorrOut { 1.0f };
+    std::atomic<float> shortTermLufsOut { -60.0f };
+    struct Bq { float z1 = 0.0f, z2 = 0.0f; };
+    float k1B0 = 1.0f, k1B1 = 0.0f, k1B2 = 0.0f, k1A1 = 0.0f, k1A2 = 0.0f;
+    float k2B0 = 1.0f, k2B1 = 0.0f, k2B2 = 0.0f, k2A1 = 0.0f, k2A2 = 0.0f;
+    Bq    k1L {}, k1R {}, k2L {}, k2R {};
+    float lufsCoef = 0.000015f;
+    float lufsPowLocal = 0.0f;
     std::array<std::atomic<float>, NUM_BANDS> bandEnv;
     std::array<float, SCOPE_SIZE> scopeLocal {};
     std::array<std::atomic<float>, SCOPE_SIZE> scopeOut {};

@@ -7,7 +7,7 @@ date: "2026-12-01"
 lang: it
 toc_title: "Indice"
 cover_image: "screenshot.png"
-spec_strip: "8 Voci · Dual Sampler A/B · 90 Parametri APVTS · VST3 / AU (Osb0/Fblb) / Standalone · MIT"
+spec_strip: "8 Voci · Dual Sampler A/B · 91 Parametri APVTS · VST3 / AU (Osb0/Fblb) / Standalone · MIT"
 ---
 
 # 1. Panoramica di Sistema e Architettura Audio
@@ -22,7 +22,7 @@ OldSchoolBox MKII e una groovebox procedurale Acid e Free Tekno multipiattaforma
 | Formati Plugin | VST3, Audio Unit (`aumu Osb0 Fblb` su macOS), App Standalone |
 | Architetture Supportate | macOS Universal (`arm64` + `x86_64`), Windows (`x64` e `ARM64`, runtime MSVC statico), Linux (`x86_64` e `arm64`) |
 | Layout Bus di Uscita | 1 Bus Stereo Principale (`Main`) + 8 Bus Aux Stereo Opzionali (`Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2`) |
-| Parametri Automabili | 90 parametri APVTS (smoothing per-sample 10 ms, zero zipper noise) |
+| Parametri Automabili | 91 parametri APVTS (smoothing per-sample 10 ms, zero zipper noise) |
 | Risoluzione Sequencer | 1..64 step per canale (poliritmi indipendenti), sub-block splitting accurato al singolo campione |
 | Protezione Anti-Click | Rampe lineari 5 ms su Mute/Solo/`TIGHT`/`MONO <120`, 10 ms su Isolatore e Pad X-Y, 12 ms su `KILL SUB` |
 | Sicurezza Real-Time | Zero allocazioni heap (`operator new`) in `processBlock`, atomici lock-free tra UI e audio |
@@ -316,13 +316,14 @@ Apri **`INIT`** per salvare/caricare snapshot completi `.osb` (parametri APVTS, 
 | `C` | Attiva / disattiva Sampler A (`CHAOS`) |
 | `K` | Toggle `KILL SUB` |
 | `T` | Tap Tempo (media mobile 4 tap, Standalone / host fermo) |
+| `[` / `]` | Ruota il pattern del canale selezionato a Sinistra / Destra di 1 step |
 | `Su / Giu` | Volume canale selezionato +/-2% (`Shift`: +/-8%) |
 | `Tab` / `Esc` | Apri / chiudi overlay `PRO HUD` |
 | `Cmd/Ctrl + Z` | Undo sequencer (`Shift + Cmd/Ctrl + Z`: Redo) |
 
 ---
 
-# 9. Riferimento Completo Parametri APVTS (90 Parametri)
+# 9. Riferimento Completo Parametri APVTS (91 Parametri)
 
 ### Mixer (Channels 1-8)
 
@@ -355,6 +356,7 @@ Apri **`INIT`** per salvare/caricare snapshot completi `.osb` (parametri APVTS, 
 | Kick PitchEnv | `kick_pitchenv` | Float | 0.0 .. 1.0 (step 0.01) | `0.80` |
 | Kick Drive | `kick_drive` | Float | 0.0 .. 1.0 (step 0.01) | `0.30` |
 | Kick Sub | `kick_sub` | Float | 0.0 .. 1.0 (step 0.01) | `0.50` |
+| Kick Rumble | `kick_rumble` | Float | 0.0 .. 1.0 (step 0.01) | `0.00` |
 
 ### Voice 2: Snare
 

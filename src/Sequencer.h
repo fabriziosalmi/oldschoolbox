@@ -171,6 +171,98 @@ struct Sequencer
         }
     }
 
+    // Rotate active steps [0..len-1] by delta (-1 = left, +1 = right), preserving all per-step lanes & 303 flags.
+    void rotateChannel(int ch, int delta)
+    {
+        if (!validChannel(ch)) return;
+        const int len = getPatternLength(ch);
+        if (len <= 1) return;
+        const int shift = ((delta % len) + len) % len;
+        if (shift == 0) return;
+
+        auto rotMask = [&](uint64_t m) -> uint64_t {
+            uint64_t out = m & ((len >= 64) ? 0ULL : (~0ULL << len));
+            for (int s = 0; s < len; ++s)
+                if ((m >> s) & 1ULL)
+                    out |= 1ULL << ((s + shift) % len);
+            return out;
+        };
+
+        std::array<uint8_t, MAX_STEPS> vTmp {}, pTmp {};
+        std::array<int8_t,  MAX_STEPS> tTmp {}, nTmp {};
+        for (int s = 0; s < len; ++s)
+        {
+            const int dst = (s + shift) % len;
+            vTmp[static_cast<size_t>(dst)] = getVelocity(ch, s);
+            pTmp[static_cast<size_t>(dst)] = getProbability(ch, s);
+            tTmp[static_cast<size_t>(dst)] = getMicroTiming(ch, s);
+            if (ch >= 6)
+                nTmp[static_cast<size_t>(dst)] = getBassNoteOffset(ch - 6, s);
+        }
+        for (int s = 0; s < len; ++s)
+        {
+            setVelocity(ch, s, vTmp[static_cast<size_t>(s)]);
+            setProbability(ch, s, pTmp[static_cast<size_t>(s)]);
+            setMicroTiming(ch, s, tTmp[static_cast<size_t>(s)]);
+            if (ch >= 6)
+                setBassNoteOffset(ch - 6, s, nTmp[static_cast<size_t>(s)]);
+        }
+
+        patterns[chIndex(ch)].store(rotMask(getPattern(ch)), std::memory_order_release);
+        if (ch >= 6)
+        {
+            const int bi = ch - 6;
+            bassSlide[biIndex(bi)].store(rotMask(getBassSlidePattern(bi)), std::memory_order_release);
+            bassAccent[biIndex(bi)].store(rotMask(getBassAccentPattern(bi)), std::memory_order_release);
+            bassOctUp[biIndex(bi)].store(rotMask(getBassOctUpPattern(bi)), std::memory_order_release);
+            bassOctDown[biIndex(bi)].store(rotMask(getBassOctDownPattern(bi)), std::memory_order_release);
+        }
+    }
+
+    // Elektron-style Duplicate-on-Expand: when growing patternLength into an empty region, tile [0..oldLen).
+    void expandPatternLength(int ch, int newLen)
+    {
+        if (!validChannel(ch)) return;
+        const int oldLen = getPatternLength(ch);
+        const int clamped = (newLen < 1) ? 1 : (newLen > MAX_STEPS) ? MAX_STEPS : newLen;
+        if (clamped > oldLen && oldLen > 0)
+        {
+            uint64_t pat = getPattern(ch);
+            uint64_t tailMask = 0;
+            for (int s = oldLen; s < clamped; ++s) tailMask |= (1ULL << s);
+            if ((pat & tailMask) == 0 && (pat & ~tailMask) != 0)
+            {
+                auto tileMask = [&](uint64_t m) -> uint64_t {
+                    for (int s = oldLen; s < clamped; ++s)
+                    {
+                        if ((m >> (s % oldLen)) & 1ULL) m |= (1ULL << s);
+                        else                            m &= ~(1ULL << s);
+                    }
+                    return m;
+                };
+                patterns[chIndex(ch)].store(tileMask(pat), std::memory_order_release);
+                for (int s = oldLen; s < clamped; ++s)
+                {
+                    const int src = s % oldLen;
+                    setVelocity(ch, s, getVelocity(ch, src));
+                    setProbability(ch, s, getProbability(ch, src));
+                    setMicroTiming(ch, s, getMicroTiming(ch, src));
+                    if (ch >= 6)
+                        setBassNoteOffset(ch - 6, s, getBassNoteOffset(ch - 6, src));
+                }
+                if (ch >= 6)
+                {
+                    const int bi = ch - 6;
+                    bassSlide[biIndex(bi)].store(tileMask(getBassSlidePattern(bi)), std::memory_order_release);
+                    bassAccent[biIndex(bi)].store(tileMask(getBassAccentPattern(bi)), std::memory_order_release);
+                    bassOctUp[biIndex(bi)].store(tileMask(getBassOctUpPattern(bi)), std::memory_order_release);
+                    bassOctDown[biIndex(bi)].store(tileMask(getBassOctDownPattern(bi)), std::memory_order_release);
+                }
+            }
+        }
+        setPatternLength(ch, clamped);
+    }
+
     // Smart randomizer: respects musical rules per channel type
     void smartRandomize(int ch)
     {

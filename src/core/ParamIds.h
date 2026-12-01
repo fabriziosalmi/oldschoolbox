@@ -23,13 +23,14 @@ namespace ParamId
         return ids[ch];
     }
 
-    // Kick (6 params)
+    // Kick (7 params)
     constexpr const char* KICK_TUNE     = "kick_tune";
     constexpr const char* KICK_DECAY    = "kick_decay";
     constexpr const char* KICK_PUNCH    = "kick_punch";
     constexpr const char* KICK_PITCHENV = "kick_pitchenv";
     constexpr const char* KICK_DRIVE    = "kick_drive";
     constexpr const char* KICK_SUB      = "kick_sub";
+    constexpr const char* KICK_RUMBLE   = "kick_rumble";
 
     // Snare
     constexpr const char* SNARE_TUNE  = "snare_tune";
