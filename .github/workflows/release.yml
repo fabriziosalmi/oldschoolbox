@@ -237,10 +237,12 @@ jobs:
       - name: Build PDF Manuals (EN + IT)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pandoc weasyprint
+          sudo apt-get install -y --no-install-recommends pandoc curl xz-utils fonts-dejavu-core
+          TYPST_VER="v0.13.1"
+          curl -fsSL "https://github.com/typst/typst/releases/download/${TYPST_VER}/typst-x86_64-unknown-linux-musl.tar.xz" | tar -xJ --strip-components=1 -C /tmp
+          export PATH="/tmp:${PATH}"
           TAG="${GITHUB_REF_NAME:-manual}"; TAG="${TAG//\//-}"
-          pandoc docs/manual/OldSchoolBox-Manual-EN.md --pdf-engine=weasyprint -o "release-assets/OldSchoolBox-${TAG}-Manual-EN.pdf"
-          pandoc docs/manual/OldSchoolBox-Manual-IT.md --pdf-engine=weasyprint -o "release-assets/OldSchoolBox-${TAG}-Manual-IT.pdf"
+          python3 scripts/generate_manuals.py --pdf --out-dir release-assets --tag "${TAG}"
 
       - name: Generate SHA256SUMS
         run: |
