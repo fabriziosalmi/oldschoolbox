@@ -1,6 +1,6 @@
 # OldSchoolBox — Status & Roadmap
 
-Current baseline: **v0.8.5 MKII** (cross-platform VST3 / AU / Standalone: macOS Universal, Windows x64/ARM64 static CRT, Linux x86_64/arm64).
+Current baseline: **v0.8.6 MKII** (cross-platform VST3 / AU / Standalone: macOS Universal, Windows x64/ARM64 static CRT, Linux x86_64/arm64).
 
 ## Completed Milestones
 
