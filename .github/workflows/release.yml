@@ -29,7 +29,7 @@ jobs:
         run: >
           cmake --build build --config Release -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_AU OldSchoolBox_Standalone
-          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
+          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe ref303_probe
 
       - name: Run Verification Probes
         run: |
@@ -41,6 +41,15 @@ jobs:
           ./build/hats_probe
           ./build/aa_probe
           ./build/master_output_probe
+          ./build/ref303_probe
+
+      - name: Validate Audio Unit (auval)
+        run: |
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          rm -rf "$HOME/Library/Audio/Plug-Ins/Components/OldSchoolBox.component"
+          cp -R build/OldSchoolBox_artefacts/Release/AU/OldSchoolBox.component "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -v aumu Osb0 Fblb
 
       - name: Package macOS Universal
         run: |
@@ -53,11 +62,24 @@ jobs:
           cp LICENSE README.md "${STAGE}/"
           (cd dist && ditto -c -k --sequesterRsrc --keepParent "OldSchoolBox-${TAG}-macOS-universal" "OldSchoolBox-${TAG}-macOS-universal.zip")
 
+          DMG_STAGE="dist/dmg_stage"
+          mkdir -p "${DMG_STAGE}/Plugins"
+          cp -R build/OldSchoolBox_artefacts/Release/Standalone/OldSchoolBox.app "${DMG_STAGE}/"
+          cp -R build/OldSchoolBox_artefacts/Release/VST3/OldSchoolBox.vst3 "${DMG_STAGE}/Plugins/"
+          cp -R build/OldSchoolBox_artefacts/Release/AU/OldSchoolBox.component "${DMG_STAGE}/Plugins/"
+          ln -s /Applications "${DMG_STAGE}/Applications"
+          codesign --force --deep --sign - "${DMG_STAGE}/OldSchoolBox.app"
+          hdiutil create -volname "OldSchoolBox ${TAG}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "dist/OldSchoolBox-${TAG}-macOS-universal.dmg"
+          hdiutil verify "dist/OldSchoolBox-${TAG}-macOS-universal.dmg"
+          rm -rf "${DMG_STAGE}"
+
       - name: Upload macOS Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-universal
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.dmg
 
   build-windows:
     name: Windows ${{ matrix.arch }} (MSVC)
@@ -167,19 +189,19 @@ jobs:
         run: >
           cmake --build build -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_Standalone
-          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
+          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe ref303_probe
 
       - name: Run Verification Probes
         run: |
           xvfb-run -a ./build/state_probe
           xvfb-run -a ./build/toggle_click_probe
           xvfb-run -a ./build/live_timing_probe
-          ./build/live_timing_probe
           ./build/acid303_probe
           ./build/kick_probe
           ./build/hats_probe
           ./build/aa_probe
           ./build/master_output_probe
+          ./build/ref303_probe
 
       - name: Package Linux ${{ matrix.arch }}
         run: |

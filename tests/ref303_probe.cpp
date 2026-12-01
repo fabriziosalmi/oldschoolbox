@@ -70,7 +70,16 @@ int main(int argc, char** argv)
         : "references/303/One Note Sweeps/128bpm/AM_OneNoteSweepDry_128E.wav";
 
     const auto ref = spec::loadWav(refPath);
-    if (!ref.ok) { std::printf("could not load reference: %s\n", refPath.c_str()); return 1; }
+    if (!ref.ok)
+    {
+        if (argc <= 1)
+        {
+            std::printf("SKIP: optional reference WAV not present (%s)\n", refPath.c_str());
+            return 0;
+        }
+        std::printf("could not load reference: %s\n", refPath.c_str());
+        return 1;
+    }
 
     const double rf0 = spec::detectF0(ref.samples, ref.sampleRate, 16384, 30.0, 250.0,
                                       std::min<int>(static_cast<int>(ref.sampleRate * 0.5), static_cast<int>(ref.samples.size()) - 16384));

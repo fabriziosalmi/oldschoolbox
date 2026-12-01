@@ -79,11 +79,14 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
                    ChaosSampleBus& chaosBusB,
                    Chaosillator& xy,
                    BeatLfoBank& lfoBank,
+                   QuickSlotBank& quickSlotsRef,
+                   std::array<int, Sequencer::NUM_CHANNELS>& activeQuickSlotRef,
                    MidiLearnManager* midiLearn)
     : sequencer(seq), voiceBank(voices), apvtsRef(apvts), bpmRef(bpm),
       internalPlayRef(internalPlay), hostPlayingRef(hostPlaying),
       visualState(visState), analyzerRef(analyzer), undoRef(undo),
-      chaosBusRef(chaosBus), chaosBusBRef(chaosBusB), chaosillatorRef(xy), lfoBankRef(lfoBank), midiLearnRef(midiLearn)
+      chaosBusRef(chaosBus), chaosBusBRef(chaosBusB), chaosillatorRef(xy), lfoBankRef(lfoBank), midiLearnRef(midiLearn),
+      quickSlots(quickSlotsRef), activeQuickSlot(activeQuickSlotRef)
 {
     noiseTile = SpaceArt::makeNoiseTile(128);
 
@@ -550,12 +553,6 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
 
     setSelectedChannel(0);
     setCoreScreen(CoreScreen::Seq);
-    for (int ch = 0; ch < NUM_CH; ++ch)
-    {
-        activeQuickSlot[idx(ch)] = -1;
-        for (int s = 0; s < ChannelPatternPresets::SLOTS_PER_CH; ++s)
-            quickSlots[idx(ch)][static_cast<size_t>(s)] = ChannelPatternPresets::factorySlot(ch, s);
-    }
 
     syncFromSequencer();
     startTimerHz(60);

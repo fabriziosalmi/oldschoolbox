@@ -8,6 +8,7 @@
 #include "core/FactoryPresets.h"
 #include "core/LoopExporter.h"
 #include "core/MidiControllerPresets.h"
+#include "core/UserPrefs.h"
 #include "ui/SpaceArt.h"
 
 namespace
@@ -38,6 +39,7 @@ public:
             { "QNT:1B / 1/4 / OFF",       "Quantize Scene switches & Mutes" },
             { "QWERTY 1-8 / Space / F",   "Quantized Mute 1-8 / Play / Fill" },
             { "QWERTY Q-R / C / K / V",   "Scenes A-D / Chaos / Kill Sub / Revert" },
+            { "QWERTY T (Standalone)",    "Tap Tempo (4-tap rolling average)" },
             { "Drag WAV> / MID>",         "Drop 4-bar audio/MIDI straight into DAW" },
             { "WAV> / MIDI (Right-click)","Export 8 WAV Stems / Controller CC Presets" },
             { "Cmd+Z / Shift+Cmd+Z",      "Undo / Redo sequencer edits" },
@@ -61,7 +63,8 @@ public:
 OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     : processorRef(p),
       stepGrid(p.sequencer, p.voiceBank, p.apvts, p.currentBpm, p.internalPlay, p.hostPlaying,
-               p.visualState, p.analyzer, p.sequencerUndo, p.chaosBus, p.chaosBusB, p.chaosillator, p.beatLfo, &p.midiLearn),
+               p.visualState, p.analyzer, p.sequencerUndo, p.chaosBus, p.chaosBusB, p.chaosillator, p.beatLfo,
+               p.quickSlots, p.activeQuickSlot, &p.midiLearn),
       proHudOverlay(p.sequencer, p.sequencerUndo, p.chaosBus, p.chaosBusB, p.chaosillator, p.apvts)
 {
     setLookAndFeel(&spaceLnf);
@@ -252,12 +255,13 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                     const int deck = activeSamplerDeck;
                     auto& bus = (deck == 1) ? processorRef.chaosBusB : processorRef.chaosBus;
                     const char* bankId = (deck == 1) ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK;
-                    bus.loadCustomFileAsync(f, [this, bankId](bool ok) {
-                        if (ok)
+                    juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
+                    bus.loadCustomFileAsync(f, [safeThis, bankId](bool ok) {
+                        if (ok && safeThis != nullptr)
                         {
-                            processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
-                            updateChaosBankLabel();
-                            repaint();
+                            safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
+                            safeThis->updateChaosBankLabel();
+                            safeThis->repaint();
                         }
                     });
                 }
@@ -358,6 +362,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                 if (mk.knob) mk.knob->setColour(juce::Slider::rotarySliderFillColourId, mCol);
             if (masterVolFader) masterVolFader->setColour(juce::Slider::trackColourId, mCol);
             stepGrid.refreshThemeColors();
+            UserPrefs::saveTheme(SpaceColours::activeTheme(), SpaceColours::NUM_THEMES);
             repaint();
         };
         if (juce::ModifierKeys::currentModifiers.isShiftDown())
@@ -388,6 +393,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         int& m = SpaceColours::vizMode();
         m = (m + 1) % 3;
         vizButton.setButtonText(SpaceColours::vizModeName(m));
+        UserPrefs::saveVizMode(m);
         stepGrid.repaint();
         repaint();
     };
@@ -494,12 +500,10 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     addAndMakeVisible(qntButton);
 
     dragWavButton.setButtonText("WAV>");
-    dragWavButton.setTooltip("Drag & drop 4-bar 24-bit WAV into DAW (Left-drag) | Export 8 WAV Stems (Right-click)");
+    dragWavButton.setTooltip("Drag & drop 4-bar 24-bit Master WAV into DAW (Left-drag) | Export Bus + Sampler Stems (Right-click)");
     dragWavButton.addMouseListener(this, false);
     dragWavButton.onGenerateFile = [this] {
-        return LoopExporter::exportWav4Bars(processorRef.sequencer, processorRef.apvts,
-                                            processorRef.currentBpm.load(std::memory_order_relaxed),
-                                            processorRef.getSampleRateSafe());
+        return processorRef.exportMasterWav4Bars(processorRef.getSampleRateSafe());
     };
     addAndMakeVisible(dragWavButton);
 
@@ -507,7 +511,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     dragMidiButton.setTooltip("Drag & drop 4-bar Drums + 303 MIDI into DAW");
     dragMidiButton.onGenerateFile = [this] {
         return LoopExporter::exportMidi4Bars(processorRef.sequencer,
-                                             processorRef.currentBpm.load(std::memory_order_relaxed));
+                                             processorRef.currentBpm.load(std::memory_order_relaxed),
+                                             processorRef.apvts.getRawParameterValue(ParamId::SWING)->load());
     };
     addAndMakeVisible(dragMidiButton);
 
@@ -580,7 +585,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     addAndMakeVisible(fillButton);
 
     initButton.setButtonText("INIT");
-    initButton.setTooltip("Init / Factory presets");
+    initButton.setTooltip("Init / User & Factory Presets");
     initButton.onClick = [this] {
         juce::PopupMenu menu;
         menu.addItem(1, "Init (clear all)");
@@ -588,6 +593,22 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         menu.addSectionHeader("User Presets (.osb)");
         menu.addItem(9001, "Save User Preset (.osb)...");
         menu.addItem(9002, "Load User Preset (.osb)...");
+        menu.addItem(9003, "Open Presets Folder");
+
+        juce::Array<juce::File> userFiles;
+        const auto presetsDir = UserPrefs::userPresetsDir();
+        if (presetsDir.isDirectory())
+        {
+            userFiles = presetsDir.findChildFiles(juce::File::findFiles, false, "*.osb");
+            userFiles.sort();
+            if (!userFiles.isEmpty())
+            {
+                menu.addSeparator();
+                for (int i = 0; i < userFiles.size() && i < 64; ++i)
+                    menu.addItem(9100 + i, userFiles[i].getFileNameWithoutExtension());
+            }
+        }
+
         menu.addSeparator();
         menu.addSectionHeader("Factory Presets");
         const auto& presets = FactoryPresets::all();
@@ -596,14 +617,15 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
         menu.showMenuAsync(
             juce::PopupMenu::Options().withTargetComponent(&initButton),
-            [this](int result)
+            [this, userFiles, presetsDir](int result)
             {
                 if (result == 0) return;
                 if (result == 9001)
                 {
+                    presetsDir.createDirectory();
                     ioChooser = std::make_unique<juce::FileChooser>(
                         "Save OldSchoolBox User Preset",
-                        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OldSchoolBox_Preset.osb"),
+                        presetsDir.getChildFile("OldSchoolBox_Preset.osb"),
                         "*.osb");
                     ioChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
                         [this](const juce::FileChooser& fc)
@@ -622,7 +644,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                 {
                     ioChooser = std::make_unique<juce::FileChooser>(
                         "Load OldSchoolBox User Preset",
-                        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                        presetsDir.isDirectory() ? presetsDir : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
                         "*.osb");
                     ioChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                         [this](const juce::FileChooser& fc)
@@ -638,6 +660,25 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                                 repaint();
                             }
                         });
+                    return;
+                }
+                if (result == 9003)
+                {
+                    presetsDir.createDirectory();
+                    presetsDir.revealToUser();
+                    return;
+                }
+                if (result >= 9100 && result < 9100 + userFiles.size())
+                {
+                    const auto f = userFiles[result - 9100];
+                    juce::MemoryBlock mb;
+                    if (f.existsAsFile() && f.loadFileAsData(mb) && mb.getSize() > 0)
+                    {
+                        processorRef.setStateInformation(mb.getData(), static_cast<int>(mb.getSize()));
+                        stepGrid.repaint();
+                        refreshSceneVisuals();
+                        repaint();
+                    }
                     return;
                 }
                 auto& seq = processorRef.sequencer;
@@ -964,7 +1005,8 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
                 LoopExporter::exportStems4Bars(
                     processorRef.sequencer, processorRef.apvts,
                     processorRef.currentBpm.load(std::memory_order_relaxed),
-                    processorRef.getSampleRateSafe(), dir);
+                    processorRef.getSampleRateSafe(), dir,
+                    &processorRef.chaosBus, &processorRef.chaosBusB, &processorRef.beatLfo);
             });
         return;
     }
@@ -1048,14 +1090,15 @@ void OldSchoolBoxView::filesDropped(const juce::StringArray& files, int, int)
             auto& bus = (deck == 1) ? processorRef.chaosBusB : processorRef.chaosBus;
             const char* bankId = (deck == 1) ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK;
             const char* enId   = (deck == 1) ? ParamId::CHAOS_B_ENABLE : ParamId::CHAOS_ENABLE;
-            bus.loadCustomFileAsync(f, [this, bankId, enId](bool ok) {
-                if (ok)
+            juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
+            bus.loadCustomFileAsync(f, [safeThis, bankId, enId](bool ok) {
+                if (ok && safeThis != nullptr)
                 {
-                    processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
-                    processorRef.apvts.getParameter(enId)->setValueNotifyingHost(1.0f);
-                    updateChaosBankLabel();
-                    stepGrid.setCoreScreen(StepGrid::CoreScreen::Sampler);
-                    repaint();
+                    safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
+                    safeThis->processorRef.apvts.getParameter(enId)->setValueNotifyingHost(1.0f);
+                    safeThis->updateChaosBankLabel();
+                    safeThis->stepGrid.setCoreScreen(StepGrid::CoreScreen::Sampler);
+                    safeThis->repaint();
                 }
             });
             break;
@@ -1125,6 +1168,38 @@ bool OldSchoolBoxView::keyPressed(const juce::KeyPress& key)
     {
         const bool cur = processorRef.killSubHeld.load(std::memory_order_acquire);
         processorRef.killSubHeld.store(!cur, std::memory_order_release);
+        return true;
+    }
+    if (code == 't' || code == 'T')
+    {
+        if (!processorRef.hostPlaying.load(std::memory_order_relaxed))
+        {
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            if (tapCount > 0 && (now - tapTimesMs[static_cast<size_t>(tapCount - 1)]) > 2000.0)
+                tapCount = 0;
+            if (tapCount < static_cast<int>(tapTimesMs.size()))
+            {
+                tapTimesMs[static_cast<size_t>(tapCount++)] = now;
+            }
+            else
+            {
+                for (size_t i = 1; i < tapTimesMs.size(); ++i)
+                    tapTimesMs[i - 1] = tapTimesMs[i];
+                tapTimesMs.back() = now;
+            }
+            if (tapCount >= 2)
+            {
+                const double avgMs = (tapTimesMs[static_cast<size_t>(tapCount - 1)] - tapTimesMs[0])
+                                   / static_cast<double>(tapCount - 1);
+                if (avgMs > 100.0)
+                {
+                    const double rawBpm = std::clamp(60000.0 / avgMs, 40.0, 240.0);
+                    const float snapped = static_cast<float>(std::round(rawBpm * 2.0) * 0.5);
+                    processorRef.currentBpm.store(snapped, std::memory_order_relaxed);
+                    repaint();
+                }
+            }
+        }
         return true;
     }
     return false;
@@ -1658,8 +1733,17 @@ void OldSchoolBoxView::updateChaosBankLabel()
 
 // ── Resizable wrapper editor ──────────────────────────────────────────────────
 
+static UserPrefs::Data applyGlobalUserPrefsOnce()
+{
+    const auto prefs = UserPrefs::load(UserPrefs::defaultSettingsFile(), SpaceColours::NUM_THEMES);
+    SpaceColours::activeTheme() = prefs.themeIdx;
+    SpaceColours::vizMode()     = prefs.vizMode;
+    return prefs;
+}
+
 OldSchoolBoxEditor::OldSchoolBoxEditor(OldSchoolBoxProcessor& p)
-    : AudioProcessorEditor(&p), view(p)
+    : AudioProcessorEditor(&p),
+      view((applyGlobalUserPrefsOnce(), p))
 {
     addAndMakeVisible(view);
     setWantsKeyboardFocus(true);
@@ -1686,8 +1770,14 @@ OldSchoolBoxEditor::OldSchoolBoxEditor(OldSchoolBoxProcessor& p)
         initScale = std::clamp(initScale, 0.65f, 1.0f);
     }
 
+    const auto prefs = UserPrefs::load(UserPrefs::defaultSettingsFile(), SpaceColours::NUM_THEMES);
+    if (prefs.zoom >= 0.65 && prefs.zoom <= 2.00)
+        initScale = static_cast<float>(prefs.zoom);
+
+    lastSavedZoom = static_cast<double>(initScale);
     setSize(static_cast<int>(std::round(static_cast<float>(bw) * initScale)),
             static_cast<int>(std::round(static_cast<float>(bh) * initScale)));
+    prefsReady = true;
 }
 
 void OldSchoolBoxEditor::resized()
@@ -1698,6 +1788,12 @@ void OldSchoolBoxEditor::resized()
                                  static_cast<float>(getHeight()) / bh);
     view.setBounds(0, 0, OldSchoolBoxView::baseWidth(), OldSchoolBoxView::baseHeight());
     view.setTransform(juce::AffineTransform::scale(scale));
+
+    if (prefsReady && isShowing() && std::abs(static_cast<double>(scale) - lastSavedZoom) > 0.015)
+    {
+        lastSavedZoom = static_cast<double>(scale);
+        UserPrefs::saveZoom(lastSavedZoom);
+    }
 }
 
 bool OldSchoolBoxEditor::keyPressed(const juce::KeyPress& key)

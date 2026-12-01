@@ -30,7 +30,15 @@ public:
     {
         std::vector<float> samples; // mono normalized @ engine sample rate
         juce::String       name;
+        juce::String       filePath;
     };
+
+    ~ChaosSampleBus()
+    {
+        if (alive) alive->store(false, std::memory_order_release);
+    }
+
+    const juce::String& getCustomFilePath() const { return customFilePath; }
 
     static const char* bankName(int idx)
     {
@@ -72,9 +80,12 @@ public:
     void loadCustomFileAsync(const juce::File& file, std::function<void(bool)> onCompleteOnMessageThread)
     {
         const double sr = sampleRate;
-        juce::Thread::launch([this, file, sr, onDone = std::move(onCompleteOnMessageThread)]() mutable {
+        auto aliveFlag = alive;
+        juce::Thread::launch([this, aliveFlag, file, sr, onDone = std::move(onCompleteOnMessageThread)]() mutable {
             auto loaded = decodeFileOffThread(file, sr);
-            juce::MessageManager::callAsync([this, sample = std::move(loaded), finish = std::move(onDone)]() mutable {
+            juce::MessageManager::callAsync([this, aliveFlag, sample = std::move(loaded), finish = std::move(onDone)]() mutable {
+                if (!aliveFlag->load(std::memory_order_acquire))
+                    return;
                 bool ok = false;
                 if (sample && !sample->samples.empty())
                 {
@@ -132,6 +143,7 @@ private:
                                                  static_cast<int>(std::round(srcLen * ratio))));
         auto data = std::make_shared<SampleData>();
         data->name = file.getFileNameWithoutExtension().substring(0, 12).toUpperCase();
+        data->filePath = file.getFullPathName();
         data->samples.resize(static_cast<size_t>(dstLen));
 
         float peak = 0.0f;
@@ -170,6 +182,7 @@ private:
         if (customSlots[static_cast<size_t>(nextSlot)])
             retiredSamples.push_back({ nextSlot, std::move(customSlots[static_cast<size_t>(nextSlot)]) });
 
+        customFilePath = data ? data->filePath : juce::String{};
         customSlots[static_cast<size_t>(nextSlot)] = std::move(data);
         customReadSlot.store(nextSlot, std::memory_order_release);
         hasCustom.store(true, std::memory_order_release);
@@ -601,4 +614,6 @@ private:
     std::atomic<float> playheadNorm { -1.0f };
     std::atomic<bool>  lastGateOpen { true };
     std::atomic<int>   lastStepIdx  { 0 };
+    juce::String       customFilePath;
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
 };

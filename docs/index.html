@@ -222,7 +222,8 @@
       display: inline-flex;
       align-items: center;
       gap: 9px;
-      padding: 10px 15px;
+      height: 42px;
+      padding: 0 15px;
       border-radius: 8px;
       background: var(--surface);
       backdrop-filter: blur(10px);
@@ -254,7 +255,8 @@
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 6px 8px 6px 14px;
+      height: 42px;
+      padding: 0 8px 0 14px;
       border-radius: 8px;
       background: var(--surface);
       backdrop-filter: blur(10px);
@@ -464,7 +466,7 @@
     </header>
 
     <nav class="downloads" aria-label="Download OldSchoolBox">
-      <a class="dl" data-os="mac" href="https://github.com/fabriziosalmi/oldschoolbox/releases/download/v0.8.4/OldSchoolBox-v0.8.4-macOS-universal.zip">
+      <a class="dl" data-os="mac" href="https://github.com/fabriziosalmi/oldschoolbox/releases/download/v0.8.5/OldSchoolBox-v0.8.5-macOS-universal.dmg">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/></svg>
         <span>macOS</span>
         <span class="arch">Universal</span>
@@ -474,11 +476,11 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3.5l8.5-1.2v8.2H2V3.5zm9.5-1.35L22 .7v9.8H11.5V2.15zM2 12.5h8.5v8.2L2 19.5v-7zm9.5 0H22v9.8l-10.5-1.45V12.5z"/></svg>
         <span>Windows</span>
         <span class="dl-archs">
-          <a class="dl-arch-btn" href="https://github.com/fabriziosalmi/oldschoolbox/releases/download/v0.8.4/OldSchoolBox-v0.8.4-Windows-x64.zip">
+          <a class="dl-arch-btn" href="https://github.com/fabriziosalmi/oldschoolbox/releases/download/v0.8.5/OldSchoolBox-v0.8.5-Windows-x64.zip">
             <span>x64</span>
             <svg class="dl-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a.6.6 0 0 1 .6.6v6.2l2.1-2.1a.6.6 0 1 1 .85.85l-3.13 3.12a.6.6 0 0 1-.84 0L4.45 8.05a.6.6 0 0 1 .85-.85l2.1 2.1V3.1a.6.6 0 0 1 .6-.6zM3 13a.6.6 0 0 1 .6-.6h8.8a.6.6 0 0 1 0 1.2H3.6A.6.6 0 0 1 3 13z"/></svg>
           </a>
-          <a class="dl-arch-btn" href="https://github.com/fabriziosalmi/oldschoolbox/releases/download/v0.8.4/OldSchoolBox-v0.8.4-Windows-ARM64.zip">
+          <a class="dl-arch-btn" href="https://github.com/fabriziosalmi/oldschoolbox/releases/download/v0.8.5/OldSchoolBox-v0.8.5-Windows-ARM64.zip">
             <span>ARM64</span>
             <svg class="dl-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a.6.6 0 0 1 .6.6v6.2l2.1-2.1a.6.6 0 1 1 .85.85l-3.13 3.12a.6.6 0 0 1-.84 0L4.45 8.05a.6.6 0 0 1 .85-.85l2.1 2.1V3.1a.6.6 0 0 1 .6-.6zM3 13a.6.6 0 0 1 .6-.6h8.8a.6.6 0 0 1 0 1.2H3.6A.6.6 0 0 1 3 13z"/></svg>
           </a>
@@ -488,11 +490,11 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c2.2 0 3.6 1.7 3.6 4.1 0 1-.3 1.9-.7 2.6 1.6 1.2 3.1 3.3 3.1 5.9 0 1.6-.6 3-1.5 3.9.4.3.7.7.7 1.2 0 .9-1.1 1.5-2.6 1.5-1 0-1.8-.3-2.2-.8-.3.1-.6.1-.9.1s-.6 0-.9-.1c-.4.5-1.2.8-2.2.8-1.5 0-2.6-.6-2.6-1.5 0-.5.3-.9.7-1.2-.9-.9-1.5-2.3-1.5-3.9 0-2.6 1.5-4.7 3.1-5.9-.4-.7-.7-1.6-.7-2.6C8.4 3.7 9.8 2 12 2zm-1.2 4.3a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6zm2.4 0a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6z"/></svg>
         <span>Linux</span>
         <span class="dl-archs">
-          <a class="dl-arch-btn" href="https://github.com/fabriziosalmi/oldschoolbox/releases/download/v0.8.4/OldSchoolBox-v0.8.4-Linux-x86_64.tar.gz">
+          <a class="dl-arch-btn" href="https://github.com/fabriziosalmi/oldschoolbox/releases/download/v0.8.5/OldSchoolBox-v0.8.5-Linux-x86_64.tar.gz">
             <span>x86_64</span>
             <svg class="dl-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a.6.6 0 0 1 .6.6v6.2l2.1-2.1a.6.6 0 1 1 .85.85l-3.13 3.12a.6.6 0 0 1-.84 0L4.45 8.05a.6.6 0 0 1 .85-.85l2.1 2.1V3.1a.6.6 0 0 1 .6-.6zM3 13a.6.6 0 0 1 .6-.6h8.8a.6.6 0 0 1 0 1.2H3.6A.6.6 0 0 1 3 13z"/></svg>
           </a>
-          <a class="dl-arch-btn" href="https://github.com/fabriziosalmi/oldschoolbox/releases/download/v0.8.4/OldSchoolBox-v0.8.4-Linux-arm64.tar.gz">
+          <a class="dl-arch-btn" href="https://github.com/fabriziosalmi/oldschoolbox/releases/download/v0.8.5/OldSchoolBox-v0.8.5-Linux-arm64.tar.gz">
             <span>arm64</span>
             <svg class="dl-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a.6.6 0 0 1 .6.6v6.2l2.1-2.1a.6.6 0 1 1 .85.85l-3.13 3.12a.6.6 0 0 1-.84 0L4.45 8.05a.6.6 0 0 1 .85-.85l2.1 2.1V3.1a.6.6 0 0 1 .6-.6zM3 13a.6.6 0 0 1 .6-.6h8.8a.6.6 0 0 1 0 1.2H3.6A.6.6 0 0 1 3 13z"/></svg>
           </a>

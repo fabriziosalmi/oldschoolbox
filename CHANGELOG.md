@@ -2,6 +2,48 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
+## [0.8.5] - 2026-12-01
+
+### Added
+- **1:1 Master WAV Export & Sampler Stems:** `WAV>` drag-and-drop now renders offline through the full Master FX + Sampler A/B + SpiralFx + BeatLFO chain (`exportMasterWav4Bars`); stem export (`Right-Click WAV>`) includes `09_SAMPLER_A` and `10_SAMPLER_B` whenever active.
+- **Global User Preferences (`OldSchoolBox.settings`):** remembers Theme, VIZ mode, and Window Zoom across instances and DAW sessions (`UserPrefs`).
+- **Inline `.osb` User Preset Browser:** `INIT` menu lists saved `.osb` presets from `~/Documents/OldSchoolBox/Presets/` for 1-click loading alongside `Open Presets Folder`.
+- **Standalone Tap Tempo (`T`):** 4-tap rolling average sets internal BPM (snapped to 0.5 BPM) when DAW host transport is not playing.
+- **macOS `auval` Gate & `perf_bench` Target:** added `auval -v aumu Osb0 Fblb` validation to CI/Release workflows and registered `perf_bench` in `CMakeLists.txt`.
+
+### Fixed
+- **Full DAW & `.osb` State Persistence:** `getStateInformation`/`setStateInformation` now persist all 8 `BeatLfoBank` channels, `sceneParams[0..3]` (Snap-Back / `REVERT` knob snapshots), custom Quick-Jam slots (`1|2|3|4`, moved from `StepGrid` into `OldSchoolBoxProcessor`), Sampler A/B custom WAV file paths, `acidScale`, `quantizeMode`, `currentBpm`, and `Chaosillator` X-Y routing/hold state.
+- **Polyrhythm Scene Recall:** fixed scene deserialization clamping pattern lengths `< 16` (`1..15`) up to `16`.
+- **MIDI Ch16 Fill (`Note 56`):** schedules `currentBar + 1` and captures `preFillSnapshot` before triggering, fixing silent no-op after bar 0 and pattern wipe on restore.
+- **Async Custom WAV Lifetime Safety:** guarded `ChaosSampleBus::loadCustomFileAsync` and `OldSchoolBoxView` callbacks against editor/processor destruction while decoding.
+- **Offline Loop Export Accuracy:** `LoopExporter::exportMidi4Bars` now applies global swing and per-step micro-timing; `exportWav4Bars` and `exportStems4Bars` keep bass sidechain envelopes ticking when channels are muted.
+- **CI / Probe Hygiene:** removed duplicate `live_timing_probe` invocation in Linux release workflow and made `ref303_probe` no-op cleanly (exit 0) when optional local `references/` WAVs are absent.
+
+## [0.8.4] - 2026-11-29
+
+### Fixed
+- Aligned inline LFO card on right-column channel strips (`PluginEditor` / `StepGrid`).
+
+## [0.8.3] - 2026-11-29
+
+### Added
+- **MIDI Ch16 Performance Control:** notes `36..43` Mute, `44..51` Solo, `52..55` Queue Scene A-D, `56` Fill, `57` Play/Stop.
+- **User Presets (`.osb`)** in the `INIT` menu and **8-Bus WAV Stems Export** via Right-Click on `WAV>`.
+- **Persistent MIDI CC Mappings & Controller Presets:** 60 Hz headless CC flush, 1-click controller presets (Generic, LaunchControl XL, Akai MidiMix, Live 303 + Master), and DAW templates in `daw-templates/`.
+- **Channel-by-Channel DSP Upgrades:** 2x oversampled Kick/Perc1 drive, Snare time-based snap + retrigger de-click, Nyquist-safe Hats partials, 1 ms anti-click sidechain, Sampler one-shot end fade-out.
+- **Default 160 BPM + Kick Solo** startup state and unified 1U+3U center HUD headers.
+
+## [0.8.2] - 2026-11-29
+
+### Added
+- **Dual Sampler A & B** with symmetric 3x416px bottom bar, unified 26px strip headers, centered Master FLIP, and `[A | B]` deck selector in `SMPL` HUD and `SAMPLER PRO`.
+- Procedural theme surface tokens and 4px `UiLayout` geometry.
+
+## [0.8.1] - 2026-11-29
+
+### Changed
+- Release packaging and landing page polish.
+
 ## [0.7.5] - 2026-11-29
 
 ### Added
