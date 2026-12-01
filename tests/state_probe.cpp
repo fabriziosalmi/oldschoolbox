@@ -912,6 +912,28 @@ int main(int argc, char** argv)
             const float lufsVal = lufsCheck.getShortTermLufs();
             CHECK(std::isfinite(lufsVal) && lufsVal > -18.0f && lufsVal < 0.0f);
             std::printf("PASS: Pattern Rotate + Duplicate-on-Expand (16->32) + Short-Term LUFS (%.1f LU)\n", lufsVal);
+
+            // 10. UI StepGrid FLIP & CoreScreen regression test (prevents ParamKnobGroup OOB crash on Kick Face B)
+            {
+                StepGrid grid(pDst->sequencer, pDst->voiceBank, pDst->apvts,
+                              pDst->currentBpm, pDst->internalPlay, pDst->hostPlaying,
+                              pDst->visualState, pDst->analyzer, pDst->sequencerUndo,
+                              pDst->chaosBus, pDst->chaosBusB, pDst->chaosillator,
+                              pDst->beatLfo, pDst->quickSlots, pDst->activeQuickSlot,
+                              &pDst->midiLearn);
+                grid.setSize(StepGrid::TOTAL_W, StepGrid::TOTAL_H);
+                CHECK(grid.getChannelParamCount(0) == 7); // TUNE, DECAY, PUNCH, DRIVE, P-ENV, SUB, RMBL
+                for (int ch = 0; ch < StepGrid::NUM_CH; ++ch)
+                    grid.setChannelFlipped(ch, true);
+                for (int s = 0; s <= static_cast<int>(StepGrid::CoreScreen::Scope); ++s)
+                    grid.setCoreScreen(static_cast<StepGrid::CoreScreen>(s));
+                juce::Image offscreen(juce::Image::ARGB, StepGrid::TOTAL_W, StepGrid::TOTAL_H, true);
+                juce::Graphics g(offscreen);
+                grid.paint(g);
+                for (int ch = 0; ch < StepGrid::NUM_CH; ++ch)
+                    grid.setChannelFlipped(ch, false);
+                std::printf("PASS: StepGrid UI FLIP (all 8 channels, Kick=7 params) + 7 CoreScreens + offscreen paint\n");
+            }
         }
     }
     return 0;

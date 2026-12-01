@@ -46,6 +46,8 @@ public:
     int  getActiveSampler() const { return activeSamplerIdx; }
     void setCoreScreen(CoreScreen s);
     CoreScreen getCoreScreen() const { return coreScreen; }
+    void setChannelFlipped(int ch, bool flipped);
+    int  getChannelParamCount(int ch) const;
 
     std::function<void(int)> onSelectedChannelChanged;
     std::function<void(int)> onActiveSamplerChanged;

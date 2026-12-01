@@ -1,7 +1,7 @@
 ---
 title: "OldSchoolBox MKII"
 subtitle: "8-Channel Procedural Acid & Free Tekno Groovebox - Reference Manual"
-version: "0.8.6"
+version: "0.8.7"
 author: "Fabrizio Salmi (fabrizio.salmi@gmail.com)"
 date: "2026-12-01"
 lang: en
@@ -18,7 +18,7 @@ OldSchoolBox MKII is a cross-platform, real-time procedural Acid and Free Tekno 
 
 | Specification | Value |
 |---------------|-------|
-| Version | `v0.8.6 MKII` |
+| Version | `v0.8.7 MKII` |
 | Plugin Formats | VST3, Audio Unit (`aumu Osb0 Fblb` on macOS), Standalone App |
 | Supported Architectures | macOS Universal (`arm64` + `x86_64`), Windows (`x64` & `ARM64`, static MSVC runtime), Linux (`x86_64` & `arm64`) |
 | Output Bus Layout | 1 Stereo Main Bus (`Main`) + 8 Optional Per-Voice Aux Stereo Buses (`Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2`) |
@@ -55,7 +55,7 @@ OldSchoolBox MKII is a cross-platform, real-time procedural Acid and Free Tekno 
 
 ## 2.1 macOS (Universal: Apple Silicon & Intel)
 
-1. Download `OldSchoolBox-v0.8.6-macOS-universal.dmg` (or `.zip`) from GitHub Releases.
+1. Download `OldSchoolBox-v0.8.7-macOS-universal.dmg` (or `.zip`) from GitHub Releases.
 2. Open the DMG and drag `OldSchoolBox.app` into `/Applications`.
 3. Copy `Plugins/OldSchoolBox.vst3` to `~/Library/Audio/Plug-Ins/VST3/`.
 4. Copy `Plugins/OldSchoolBox.component` to `~/Library/Audio/Plug-Ins/Components/`.
@@ -63,13 +63,13 @@ OldSchoolBox MKII is a cross-platform, real-time procedural Acid and Free Tekno 
 
 ## 2.2 Windows (x64 & ARM64)
 
-1. Extract `OldSchoolBox-v0.8.6-Windows-x64.zip` (or `ARM64.zip`). The MSVC runtime is statically linked (no redistributable required).
+1. Extract `OldSchoolBox-v0.8.7-Windows-x64.zip` (or `ARM64.zip`). The MSVC runtime is statically linked (no redistributable required).
 2. Run `OldSchoolBox.exe` for Standalone operation.
 3. Copy `OldSchoolBox.vst3` into `C:\Program Files\Common Files\VST3\`.
 
 ## 2.3 Linux (x86_64 & arm64)
 
-1. Extract `OldSchoolBox-v0.8.6-Linux-x86_64.tar.gz` (or `arm64.tar.gz`).
+1. Extract `OldSchoolBox-v0.8.7-Linux-x86_64.tar.gz` (or `arm64.tar.gz`).
 2. Run `./OldSchoolBox` for Standalone operation.
 3. Copy `OldSchoolBox.vst3` into `~/.vst3/`.
 
