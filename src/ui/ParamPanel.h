@@ -3,10 +3,10 @@
 #include <cstddef>
 #include "DjKnob.h"
 
-// A row of up to 6 labelled rotary knobs, each bound to an APVTS parameter.
+// A row of up to 8 labelled rotary knobs, each bound to an APVTS parameter.
 struct ParamKnobGroup
 {
-    static constexpr int MAX_PARAMS = 6;
+    static constexpr int MAX_PARAMS = 8;
 
     struct Entry {
         std::unique_ptr<DjKnob>                                                knob;
@@ -17,6 +17,12 @@ struct ParamKnobGroup
     std::array<Entry, MAX_PARAMS> entries;
     int count = 0;
 
+    DjKnob* knobAt(int index) const noexcept
+    {
+        if (index < 0 || index >= count) return nullptr;
+        return entries[static_cast<std::size_t>(index)].knob.get();
+    }
+
     void add(juce::AudioProcessorValueTreeState& apvts,
              const juce::String& paramId,
              const juce::String& label,
@@ -25,6 +31,7 @@ struct ParamKnobGroup
              MidiLearnManager* midiLearn = nullptr,
              const juce::String& trackPrefix = {})
     {
+        jassert(count < MAX_PARAMS);
         if (count >= MAX_PARAMS) return;
         auto& e = entries[static_cast<std::size_t>(count++)];
         e.label = label;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(OldSchoolBox VERSION 0.8.6)
+project(OldSchoolBox VERSION 0.8.7)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

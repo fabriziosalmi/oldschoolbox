@@ -616,6 +616,21 @@ void StepGrid::setCoreScreen(CoreScreen s)
     repaint();
 }
 
+void StepGrid::setChannelFlipped(int ch, bool flipped)
+{
+    if (ch < 0 || ch >= NUM_CH) return;
+    isFlipped[idx(ch)] = flipped;
+    flipButtons[idx(ch)].setToggleState(flipped, juce::dontSendNotification);
+    resized();
+    repaint();
+}
+
+int StepGrid::getChannelParamCount(int ch) const
+{
+    if (ch < 0 || ch >= NUM_CH) return 0;
+    return channelParams[idx(ch)].count;
+}
+
 void StepGrid::syncGhosts(juce::AudioProcessorValueTreeState& apvts, const juce::ValueTree& savedState)
 {
     auto syncOne = [&](DjKnob* k) {
@@ -916,14 +931,14 @@ void StepGrid::resized()
             const int sz = 48;
             if (ch == 0) // KICK: PTCHE, SUB, RMBL, PAN
             {
-                DjKnob* ks[4] = { channelParams[0].entries[4].knob.get(), channelParams[0].entries[5].knob.get(),
-                                  channelParams[0].entries[6].knob.get(), panKnobs[0].get() };
+                DjKnob* ks[4] = { channelParams[0].knobAt(4), channelParams[0].knobAt(5),
+                                  channelParams[0].knobAt(6), panKnobs[0].get() };
                 for (int i = 0; i < 4; ++i)
                     if (ks[i]) { ks[i]->setBounds(knobAreaX + 4 + i * 52, ky + 2, 44, 44); ks[i]->setVisible(true); }
             }
             else if (ch == 6 || ch == 7) // BASS 1/2: ACCENT, SC, PAN
             {
-                DjKnob* ks[3] = { channelParams[idx(ch)].entries[4].knob.get(), channelParams[idx(ch)].entries[5].knob.get(), panKnobs[idx(ch)].get() };
+                DjKnob* ks[3] = { channelParams[idx(ch)].knobAt(4), channelParams[idx(ch)].knobAt(5), panKnobs[idx(ch)].get() };
                 for (int i = 0; i < 3; ++i)
                     if (ks[i]) { ks[i]->setBounds(knobAreaX + 8 + i * 68, ky, sz, sz); ks[i]->setVisible(true); }
             }
@@ -1310,8 +1325,8 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
                     g.drawText(lbl, lblR, juce::Justification::centred);
                 }
             };
-            if (ch == 0) { drawSetupLbl(channelParams[0].entries[4].knob.get(), "PTCHE"); drawSetupLbl(channelParams[0].entries[5].knob.get(), "SUB"); drawSetupLbl(channelParams[0].entries[6].knob.get(), "RMBL"); drawSetupLbl(panKnobs[0].get(), "PAN"); }
-            else if (ch == 6 || ch == 7) { drawSetupLbl(channelParams[idx(ch)].entries[4].knob.get(), "ACCENT"); drawSetupLbl(channelParams[idx(ch)].entries[5].knob.get(), "SC"); drawSetupLbl(panKnobs[idx(ch)].get(), "PAN"); }
+            if (ch == 0) { drawSetupLbl(channelParams[0].knobAt(4), "PTCHE"); drawSetupLbl(channelParams[0].knobAt(5), "SUB"); drawSetupLbl(channelParams[0].knobAt(6), "RMBL"); drawSetupLbl(panKnobs[0].get(), "PAN"); }
+            else if (ch == 6 || ch == 7) { drawSetupLbl(channelParams[idx(ch)].knobAt(4), "ACCENT"); drawSetupLbl(channelParams[idx(ch)].knobAt(5), "SC"); drawSetupLbl(panKnobs[idx(ch)].get(), "PAN"); }
             else if (ch != 2) { drawSetupLbl(panKnobs[idx(ch)].get(), "PAN"); }
 
             // Local Channel LFO Card (interactive: click TARGET / RATE / WAVE / DEPTH directly on strip!)
