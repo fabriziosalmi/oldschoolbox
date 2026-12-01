@@ -225,11 +225,22 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout Manuals
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
       - name: Download All Artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Build PDF Manuals (EN + IT)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pandoc weasyprint
+          TAG="${GITHUB_REF_NAME:-manual}"; TAG="${TAG//\//-}"
+          pandoc docs/manual/OldSchoolBox-Manual-EN.md --pdf-engine=weasyprint -o "release-assets/OldSchoolBox-${TAG}-Manual-EN.pdf"
+          pandoc docs/manual/OldSchoolBox-Manual-IT.md --pdf-engine=weasyprint -o "release-assets/OldSchoolBox-${TAG}-Manual-IT.pdf"
 
       - name: Generate SHA256SUMS
         run: |

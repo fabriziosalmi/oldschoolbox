@@ -10,6 +10,8 @@ All 8 synth and drum voices are synthesized from scratch, paired with an RT-safe
 
 ![OldSchoolBox MKII](screenshot.png)
 
+**User Manuals:** [English (Markdown)](docs/manual/OldSchoolBox-Manual-EN.md) | [Italiano (Markdown)](docs/manual/OldSchoolBox-Manual-IT.md) | PDFs attached to every [GitHub Release](https://github.com/fabriziosalmi/oldschoolbox/releases/latest)
+
 ---
 
 ## Architecture
