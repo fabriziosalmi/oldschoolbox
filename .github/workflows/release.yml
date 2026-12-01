@@ -225,11 +225,24 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout Manuals
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
       - name: Download All Artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Build PDF Manuals (EN + IT)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pandoc curl xz-utils fonts-dejavu-core
+          TYPST_VER="v0.13.1"
+          curl -fsSL "https://github.com/typst/typst/releases/download/${TYPST_VER}/typst-x86_64-unknown-linux-musl.tar.xz" | tar -xJ --strip-components=1 -C /tmp
+          export PATH="/tmp:${PATH}"
+          TAG="${GITHUB_REF_NAME:-manual}"; TAG="${TAG//\//-}"
+          python3 scripts/generate_manuals.py --pdf --out-dir release-assets --tag "${TAG}"
 
       - name: Generate SHA256SUMS
         run: |

@@ -3,7 +3,7 @@
 #include <algorithm>
 
 // Global per-user UI preferences (Theme, VIZ mode, Window Zoom) persisted across
-// plugin instances and DAW sessions in FabLab/OldSchoolBox.settings, plus the
+// plugin instances and DAW sessions in OldSchoolBox/OldSchoolBox.settings, plus the
 // standard user presets folder (~/Documents/OldSchoolBox/Presets).
 namespace UserPrefs
 {
@@ -19,7 +19,7 @@ namespace UserPrefs
         juce::PropertiesFile::Options opts;
         opts.applicationName     = "OldSchoolBox";
         opts.filenameSuffix      = ".settings";
-        opts.folderName          = "FabLab";
+        opts.folderName          = "OldSchoolBox";
         opts.osxLibrarySubFolder = "Application Support";
         opts.commonToAllUsers    = false;
         opts.storageFormat       = juce::PropertiesFile::storeAsXML;

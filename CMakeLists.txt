@@ -18,7 +18,7 @@ endif()
 add_subdirectory(JUCE)
 
 juce_add_plugin(OldSchoolBox
-    COMPANY_NAME "FabLab"
+    COMPANY_NAME "Fabrizio Salmi"
     PLUGIN_MANUFACTURER_CODE Fblb
     PLUGIN_CODE Osb0
     FORMATS ${OSB_PLUGIN_FORMATS}
