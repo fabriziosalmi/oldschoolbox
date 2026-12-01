@@ -20,6 +20,7 @@
 #include "core/BandIsolator.h"
 #include "core/Chaosillator.h"
 #include "core/MidiLearn.h"
+#include "core/ChannelPatternPresets.h"
 #include "Sequencer.h"
 
 class OldSchoolBoxProcessor : public juce::AudioProcessor
@@ -64,6 +65,11 @@ public:
     Scenes::Snapshot                            preFillSnapshot;
     SequencerUndo                               sequencerUndo;
 
+    // Per-channel 4-slot quick jam pattern presets (lives in processor so editor close/reopen & DAW state preserve them)
+    using QuickSlotBank = std::array<std::array<ChannelPatternPresets::Slot, ChannelPatternPresets::SLOTS_PER_CH>, Sequencer::NUM_CHANNELS>;
+    QuickSlotBank                               quickSlots {};
+    std::array<int, Sequencer::NUM_CHANNELS>    activeQuickSlot {};
+
     // 1-click MIDI CC Learn manager
     MidiLearnManager midiLearn;
 
@@ -80,6 +86,9 @@ public:
     }
 
     double getSampleRateSafe() const { return currentSampleRate > 1000.0 ? currentSampleRate : 44100.0; }
+
+    // 1:1 offline 4-bar 24-bit WAV mixdown through the full Master FX + Sampler A/B + SpiralFx + BeatLFO chain
+    juce::File exportMasterWav4Bars(double sampleRate = 0.0);
 
     // Master FX + analyzer (audio thread only, except analyzer which exposes atomic state)
     PlateReverb     plateReverb;

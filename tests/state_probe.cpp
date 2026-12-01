@@ -15,6 +15,7 @@
 #include "core/MidiControllerPresets.h"
 #include "core/ParamIds.h"
 #include "core/UpdateChecker.h"
+#include "core/UserPrefs.h"
 
 #define CHECK(cond) do { \
     if (!(cond)) { \
@@ -738,6 +739,147 @@ int main(int argc, char** argv)
             CHECK(stemsDir.findChildFiles(juce::File::findFiles, false, "*.wav").size() == OsbBus::COUNT);
             stemsDir.deleteRecursively();
             std::printf("PASS: MIDI Ch16 Performance Control + 8-Bus WAV Stems export\n");
+        }
+
+        // Regression: full state round-trip (LFO, sceneParams, polyrhythm < 16, quickSlots,
+        // acidScale, quantizeMode, BPM, Chaosillator, custom WAV path), MIDI Ch16 Fill @ bar > 0,
+        // and MIDI export swing/micro-timing.
+        {
+            auto pSrc = std::make_unique<OldSchoolBoxProcessor>();
+            pSrc->prepareToPlay(44100.0, 256);
+
+            // 1. BeatLfo
+            pSrc->beatLfo.channels[6].enabled.store(true, std::memory_order_relaxed);
+            pSrc->beatLfo.channels[6].rateIdx.store(3, std::memory_order_relaxed);
+            pSrc->beatLfo.channels[6].waveIdx.store(2, std::memory_order_relaxed);
+            pSrc->beatLfo.channels[6].targetIdx.store(1, std::memory_order_relaxed);
+            pSrc->beatLfo.channels[6].depth.store(0.42f, std::memory_order_relaxed);
+
+            // 2. Scene polyrhythm (< 16) + Scene APVTS params
+            pSrc->sequencer.setPatternLength(2, 11);
+            pSrc->sequencer.setPatternLength(4, 13);
+            Scenes::capture(pSrc->scenes[1], pSrc->sequencer);
+            if (auto* drv = pSrc->apvts.getParameter(ParamId::MASTER_DRIVE))
+                drv->setValueNotifyingHost(0.75f);
+            pSrc->captureSceneParams(1);
+            if (auto* drv = pSrc->apvts.getParameter(ParamId::MASTER_DRIVE))
+                drv->setValueNotifyingHost(0.10f);
+
+            // 3. QuickSlots custom groove
+            pSrc->sequencer.setPattern(0, 0xA5A5ULL);
+            pSrc->quickSlots[0][2] = ChannelPatternPresets::capture(pSrc->sequencer, 0);
+            CHECK(pSrc->quickSlots[0][2].isCustom);
+
+            // 4. Global performance metadata + Chaosillator
+            pSrc->sequencer.acidScale.store(2, std::memory_order_relaxed);
+            pSrc->sequencer.quantizeMode.store(1, std::memory_order_relaxed);
+            pSrc->currentBpm.store(172.5f, std::memory_order_relaxed);
+            pSrc->chaosillator.target.store(Chaosillator::TargetBass, std::memory_order_relaxed);
+            pSrc->chaosillator.mode.store(Chaosillator::ModeDub, std::memory_order_relaxed);
+            pSrc->chaosillator.hold.store(true, std::memory_order_relaxed);
+            pSrc->chaosillator.padX.store(0.73f, std::memory_order_relaxed);
+            pSrc->chaosillator.padY.store(0.28f, std::memory_order_relaxed);
+
+            // 5. Custom WAV path persistence on Sampler A
+            const auto wavFile = LoopExporter::exportWav4Bars(pSrc->sequencer, pSrc->apvts, 160.0f, 44100.0);
+            CHECK(wavFile.existsAsFile());
+            CHECK(pSrc->chaosBus.loadCustomFile(wavFile));
+            CHECK(pSrc->chaosBus.hasCustomSample());
+
+            juce::MemoryBlock fullBlob;
+            pSrc->getStateInformation(fullBlob);
+
+            auto pDst = std::make_unique<OldSchoolBoxProcessor>();
+            pDst->prepareToPlay(44100.0, 256);
+            pDst->setStateInformation(fullBlob.getData(), static_cast<int>(fullBlob.getSize()));
+
+            CHECK(pDst->beatLfo.channels[6].enabled.load(std::memory_order_relaxed) == true);
+            CHECK(pDst->beatLfo.channels[6].rateIdx.load(std::memory_order_relaxed) == 3);
+            CHECK(pDst->beatLfo.channels[6].waveIdx.load(std::memory_order_relaxed) == 2);
+            CHECK(pDst->beatLfo.channels[6].targetIdx.load(std::memory_order_relaxed) == 1);
+            CHECK(std::abs(pDst->beatLfo.channels[6].depth.load(std::memory_order_relaxed) - 0.42f) < 1e-4f);
+
+            CHECK(pDst->scenes[1].patternLengths[2] == 11);
+            CHECK(pDst->scenes[1].patternLengths[4] == 13);
+            pDst->applySceneParams(1);
+            CHECK(std::abs(pDst->apvts.getRawParameterValue(ParamId::MASTER_DRIVE)->load() - 0.75f) < 0.02f);
+
+            CHECK(pDst->quickSlots[0][2].isCustom == true);
+            CHECK(pDst->quickSlots[0][2].pattern == 0xA5A5ULL);
+
+            CHECK(pDst->sequencer.acidScale.load(std::memory_order_relaxed) == 2);
+            CHECK(pDst->sequencer.quantizeMode.load(std::memory_order_relaxed) == 1);
+            CHECK(std::abs(pDst->currentBpm.load(std::memory_order_relaxed) - 172.5f) < 1e-3f);
+            CHECK(pDst->chaosillator.target.load(std::memory_order_relaxed) == Chaosillator::TargetBass);
+            CHECK(pDst->chaosillator.mode.load(std::memory_order_relaxed) == Chaosillator::ModeDub);
+            CHECK(pDst->chaosillator.hold.load(std::memory_order_relaxed) == true);
+            CHECK(std::abs(pDst->chaosillator.padX.load(std::memory_order_relaxed) - 0.73f) < 1e-4f);
+            CHECK(std::abs(pDst->chaosillator.padY.load(std::memory_order_relaxed) - 0.28f) < 1e-4f);
+            CHECK(pDst->chaosBus.hasCustomSample() == true);
+            CHECK(pDst->chaosBus.getCustomFilePath() == wavFile.getFullPathName());
+
+            // 6. MIDI Ch16 Fill at bar > 0 must schedule currentBar + 1 and capture preFillSnapshot
+            pDst->sequencer.setPattern(0, 0x1357ULL);
+            pDst->sequencer.currentBar.store(5, std::memory_order_release);
+            pDst->sequencer.fillStartBar.store(-1, std::memory_order_release);
+            juce::AudioBuffer<float> fBuf(pDst->getTotalNumOutputChannels(), 256);
+            fBuf.clear();
+            juce::MidiBuffer fillMidi;
+            fillMidi.addEvent(juce::MidiMessage::noteOn(16, 56, 1.0f), 0);
+            pDst->processBlock(fBuf, fillMidi);
+            CHECK(pDst->sequencer.fillStartBar.load(std::memory_order_acquire) == 6);
+            CHECK(pDst->preFillSnapshot.patterns[0] == 0x1357ULL);
+
+            // 7. MIDI export respects swing & micro-timing
+            pDst->sequencer.mute[0].store(false, std::memory_order_relaxed);
+            pDst->sequencer.solo[0].store(true, std::memory_order_relaxed);
+            pDst->sequencer.setPattern(0, 0x0003ULL); // steps 0 & 1
+            pDst->sequencer.setMicroTiming(0, 1, 25);
+            const auto midStraight = LoopExporter::exportMidi4Bars(pDst->sequencer, 160.0f, 0.0f);
+            CHECK(midStraight.existsAsFile());
+            juce::MemoryBlock b0, b1;
+            CHECK(midStraight.loadFileAsData(b0));
+            const auto midSwung    = LoopExporter::exportMidi4Bars(pDst->sequencer, 160.0f, 0.6f);
+            CHECK(midSwung.existsAsFile());
+            CHECK(midSwung.loadFileAsData(b1));
+            CHECK(b0 != b1);
+            wavFile.deleteFile();
+            midSwung.deleteFile();
+            std::printf("PASS: full state round-trip (LFO/sceneParams/polyrhythm/quickSlots/WAV) + MIDI Fill@bar>0 + MIDI swing\n");
+
+            // 8. 1:1 Master WAV export + 10-stem (8 buses + Sampler A & B) export + UserPrefs round-trip
+            if (auto* p = pDst->apvts.getParameter(ParamId::MASTER_DRIVE))   p->setValueNotifyingHost(0.75f);
+            if (auto* p = pDst->apvts.getParameter(ParamId::CHAOS_ENABLE))   p->setValueNotifyingHost(1.0f);
+            if (auto* p = pDst->apvts.getParameter(ParamId::CHAOS_B_ENABLE)) p->setValueNotifyingHost(1.0f);
+            if (auto* p = pDst->apvts.getParameter(ParamId::CHAOS_VOL))      p->setValueNotifyingHost(0.8f);
+            if (auto* p = pDst->apvts.getParameter(ParamId::CHAOS_B_VOL))    p->setValueNotifyingHost(0.8f);
+            pDst->currentBpm.store(160.0f, std::memory_order_relaxed);
+
+            const auto masterWav = pDst->exportMasterWav4Bars(44100.0);
+            CHECK(masterWav.existsAsFile() && masterWav.getSize() > 100000);
+            masterWav.deleteFile();
+
+            const auto stems10Dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                        .getChildFile("osb_stems10_probe");
+            stems10Dir.deleteRecursively();
+            const int nStems10 = LoopExporter::exportStems4Bars(
+                pDst->sequencer, pDst->apvts, 160.0f, 44100.0, stems10Dir,
+                &pDst->chaosBus, &pDst->chaosBusB, &pDst->beatLfo);
+            CHECK(nStems10 == OsbBus::COUNT + 2);
+            CHECK(stems10Dir.getChildFile("09_SAMPLER_A_160bpm.wav").existsAsFile());
+            CHECK(stems10Dir.getChildFile("10_SAMPLER_B_160bpm.wav").existsAsFile());
+            stems10Dir.deleteRecursively();
+
+            const auto tmpPrefs = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                      .getChildFile("osb_prefs_probe.settings");
+            tmpPrefs.deleteFile();
+            UserPrefs::save({ 5, 2, 1.25 }, tmpPrefs, 13);
+            const auto loadedPrefs = UserPrefs::load(tmpPrefs, 13);
+            CHECK(loadedPrefs.themeIdx == 5);
+            CHECK(loadedPrefs.vizMode  == 2);
+            CHECK(std::abs(loadedPrefs.zoom - 1.25) < 1e-4);
+            tmpPrefs.deleteFile();
+            std::printf("PASS: 1:1 Master WAV export + 10-stem Sampler A/B export + UserPrefs round-trip\n");
         }
     }
     return 0;

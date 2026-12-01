@@ -4,6 +4,7 @@
 #include "VoiceBank.h"
 #include "BusLayout.h"
 #include "TransportSync.h"
+#include "Scenes.h"
 #include "../Sequencer.h"
 #include <atomic>
 
@@ -15,7 +16,8 @@ struct MidiRouter
 
     static void process(const juce::MidiBuffer& midi, VoiceBank& voices,
                         TransportSync::EventQueue* outQueue = nullptr, int numSamples = 0,
-                        Sequencer* seq = nullptr, std::atomic<bool>* internalPlay = nullptr)
+                        Sequencer* seq = nullptr, std::atomic<bool>* internalPlay = nullptr,
+                        Scenes::Snapshot* preFillSnapshot = nullptr)
     {
         const int maxOffset = std::max(0, numSamples - 1);
         for (const auto meta : midi)
@@ -47,7 +49,17 @@ struct MidiRouter
                     else if (n == 56)
                     {
                         const int64_t cur = seq->fillStartBar.load(std::memory_order_relaxed);
-                        seq->fillStartBar.store(cur >= 0 ? -1 : 0, std::memory_order_release);
+                        if (cur >= 0)
+                        {
+                            seq->fillStartBar.store(-1, std::memory_order_release);
+                        }
+                        else
+                        {
+                            if (preFillSnapshot != nullptr)
+                                Scenes::capture(*preFillSnapshot, *seq);
+                            const int64_t cb = seq->currentBar.load(std::memory_order_acquire);
+                            seq->fillStartBar.store(std::max<int64_t>(0, cb + 1), std::memory_order_release);
+                        }
                     }
                     else if (n == 57 && internalPlay != nullptr)
                     {

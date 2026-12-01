@@ -22,6 +22,8 @@ class StepGrid : public juce::Component,
 public:
     enum class CoreScreen { Seq = 0, Matrix = 1, Mix = 2, Lfo = 3, Sampler = 4, ChaosXy = 5, Scope = 6 };
 
+    using QuickSlotBank = std::array<std::array<ChannelPatternPresets::Slot, ChannelPatternPresets::SLOTS_PER_CH>, Sequencer::NUM_CHANNELS>;
+
     StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueTreeState& apvts,
              std::atomic<float>& bpm, std::atomic<bool>& internalPlay,
              std::atomic<bool>& hostPlaying, VisualState& visState,
@@ -30,6 +32,8 @@ public:
              ChaosSampleBus& chaosBusB,
              Chaosillator& xy,
              BeatLfoBank& lfoBank,
+             QuickSlotBank& quickSlotsRef,
+             std::array<int, Sequencer::NUM_CHANNELS>& activeQuickSlotRef,
              MidiLearnManager* midiLearn = nullptr);
     ~StepGrid() override;
 
@@ -139,10 +143,10 @@ private:
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 6>      mixSecAttachments;
     std::array<ParamKnobGroup, NUM_CH>                                                        channelParams;
 
-    // Per-channel view page & 4-slot quick jam pattern presets
+    // Per-channel view page & 4-slot quick jam pattern presets (owned by processor)
     std::array<int, NUM_CH> viewPage {};
-    std::array<std::array<ChannelPatternPresets::Slot, ChannelPatternPresets::SLOTS_PER_CH>, NUM_CH> quickSlots {};
-    std::array<int, NUM_CH> activeQuickSlot {};
+    QuickSlotBank&          quickSlots;
+    std::array<int, NUM_CH>& activeQuickSlot;
 
     // Layout rects
     juce::Rectangle<int> stripQuickSlotRect(int ch) const;

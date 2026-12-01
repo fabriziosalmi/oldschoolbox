@@ -26,7 +26,12 @@ OldSchoolBoxProcessor::OldSchoolBoxProcessor()
     lastSteps.fill(-1);
     pendingMidiNotes.fill(-1);
     for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+    {
         sequencer.setPattern(ch, kDefaultPatterns[ch]);
+        activeQuickSlot[idx(ch)] = -1;
+        for (int s = 0; s < ChannelPatternPresets::SLOTS_PER_CH; ++s)
+            quickSlots[idx(ch)][static_cast<size_t>(s)] = ChannelPatternPresets::factorySlot(ch, s);
+    }
     for (int ch = 0; ch < OsbBus::COUNT; ++ch)
     {
         volParams[idx(ch)] = apvts.getRawParameterValue(ParamId::vol(ch));
@@ -157,7 +162,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     voiceBank.consumeUiTriggers();
     midiLearn.processIncomingMidi(midi);
     TransportSync::EventQueue subBlockEvents;
-    MidiRouter::process(midi, voiceBank, &subBlockEvents, buffer.getNumSamples(), &sequencer, &internalPlay);
+    MidiRouter::process(midi, voiceBank, &subBlockEvents, buffer.getNumSamples(), &sequencer, &internalPlay, &preFillSnapshot);
 
     const float swing = apvts.getRawParameterValue(ParamId::SWING)->load();
     const bool  midiOut = apvts.getRawParameterValue(ParamId::MIDI_OUT)->load() > 0.5f;
@@ -297,7 +302,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         const float beat = 60.0f / std::max(20.0f, currentBpm.load(std::memory_order_relaxed));
         // 0=off, 1=1/4, 2=1/8, 3=1/8d, 4=1/16, 5=1/16d, 6=1/32
         static constexpr float divMul[] = { 0.f, 1.0f, 0.5f, 0.75f, 0.25f, 0.375f, 0.125f };
-        delayTimeSec = beat * divMul[delaySyncDiv];
+        delayTimeSec = beat * divMul[std::clamp(delaySyncDiv, 0, 6)];
     }
     else
     {
@@ -913,10 +918,72 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
             scNode.setProperty("bno" + juce::String(bi), nb.toBase64Encoding(), nullptr);
         }
 
+        if (sceneParams[idx(i)].isValid())
+        {
+            juce::ValueTree spWrapper("SCENE_PARAMS");
+            spWrapper.addChild(sceneParams[idx(i)].createCopy(), -1, nullptr);
+            scNode.addChild(spWrapper, -1, nullptr);
+        }
+
         seqNode.addChild(scNode, -1, nullptr);
     }
     seqNode.setProperty("activeScene",
                         sequencer.activeScene.load(std::memory_order_acquire), nullptr);
+    seqNode.setProperty("acidScale",
+                        sequencer.acidScale.load(std::memory_order_relaxed), nullptr);
+    seqNode.setProperty("qntMode",
+                        sequencer.quantizeMode.load(std::memory_order_relaxed), nullptr);
+    seqNode.setProperty("bpm",
+                        static_cast<double>(currentBpm.load(std::memory_order_relaxed)), nullptr);
+    seqNode.setProperty("xyTarget", chaosillator.target.load(std::memory_order_relaxed), nullptr);
+    seqNode.setProperty("xyMode",   chaosillator.mode.load(std::memory_order_relaxed), nullptr);
+    seqNode.setProperty("xyHold",   chaosillator.hold.load(std::memory_order_relaxed) ? 1 : 0, nullptr);
+    seqNode.setProperty("xyX",      static_cast<double>(chaosillator.padX.load(std::memory_order_relaxed)), nullptr);
+    seqNode.setProperty("xyY",      static_cast<double>(chaosillator.padY.load(std::memory_order_relaxed)), nullptr);
+
+    if (chaosBus.getCustomFilePath().isNotEmpty())
+        seqNode.setProperty("chaosCustomA", chaosBus.getCustomFilePath(), nullptr);
+    if (chaosBusB.getCustomFilePath().isNotEmpty())
+        seqNode.setProperty("chaosCustomB", chaosBusB.getCustomFilePath(), nullptr);
+
+    // Per-channel Beat-Synced LFO Bank
+    {
+        juce::ValueTree lfoNode("LFO");
+        for (int ch = 0; ch < BeatLfoBank::NUM_CH; ++ch)
+        {
+            const auto& c = beatLfo.channels[BeatLfoBank::idx(ch)];
+            lfoNode.setProperty("en" + juce::String(ch), c.enabled.load(std::memory_order_relaxed) ? 1 : 0, nullptr);
+            lfoNode.setProperty("rt" + juce::String(ch), c.rateIdx.load(std::memory_order_relaxed), nullptr);
+            lfoNode.setProperty("wv" + juce::String(ch), c.waveIdx.load(std::memory_order_relaxed), nullptr);
+            lfoNode.setProperty("tg" + juce::String(ch), c.targetIdx.load(std::memory_order_relaxed), nullptr);
+            lfoNode.setProperty("dp" + juce::String(ch), static_cast<double>(c.depth.load(std::memory_order_relaxed)), nullptr);
+        }
+        seqNode.addChild(lfoNode, -1, nullptr);
+    }
+
+    // Custom Quick-Jam slots (only persist user-customized slots)
+    for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+    {
+        for (int s = 0; s < ChannelPatternPresets::SLOTS_PER_CH; ++s)
+        {
+            const auto& sl = quickSlots[idx(ch)][static_cast<size_t>(s)];
+            if (!sl.isCustom) continue;
+            juce::ValueTree qsNode("QSLOT");
+            qsNode.setProperty("ch",   ch, nullptr);
+            qsNode.setProperty("slot", s, nullptr);
+            qsNode.setProperty("p",    static_cast<juce::int64>(sl.pattern), nullptr);
+            qsNode.setProperty("sld",  static_cast<juce::int64>(sl.slide), nullptr);
+            qsNode.setProperty("acc",  static_cast<juce::int64>(sl.accent), nullptr);
+            qsNode.setProperty("oup",  static_cast<juce::int64>(sl.octUp), nullptr);
+            qsNode.setProperty("odn",  static_cast<juce::int64>(sl.octDown), nullptr);
+            juce::MemoryBlock vb(sl.vel.data(), sl.vel.size());
+            qsNode.setProperty("vel",  vb.toBase64Encoding(), nullptr);
+            juce::MemoryBlock nb(sl.notes.data(), sl.notes.size());
+            qsNode.setProperty("bno",  nb.toBase64Encoding(), nullptr);
+            seqNode.addChild(qsNode, -1, nullptr);
+        }
+    }
+
     const auto midiMappings = midiLearn.serializeMappings();
     if (midiMappings.isNotEmpty())
         seqNode.setProperty("midiMappings", midiMappings, nullptr);
@@ -1029,7 +1096,7 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
             for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
             {
                 sc.patterns[ch]       = static_cast<uint64_t>(static_cast<juce::int64>(scNode.getProperty("p" + juce::String(ch), 0)));
-                sc.patternLengths[ch] = static_cast<uint8_t>(std::clamp(static_cast<int>(scNode.getProperty("l" + juce::String(ch), 16)), 16, 64));
+                sc.patternLengths[ch] = static_cast<uint8_t>(std::clamp(static_cast<int>(scNode.getProperty("l" + juce::String(ch), 16)), 1, 64));
                 sc.humanize[ch]       = static_cast<int>(scNode.getProperty("hm" + juce::String(ch), 0)) != 0 ? 1 : 0;
 
                 for (int s = 0; s < Sequencer::MAX_STEPS; ++s)
@@ -1069,6 +1136,10 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
                 }
             }
             scenes[idx(si)] = sc;
+            if (auto spWrapper = scNode.getChildWithName("SCENE_PARAMS"); spWrapper.isValid() && spWrapper.getNumChildren() > 0)
+                sceneParams[idx(si)] = spWrapper.getChild(0).createCopy();
+            else
+                sceneParams[idx(si)] = apvts.copyState();
             anySceneLoaded = true;
         }
         if (!anySceneLoaded)
@@ -1091,15 +1162,164 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
         if (!anySceneLoaded)
         {
             // Legacy state without scenes — snapshot the loaded sequencer into all 4
-            for (auto& sc : scenes) Scenes::capture(sc, sequencer);
+            for (int i = 0; i < Scenes::COUNT; ++i)
+            {
+                Scenes::capture(scenes[idx(i)], sequencer);
+                sceneParams[idx(i)] = apvts.copyState();
+            }
         }
         sequencer.activeScene.store(
             std::clamp(static_cast<int>(seq.getProperty("activeScene", 0)), 0, Scenes::COUNT - 1),
             std::memory_order_release);
+        sequencer.acidScale.store(
+            std::clamp(static_cast<int>(seq.getProperty("acidScale", 0)), 0, static_cast<int>(Sequencer::AcidScale::Count) - 1),
+            std::memory_order_relaxed);
+        sequencer.quantizeMode.store(
+            std::clamp(static_cast<int>(seq.getProperty("qntMode", 2)), 0, 2),
+            std::memory_order_relaxed);
+        if (seq.hasProperty("bpm"))
+        {
+            const float savedBpm = std::clamp(static_cast<float>(static_cast<double>(seq.getProperty("bpm", 160.0))), 40.0f, 240.0f);
+            currentBpm.store(savedBpm, std::memory_order_relaxed);
+        }
+        chaosillator.target.store(std::clamp(static_cast<int>(seq.getProperty("xyTarget", 0)), 0, Chaosillator::TargetCount - 1), std::memory_order_relaxed);
+        chaosillator.mode.store(std::clamp(static_cast<int>(seq.getProperty("xyMode", 0)), 0, Chaosillator::ModeCount - 1), std::memory_order_relaxed);
+        chaosillator.hold.store(static_cast<int>(seq.getProperty("xyHold", 0)) != 0, std::memory_order_relaxed);
+        chaosillator.padX.store(std::clamp(static_cast<float>(static_cast<double>(seq.getProperty("xyX", 0.5))), 0.0f, 1.0f), std::memory_order_relaxed);
+        chaosillator.padY.store(std::clamp(static_cast<float>(static_cast<double>(seq.getProperty("xyY", 0.5))), 0.0f, 1.0f), std::memory_order_relaxed);
+
+        // Restore Beat-Synced LFO Bank
+        if (auto lfoNode = seq.getChildWithName("LFO"); lfoNode.isValid())
+        {
+            for (int ch = 0; ch < BeatLfoBank::NUM_CH; ++ch)
+            {
+                auto& c = beatLfo.channels[BeatLfoBank::idx(ch)];
+                c.enabled.store(static_cast<int>(lfoNode.getProperty("en" + juce::String(ch), 0)) != 0, std::memory_order_relaxed);
+                c.rateIdx.store(std::clamp(static_cast<int>(lfoNode.getProperty("rt" + juce::String(ch), 6)), 0, BeatLfoBank::NUM_RATES - 1), std::memory_order_relaxed);
+                c.waveIdx.store(std::clamp(static_cast<int>(lfoNode.getProperty("wv" + juce::String(ch), 0)), 0, BeatLfoBank::NUM_WAVES - 1), std::memory_order_relaxed);
+                c.targetIdx.store(static_cast<int>(lfoNode.getProperty("tg" + juce::String(ch), 0)) & 1, std::memory_order_relaxed);
+                c.depth.store(std::clamp(static_cast<float>(static_cast<double>(lfoNode.getProperty("dp" + juce::String(ch), 0.35))), 0.0f, 0.50f), std::memory_order_relaxed);
+            }
+        }
+
+        // Restore Quick-Jam slots (reset to factory first, then overlay custom QSLOT children)
+        for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+        {
+            activeQuickSlot[idx(ch)] = -1;
+            for (int s = 0; s < ChannelPatternPresets::SLOTS_PER_CH; ++s)
+                quickSlots[idx(ch)][static_cast<size_t>(s)] = ChannelPatternPresets::factorySlot(ch, s);
+        }
+        for (int c = 0; c < seq.getNumChildren(); ++c)
+        {
+            const auto qsNode = seq.getChild(c);
+            if (!qsNode.hasType("QSLOT")) continue;
+            const int ch = static_cast<int>(qsNode.getProperty("ch", -1));
+            const int s  = static_cast<int>(qsNode.getProperty("slot", -1));
+            if (ch < 0 || ch >= Sequencer::NUM_CHANNELS || s < 0 || s >= ChannelPatternPresets::SLOTS_PER_CH)
+                continue;
+            auto& sl = quickSlots[idx(ch)][static_cast<size_t>(s)];
+            sl.pattern  = static_cast<uint64_t>(static_cast<juce::int64>(qsNode.getProperty("p", 0)));
+            sl.slide    = static_cast<uint64_t>(static_cast<juce::int64>(qsNode.getProperty("sld", 0)));
+            sl.accent   = static_cast<uint64_t>(static_cast<juce::int64>(qsNode.getProperty("acc", 0)));
+            sl.octUp    = static_cast<uint64_t>(static_cast<juce::int64>(qsNode.getProperty("oup", 0)));
+            sl.octDown  = static_cast<uint64_t>(static_cast<juce::int64>(qsNode.getProperty("odn", 0)));
+            sl.isCustom = true;
+            if (const auto velStr = qsNode.getProperty("vel").toString(); velStr.isNotEmpty())
+            {
+                juce::MemoryBlock vb;
+                vb.fromBase64Encoding(velStr);
+                if (vb.getSize() >= sl.vel.size())
+                    std::memcpy(sl.vel.data(), vb.getData(), sl.vel.size());
+            }
+            if (const auto bnoStr = qsNode.getProperty("bno").toString(); bnoStr.isNotEmpty())
+            {
+                juce::MemoryBlock nb;
+                nb.fromBase64Encoding(bnoStr);
+                if (nb.getSize() >= sl.notes.size())
+                    std::memcpy(sl.notes.data(), nb.getData(), sl.notes.size());
+            }
+        }
+
+        // Restore custom Sampler A/B WAV files if their paths exist on disk
+        if (const auto pathA = seq.getProperty("chaosCustomA").toString(); pathA.isNotEmpty())
+        {
+            juce::File f(pathA);
+            if (f.existsAsFile()) chaosBus.loadCustomFile(f);
+        }
+        if (const auto pathB = seq.getProperty("chaosCustomB").toString(); pathB.isNotEmpty())
+        {
+            juce::File f(pathB);
+            if (f.existsAsFile()) chaosBusB.loadCustomFile(f);
+        }
+
         sequencer.queuedScene.store(-1, std::memory_order_release);
         sequencer.fillStartBar.store(-1, std::memory_order_release);
         midiLearn.deserializeMappings(seq.getProperty("midiMappings", "").toString());
     }
+}
+
+juce::File OldSchoolBoxProcessor::exportMasterWav4Bars(double sampleRate)
+{
+    const double safeBpm = std::clamp(static_cast<double>(currentBpm.load(std::memory_order_relaxed)), 40.0, 240.0);
+    const double sr = (sampleRate >= 22050.0) ? sampleRate : getSampleRateSafe();
+    const int totalSamples = static_cast<int>(std::ceil((16.0 * 60.0 / safeBpm) * sr)); // 4 bars = 16 beats
+    constexpr int blockSize = 512;
+
+    juce::MemoryBlock stateBlob;
+    getStateInformation(stateBlob);
+
+    auto offline = std::make_unique<OldSchoolBoxProcessor>();
+    offline->setStateInformation(stateBlob.getData(), static_cast<int>(stateBlob.getSize()));
+    offline->prepareToPlay(sr, blockSize);
+    offline->currentBpm.store(static_cast<float>(safeBpm), std::memory_order_relaxed);
+    offline->internalPlay.store(true, std::memory_order_release);
+    if (auto* p = offline->apvts.getParameter(ParamId::AUTO_ENABLE)) p->setValueNotifyingHost(0.0f);
+    if (auto* p = offline->apvts.getParameter(ParamId::MIDI_OUT))    p->setValueNotifyingHost(0.0f);
+    if (spiralFx.isLatched() && !offline->spiralFx.isLatched())
+        offline->spiralFx.toggleLatch();
+
+    juce::AudioBuffer<float> outBuf(2, totalSamples);
+    outBuf.clear();
+
+    const int numCh = std::max(2, offline->getTotalNumOutputChannels());
+    juce::AudioBuffer<float> scratch(numCh, blockSize);
+    juce::MidiBuffer emptyMidi;
+
+    // 2-Pass seamless loop wrap-around: pass 0 warms Reverb/Delay/Comp/Spiral/LFO tails, pass 1 captures Main L/R
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        int pos = 0;
+        while (pos < totalSamples)
+        {
+            const int n = std::min(blockSize, totalSamples - pos);
+            scratch.setSize(numCh, n, false, false, true);
+            scratch.clear();
+            emptyMidi.clear();
+            offline->processBlock(scratch, emptyMidi);
+            if (pass == 1)
+            {
+                outBuf.copyFrom(0, pos, scratch, 0, 0, n);
+                outBuf.copyFrom(1, pos, scratch, 1, 0, n);
+            }
+            pos += n;
+        }
+    }
+
+    const auto outFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                             .getChildFile("OldSchoolBox_4bar_" + juce::String(static_cast<int>(std::round(safeBpm))) + "bpm.wav");
+    juce::TemporaryFile tmpOut(outFile);
+    juce::WavAudioFormat wav;
+    if (auto stream = std::unique_ptr<juce::OutputStream>(tmpOut.getFile().createOutputStream()))
+    {
+        const auto opts = juce::AudioFormatWriterOptions{}
+                              .withSampleRate(sr)
+                              .withNumChannels(2)
+                              .withBitsPerSample(24);
+        if (auto writer = wav.createWriterFor(stream, opts))
+            writer->writeFromAudioSampleBuffer(outBuf, 0, totalSamples);
+    }
+    tmpOut.overwriteTargetFileWithTemporary();
+    return outFile;
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

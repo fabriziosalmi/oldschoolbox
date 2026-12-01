@@ -154,6 +154,8 @@ private:
     int   masterPeakTicksL = 0, masterPeakTicksR = 0;
     double bootStartMs = 0.0;
     bool   bootDone    = false;
+    std::array<double, 4> tapTimesMs {};
+    int    tapCount    = 0;
 
     juce::Rectangle<int> patLenBoxRect() const;
     void layoutChaosControls();
@@ -179,6 +181,8 @@ public:
 
 private:
     OldSchoolBoxView view;
+    bool   prefsReady    = false;
+    double lastSavedZoom = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OldSchoolBoxEditor)
 };

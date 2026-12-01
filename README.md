@@ -25,12 +25,13 @@ Signal chain:
   --> Equal-power pan + Mono crossover (< 300 Hz / 150 Hz in TIGHT mode)
   --> Per-voice aux stereo buses (1..8) + Sum to Main stereo bus
   --> Master Drive ("Mackie 1202 Redline" 2x oversampled saturation)
-  --> Underground Chaos Sample Bus (8 procedural Tekno DNA banks + custom WAV/AIFF, kick-ducked)
-  --> Master Delay (stereo, BPM-synced or free, wet HPF @ 250 Hz, kick-ducked, DUB THROW)
+  --> Dual Underground Chaos Sample Bus A & B (8 procedural Tekno DNA banks + custom WAV/AIFF, kick-ducked)
+  --> SpiralFx (Jet Flanger + 3/16 gated dub delay + drive from Perc1/Perc2/Samplers)
+  --> Master Delay (stereo, BPM-synced or free, wet HPF @ 300 Hz, kick-ducked, DUB THROW)
   --> Master Reverb (Freeverb plate, wet HPF @ 250 Hz, kick-ducked)
   --> Master Glue Compressor
-  --> M/S Mono-Maker (Side HPF @ 120 Hz) + TIGHT 40 Hz low-cut
-  --> Bipolar DJ Isolator ("WASH" LP/HP) + Momentary KILL SUB (24 dB/oct HPF @ 150 Hz)
+  --> M/S Mono-Maker (LR4 Side HPF @ 120 Hz) + TIGHT 40 Hz low-cut
+  --> 3-Band DJ Isolator (LOW/MID/HIGH) + Bipolar WASH (LP/HP) + Momentary KILL SUB (24 dB/oct HPF @ 120 Hz)
   --> True-Peak Limiter (-0.3 dBTP ceiling)
   --> Output Analyzer (peak/RMS meter, phase-locked CRT scope, 8-band spectrum)
 ```
@@ -136,7 +137,7 @@ Muted or non-soloed channels still tick their sidechain envelopes to avoid state
 Hardware-modeled 303 emulation with the following techniques:
 
 - **HP resonance feedback**: 150 Hz high-pass in the filter feedback loop (nasal resonance character)
-- **2x oversampling** on the filter stage with `fastTanh` nonlinearity
+- **4x oversampling** with windowed-sinc FIR decimation on the oscillator and nonlinear ladder stage
 - **Component tolerance**: per-stage gain mismatch of 0.5%, seeded per instance
 - **Thermal drift**: slow LFO at 0.15 Hz modulating pitch by 2 cents
 - **Self-oscillation tuning**: feedback gain calibrated for clean sine at high resonance
@@ -239,9 +240,7 @@ keeps the image stable under heavy compression.
 
 ### Limiter
 
-Final-stage `fastTanh` soft limiter on the stereo output. Ensures the signal
-never exceeds 0 dBFS regardless of voice count, drive, reverb tail, or delay
-feedback accumulation.
+Peak-following True-Peak soft limiter (`MasterLimiter`) with 2x inter-sample peak estimation, soft knee, and `-0.3 dBTP` ceiling (`0.966` linear). Ensures the signal never exceeds the ceiling regardless of voice count, drive, reverb tail, or delay feedback accumulation.
 
 ### Output Analyzer
 

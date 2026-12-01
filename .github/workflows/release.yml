@@ -29,7 +29,7 @@ jobs:
         run: >
           cmake --build build --config Release -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_AU OldSchoolBox_Standalone
-          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
+          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe ref303_probe
 
       - name: Run Verification Probes
         run: |
@@ -41,6 +41,15 @@ jobs:
           ./build/hats_probe
           ./build/aa_probe
           ./build/master_output_probe
+          ./build/ref303_probe
+
+      - name: Validate Audio Unit (auval)
+        run: |
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          rm -rf "$HOME/Library/Audio/Plug-Ins/Components/OldSchoolBox.component"
+          cp -R build/OldSchoolBox_artefacts/Release/AU/OldSchoolBox.component "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -v aumu Osb0 Fblb
 
       - name: Package macOS Universal
         run: |
@@ -167,19 +176,19 @@ jobs:
         run: >
           cmake --build build -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_Standalone
-          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
+          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe ref303_probe
 
       - name: Run Verification Probes
         run: |
           xvfb-run -a ./build/state_probe
           xvfb-run -a ./build/toggle_click_probe
           xvfb-run -a ./build/live_timing_probe
-          ./build/live_timing_probe
           ./build/acid303_probe
           ./build/kick_probe
           ./build/hats_probe
           ./build/aa_probe
           ./build/master_output_probe
+          ./build/ref303_probe
 
       - name: Package Linux ${{ matrix.arch }}
         run: |
