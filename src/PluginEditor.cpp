@@ -40,6 +40,7 @@ public:
             { "QWERTY 1-8 / Space / F",   "Quantized Mute 1-8 / Play / Fill" },
             { "QWERTY Q-R / C / K / V",   "Scenes A-D / Chaos / Kill Sub / Revert" },
             { "QWERTY T (Standalone)",    "Tap Tempo (4-tap rolling average)" },
+            { "QWERTY [ / ]",             "Rotate selected channel pattern Left / Right" },
             { "Drag WAV> / MID>",         "Drop 4-bar audio/MIDI straight into DAW" },
             { "WAV> / MIDI (Right-click)","Export 8 WAV Stems / Controller CC Presets" },
             { "Cmd+Z / Shift+Cmd+Z",      "Undo / Redo sequencer edits" },
@@ -1050,7 +1051,7 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
         const int barIdx = std::clamp((e.x - pBox.getX()) / std::max(1, segW), 0, 3);
         const int ch = stepGrid.getSelectedChannel();
         processorRef.sequencerUndo.push(processorRef.sequencer);
-        processorRef.sequencer.setPatternLength(ch, (barIdx + 1) * 16);
+        processorRef.sequencer.expandPatternLength(ch, (barIdx + 1) * 16);
         stepGrid.repaint();
         repaint(pBox.expanded(4));
         return;
@@ -1168,6 +1169,14 @@ bool OldSchoolBoxView::keyPressed(const juce::KeyPress& key)
     {
         const bool cur = processorRef.killSubHeld.load(std::memory_order_acquire);
         processorRef.killSubHeld.store(!cur, std::memory_order_release);
+        return true;
+    }
+    if (code == '[' || code == ']')
+    {
+        const int ch = stepGrid.getSelectedChannel();
+        processorRef.sequencerUndo.push(processorRef.sequencer);
+        processorRef.sequencer.rotateChannel(ch, code == ']' ? 1 : -1);
+        stepGrid.repaint();
         return true;
     }
     if (code == 't' || code == 'T')
@@ -1520,6 +1529,16 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             g.drawText("0",   825, modY + 36, 18, 10, juce::Justification::centredLeft);
             g.drawText("-6",  825, modY + 74, 18, 10, juce::Justification::centredLeft);
             g.drawText("-18", 825, modY + 112, 22, 10, juce::Justification::centredLeft);
+
+            // Short-Term LUFS club loudness readout (ITU-R BS.1770)
+            const float lufs = processorRef.analyzer.getShortTermLufs();
+            const juce::String lufsTxt = (lufs <= -59.5f) ? "-inf LU" : (juce::String(lufs, 1) + " LU");
+            const auto lufsCol = (lufs > -6.0f) ? SpaceColours::neonRed
+                               : (lufs > -9.5f) ? SpaceColours::themed(SpaceColours::neonYellow)
+                                                : SpaceColours::themed(SpaceColours::neonGreen);
+            g.setFont(SpaceArt::monoFont(7.0f, true));
+            g.setColour(lufs <= -59.5f ? SpaceColours::txtDim() : lufsCol);
+            g.drawText(lufsTxt, 782, modY + modH - 13, 62, 11, juce::Justification::centred);
         }
 
         SpaceArt::drawTorxScrew(g, 11.0f, h - 10.0f, 3.6f);

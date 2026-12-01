@@ -115,6 +115,8 @@ int main()
     const auto lowTuneAudio = render({ 42.0f, 0.55f, 0.48f, 0.65f, 0.40f, 0.70f });
     const auto highTuneAudio = render({ 96.0f, 0.55f, 0.48f, 0.65f, 0.40f, 0.70f });
     const auto retriggerAudio = renderRetrigger({ 56.0f, 0.52f, 0.60f, 0.80f, 0.55f, 0.65f });
+    const auto rumbleAudio = render({ 56.0f, 0.45f, 0.45f, 0.75f, 0.45f, 0.55f, 0.80f });
+    const auto dryRumbleRef = render({ 56.0f, 0.45f, 0.45f, 0.75f, 0.45f, 0.55f, 0.00f });
 
     const auto base = analyse(baseAudio);
     const auto lowPunch = analyse(lowPunchAudio);
@@ -127,6 +129,8 @@ int main()
     const auto lowTune = analyse(lowTuneAudio);
     const auto highTune = analyse(highTuneAudio);
     const auto retrigger = analyse(retriggerAudio);
+    const auto rumble = analyse(rumbleAudio);
+    const auto dryRumble = analyse(dryRumbleRef);
 
     std::printf("base peak=%.6f rms=%.6f early=%.6f body=%.6f tail=%.6f zc=%d mean=%.8f\n",
                 base.peak, base.rms, base.earlyRms, base.bodyRms, base.tailRms, base.zeroCrossings, base.mean);
@@ -152,6 +156,10 @@ int main()
     ok &= check(longKick.tailRms > base.tailRms * 1.25, "decay extends tail");
     ok &= check(highTune.zeroCrossings > lowTune.zeroCrossings * 1.25, "tune changes pitch");
     ok &= check(retrigger.peak < 0.985f && std::abs(retrigger.mean) < 0.012, "retrigger stable");
+    std::printf("rumble tail=%.6f (dry=%.6f) peak=%.6f mean=%.8f\n",
+                rumble.tailRms, dryRumble.tailRms, rumble.peak, rumble.mean);
+    ok &= check(rumble.finite && rumble.peak < 0.985f && std::abs(rumble.mean) < 0.012, "rumble bounded + dc safe");
+    ok &= check(rumble.tailRms > dryRumble.tailRms * 1.15, "rumble lifts sub tail");
 
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

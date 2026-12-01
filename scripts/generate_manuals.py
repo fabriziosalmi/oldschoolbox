@@ -213,6 +213,12 @@ def extract_factory_presets() -> list[str]:
     return re.findall(r'^\s*"([A-Za-z0-9 ]+)",\s*$', txt, re.M)
 
 
+def extract_release_date() -> str:
+    txt = read_text("CHANGELOG.md")
+    m = re.search(r"##\s+\[[0-9.]+\]\s*-\s*([0-9]{4}-[0-9]{2}-[0-9]{2})", txt)
+    return m.group(1) if m else "2026-12-01"
+
+
 def extract_acid_scales() -> list[tuple[str, list[int]]]:
     txt = read_text("src/Sequencer.h")
     names = re.findall(r'case\s+\d+:\s*return\s+"([^"]+)";', txt)
@@ -279,7 +285,7 @@ def build_manual(lang: str, data: dict) -> str:
     themes = data["themes"]
     fpresets = data["factory_presets"]
     scales = data["scales"]
-    today = datetime.date.today().isoformat()
+    today = extract_release_date()
 
     is_en = lang == "en"
     param_count = len(params)
@@ -531,6 +537,7 @@ Open **`INIT`** to save or load complete `.osb` snapshots (including APVTS knobs
 | `C` | Toggle Sampler A (`CHAOS`) |
 | `K` | Toggle `KILL SUB` |
 | `T` | Tap Tempo (4-tap rolling average, Standalone / host stopped) |
+| `[` / `]` | Rotate selected channel pattern Left / Right by 1 step |
 | `Up / Down` | Selected channel volume +/-2% (`Shift`: +/-8%) |
 | `Tab` / `Esc` | Open / close `PRO HUD` overlay |
 | `Cmd/Ctrl + Z` | Undo sequencer edit (`Shift + Cmd/Ctrl + Z`: Redo) |
@@ -774,6 +781,7 @@ Apri **`INIT`** per salvare/caricare snapshot completi `.osb` (parametri APVTS, 
 | `C` | Attiva / disattiva Sampler A (`CHAOS`) |
 | `K` | Toggle `KILL SUB` |
 | `T` | Tap Tempo (media mobile 4 tap, Standalone / host fermo) |
+| `[` / `]` | Ruota il pattern del canale selezionato a Sinistra / Destra di 1 step |
 | `Su / Giu` | Volume canale selezionato +/-2% (`Shift`: +/-8%) |
 | `Tab` / `Esc` | Apri / chiudi overlay `PRO HUD` |
 | `Cmd/Ctrl + Z` | Undo sequencer (`Shift + Cmd/Ctrl + Z`: Redo) |

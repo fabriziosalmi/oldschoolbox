@@ -100,7 +100,8 @@ void VoiceBank::trigger(int ch, float vel)
         case OsbBus::KICK:
             kick.setParams({ modded(0, 0, ParamId::KICK_TUNE), modded(0, 1, ParamId::KICK_DECAY) * tightDec,
                              raw(ParamId::KICK_PUNCH), raw(ParamId::KICK_PITCHENV),
-                             raw(ParamId::KICK_DRIVE), raw(ParamId::KICK_SUB) });
+                             raw(ParamId::KICK_DRIVE), raw(ParamId::KICK_SUB),
+                             raw(ParamId::KICK_RUMBLE) });
             kick.trigger(vel);
 
             // Trigger sidechain duckers for both bass channels

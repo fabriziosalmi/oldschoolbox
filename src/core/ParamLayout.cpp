@@ -33,13 +33,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
             juce::String(OsbBus::NAMES[ch]) + " Pan",
             juce::NormalisableRange<float>(0.f, 1.f), 0.5f));
 
-    // ── Kick (6 params) ──
+    // ── Kick (7 params) ──
     addF(ParamId::KICK_TUNE,     "Kick Tune",     40.f,  120.f, 0.1f,   60.f);
     addF(ParamId::KICK_DECAY,    "Kick Decay",    0.05f, 0.80f, 0.001f, 0.45f);
     addF(ParamId::KICK_PUNCH,    "Kick Punch",    0.f,   1.f,   0.01f,  0.40f);
     addF(ParamId::KICK_PITCHENV, "Kick PitchEnv", 0.f,   1.f,   0.01f,  0.80f);
     addF(ParamId::KICK_DRIVE,    "Kick Drive",    0.f,   1.f,   0.01f,  0.30f);
     addF(ParamId::KICK_SUB,      "Kick Sub",      0.f,   1.f,   0.01f,  0.50f);
+    addF(ParamId::KICK_RUMBLE,   "Kick Rumble",   0.f,   1.f,   0.01f,  0.00f);
 
     // ── Snare ──
     addF(ParamId::SNARE_TUNE,  "Snare Tune",  100.f, 400.f, 1.f,    185.f);

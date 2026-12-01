@@ -153,7 +153,7 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
             if (mods.isShiftDown())      next = std::max(1, cur - 1);
             else if (mods.isAltDown())   next = std::min(Sequencer::MAX_STEPS, cur + 1);
             else                         next = (cur >= 64) ? 16 : ((cur / 16) + 1) * 16;
-            sequencer.setPatternLength(ch, next);
+            sequencer.expandPatternLength(ch, next);
             const int maxPage = std::max(0, (next - 1) / VISIBLE_STEPS);
             viewPage[idx(ch)] = std::min(viewPage[idx(ch)], maxPage);
             updateLenButton(ch);
@@ -252,6 +252,7 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     channelParams[0].add(apvts, ParamId::KICK_DRIVE,    "DRIVE", *this, SpaceColours::channelColor(0), midiLearnRef, "KICK");
     channelParams[0].add(apvts, ParamId::KICK_PITCHENV, "P-ENV", *this, SpaceColours::channelColor(0), midiLearnRef, "KICK");
     channelParams[0].add(apvts, ParamId::KICK_SUB,      "SUB",   *this, SpaceColours::channelColor(0), midiLearnRef, "KICK");
+    channelParams[0].add(apvts, ParamId::KICK_RUMBLE,   "RMBL",  *this, SpaceColours::channelColor(0), midiLearnRef, "KICK");
 
     channelParams[1].add(apvts, ParamId::SNARE_TUNE,  "TUNE",  *this, SpaceColours::channelColor(1), midiLearnRef, "SNARE");
     channelParams[1].add(apvts, ParamId::SNARE_DECAY, "DECAY", *this, SpaceColours::channelColor(1), midiLearnRef, "SNARE");
@@ -913,11 +914,12 @@ void StepGrid::resized()
             // FACE B (SETUP + LOCAL LFO): secondary voice knobs + PAN on left, LFO card on right
             const int ky = sr.getY() + 46;
             const int sz = 48;
-            if (ch == 0) // KICK: PTCHE, SUB, PAN
+            if (ch == 0) // KICK: PTCHE, SUB, RMBL, PAN
             {
-                DjKnob* ks[3] = { channelParams[0].entries[4].knob.get(), channelParams[0].entries[5].knob.get(), panKnobs[0].get() };
-                for (int i = 0; i < 3; ++i)
-                    if (ks[i]) { ks[i]->setBounds(knobAreaX + 8 + i * 68, ky, sz, sz); ks[i]->setVisible(true); }
+                DjKnob* ks[4] = { channelParams[0].entries[4].knob.get(), channelParams[0].entries[5].knob.get(),
+                                  channelParams[0].entries[6].knob.get(), panKnobs[0].get() };
+                for (int i = 0; i < 4; ++i)
+                    if (ks[i]) { ks[i]->setBounds(knobAreaX + 4 + i * 52, ky + 2, 44, 44); ks[i]->setVisible(true); }
             }
             else if (ch == 6 || ch == 7) // BASS 1/2: ACCENT, SC, PAN
             {
@@ -1308,7 +1310,7 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
                     g.drawText(lbl, lblR, juce::Justification::centred);
                 }
             };
-            if (ch == 0) { drawSetupLbl(channelParams[0].entries[4].knob.get(), "PTCHE"); drawSetupLbl(channelParams[0].entries[5].knob.get(), "SUB"); drawSetupLbl(panKnobs[0].get(), "PAN"); }
+            if (ch == 0) { drawSetupLbl(channelParams[0].entries[4].knob.get(), "PTCHE"); drawSetupLbl(channelParams[0].entries[5].knob.get(), "SUB"); drawSetupLbl(channelParams[0].entries[6].knob.get(), "RMBL"); drawSetupLbl(panKnobs[0].get(), "PAN"); }
             else if (ch == 6 || ch == 7) { drawSetupLbl(channelParams[idx(ch)].entries[4].knob.get(), "ACCENT"); drawSetupLbl(channelParams[idx(ch)].entries[5].knob.get(), "SC"); drawSetupLbl(panKnobs[idx(ch)].get(), "PAN"); }
             else if (ch != 2) { drawSetupLbl(panKnobs[idx(ch)].get(), "PAN"); }
 
