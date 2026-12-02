@@ -11,6 +11,7 @@
 #include "../core/ChaosSampleBus.h"
 #include "../core/Chaosillator.h"
 #include "../core/BeatLfo.h"
+#include "../core/ChannelInsertFx.h"
 #include "../core/ChannelPatternPresets.h"
 #include "ParamPanel.h"
 #include "DjKnob.h"
@@ -34,7 +35,8 @@ public:
              BeatLfoBank& lfoBank,
              QuickSlotBank& quickSlotsRef,
              std::array<int, Sequencer::NUM_CHANNELS>& activeQuickSlotRef,
-             MidiLearnManager* midiLearn = nullptr);
+             MidiLearnManager* midiLearn = nullptr,
+             ChannelInsertFx* channelFx = nullptr);
     ~StepGrid() override;
 
     void triggerMuteToggle(int ch);
@@ -174,13 +176,16 @@ private:
     void rebuildStaticBackdrop();
 
     // Drag interaction state
-    enum class DragMode { None, PaintOn, PaintOff, Velocity, Probability, MicroTiming, BassNote, BpmDrag };
+    enum class DragMode { None, PaintOn, PaintOff, Velocity, Probability, MicroTiming, BassNote, BpmDrag, SmplPaintOn, SmplPaintOff };
     DragMode dragMode     = DragMode::None;
     int      dragCh       = -1;
     int      dragStep     = -1;
     int      dragStartY   = 0;
     int      dragStartVal = 0;
     float    dragStartBpm = 155.0f;
+    ChannelInsertFx* channelFxPtr = nullptr;
+    std::array<juce::TextButton, NUM_CH> fx1Buttons;
+    std::array<juce::TextButton, NUM_CH> fx2Buttons;
 
     // Standalone Tap Tempo + momentary BPM Nudge (±1.5%)
     std::atomic<float>* bpmNudgePtr = nullptr;

@@ -1112,6 +1112,112 @@ public:
             return;
         }
 
+        // Per-Channel Strip Header Insert FX Icon Buttons ("chFx_<ch>_<slot>", 18x18 px, icon-only)
+        if (btn.getComponentID().startsWith("chFx_"))
+        {
+            const auto cid = btn.getComponentID();
+            const int ch   = cid.substring(5, 6).getIntValue();
+            const int slot = cid.substring(7, 8).getIntValue();
+            const bool isOn = btn.getToggleState();
+            const auto accent = SpaceColours::themed(SpaceColours::channelColor(std::clamp(ch, 0, 7)));
+            const auto col = isOn ? accent.brighter(0.25f) : (hover ? SpaceColours::txtBright() : SpaceColours::txtDim().brighter(0.15f));
+
+            if (isOn)
+            {
+                g.setColour(accent.withAlpha(0.24f));
+                g.fillRoundedRectangle(b.reduced(0.5f), 2.5f);
+                g.setColour(accent.withAlpha(0.85f));
+                g.drawRoundedRectangle(b.reduced(0.5f), 2.5f, 1.0f);
+            }
+
+            g.setColour(col);
+            const float mx = b.getCentreX();
+            const float my = b.getCentreY();
+            juce::Path p;
+
+            auto drawDistClip = [&]() {
+                // Hard-clipped waveform icon (Kick Over-Clip / Bass RAT Drive)
+                p.startNewSubPath(mx - 5.2f, my + 3.2f);
+                p.lineTo(mx - 3.2f, my - 3.2f);
+                p.lineTo(mx - 0.5f, my - 3.2f);
+                p.lineTo(mx + 0.5f, my + 3.2f);
+                p.lineTo(mx + 3.2f, my + 3.2f);
+                p.lineTo(mx + 5.2f, my - 3.2f);
+                g.strokePath(p, juce::PathStrokeType(1.35f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+            };
+            auto drawHpfCurve = [&]() {
+                // High-pass filter slope icon (Kick 180 Hz / Bass 135 Hz)
+                p.startNewSubPath(mx - 5.0f, my + 3.5f);
+                p.lineTo(mx - 1.2f, my - 2.6f);
+                p.lineTo(mx + 5.0f, my - 2.6f);
+                g.strokePath(p, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            };
+            auto drawPlate = [&]() {
+                // Expanding reverb arcs (Snare Dub Room/Plate)
+                for (int k = 0; k < 3; ++k)
+                {
+                    const float rx = mx - 4.0f + static_cast<float>(k) * 3.0f;
+                    const float rh = 2.2f + static_cast<float>(k) * 1.4f;
+                    g.drawLine(rx, my - rh, rx, my + rh, 1.35f);
+                }
+            };
+            auto drawCrush = [&]() {
+                // Stepped staircase bit-crush icon (Snare SP-1200 Crunch)
+                p.startNewSubPath(mx - 5.0f, my + 3.2f);
+                p.lineTo(mx - 2.2f, my + 3.2f);
+                p.lineTo(mx - 2.2f, my);
+                p.lineTo(mx + 1.0f, my);
+                p.lineTo(mx + 1.0f, my - 3.2f);
+                p.lineTo(mx + 5.0f, my - 3.2f);
+                g.strokePath(p, juce::PathStrokeType(1.35f));
+            };
+            auto drawAutoPan = [&]() {
+                // L <-> R opposing arrows (Hats Stereo Auto-Pan)
+                g.drawLine(mx - 4.6f, my, mx + 4.6f, my, 1.2f);
+                p.startNewSubPath(mx - 2.2f, my - 2.5f); p.lineTo(mx - 4.8f, my); p.lineTo(mx - 2.2f, my + 2.5f);
+                p.startNewSubPath(mx + 2.2f, my - 2.5f); p.lineTo(mx + 4.8f, my); p.lineTo(mx + 2.2f, my + 2.5f);
+                g.strokePath(p, juce::PathStrokeType(1.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            };
+            auto drawPhaser = [&]() {
+                // Notch/phase sweep icon (Hats Metallic Phaser)
+                p.startNewSubPath(mx - 5.0f, my - 1.5f);
+                p.quadraticTo(mx - 1.5f, my - 2.5f, mx, my + 3.2f);
+                p.quadraticTo(mx + 1.5f, my - 2.5f, mx + 5.0f, my - 1.5f);
+                g.strokePath(p, juce::PathStrokeType(1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            };
+            auto drawDelayEcho = [&]() {
+                // 3 decaying vertical echo impulses (Tom 3/16 Delay & Perc1/2 2/3 Delay)
+                g.drawLine(mx - 4.2f, my - 3.8f, mx - 4.2f, my + 3.8f, 1.6f);
+                g.drawLine(mx - 0.2f, my - 2.5f, mx - 0.2f, my + 3.8f, 1.4f);
+                g.drawLine(mx + 3.8f, my - 1.0f, mx + 3.8f, my + 3.8f, 1.2f);
+            };
+            auto drawTapeDrive = [&]() {
+                // Smooth S-curve analog tape drive (Tom Drive)
+                p.startNewSubPath(mx - 4.8f, my + 3.2f);
+                p.cubicTo(mx - 1.2f, my + 3.2f, mx + 1.2f, my - 3.2f, mx + 4.8f, my - 3.2f);
+                g.strokePath(p, juce::PathStrokeType(1.45f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            };
+            auto drawFlanger = [&]() {
+                // Dual phase-shifted sine waves (Perc1/2 Jet Flanger)
+                p.startNewSubPath(mx - 5.0f, my + 0.5f);
+                p.cubicTo(mx - 2.5f, my - 4.2f, mx + 0.5f, my + 4.2f, mx + 3.2f, my - 0.5f);
+                g.strokePath(p, juce::PathStrokeType(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                juce::Path p2;
+                p2.startNewSubPath(mx - 3.2f, my + 1.5f);
+                p2.cubicTo(mx - 0.5f, my - 3.2f, mx + 2.5f, my + 4.5f, mx + 5.0f, my + 0.2f);
+                g.setColour(col.withAlpha(0.60f));
+                g.strokePath(p2, juce::PathStrokeType(1.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            };
+
+            if (ch == 0)      { if (slot == 0) drawDistClip();  else drawHpfCurve();  }
+            else if (ch == 1) { if (slot == 0) drawPlate();     else drawCrush();     }
+            else if (ch == 2) { if (slot == 0) drawAutoPan();   else drawPhaser();    }
+            else if (ch == 3) { if (slot == 0) drawDelayEcho(); else drawTapeDrive(); }
+            else if (ch == 4 || ch == 5) { if (slot == 0) drawFlanger(); else drawDelayEcho(); }
+            else              { if (slot == 0) drawDistClip();  else drawHpfCurve();  }
+            return;
+        }
+
         // Theme Switcher -> [◐ THEME]
         if (btn.getComponentID() == "themeBtn")
         {

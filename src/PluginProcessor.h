@@ -19,6 +19,7 @@
 #include "core/BeatLfo.h"
 #include "core/BandIsolator.h"
 #include "core/Chaosillator.h"
+#include "core/ChannelInsertFx.h"
 #include "core/MidiLearn.h"
 #include "core/ChannelPatternPresets.h"
 #include "Sequencer.h"
@@ -72,6 +73,9 @@ public:
 
     // 1-click MIDI CC Learn manager
     MidiLearnManager midiLearn;
+
+    // Per-channel 8x2 toggleable insert FX (header icon buttons before LFO)
+    ChannelInsertFx  channelFx;
 
     // Live Standalone DJ BPM pitch-bend nudge (-6.0% .. +6.0%, momentary spring-back to 0)
     std::atomic<float> bpmNudgePercent { 0.0f };

@@ -65,7 +65,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     : processorRef(p),
       stepGrid(p.sequencer, p.voiceBank, p.apvts, p.currentBpm, p.internalPlay, p.hostPlaying,
                p.visualState, p.analyzer, p.sequencerUndo, p.chaosBus, p.chaosBusB, p.chaosillator, p.beatLfo,
-               p.quickSlots, p.activeQuickSlot, &p.midiLearn),
+               p.quickSlots, p.activeQuickSlot, &p.midiLearn, &p.channelFx),
       proHudOverlay(p.sequencer, p.sequencerUndo, p.chaosBus, p.chaosBusB, p.chaosillator, p.apvts)
 {
     setLookAndFeel(&spaceLnf);
@@ -614,10 +614,10 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                 if (r == 0) return;
                 if (r == 1)
                 {
-                    if (auto* p = processorRef.apvts.getParameter(ParamId::MIDI_OUT))
+                    if (auto* mp = processorRef.apvts.getParameter(ParamId::MIDI_OUT))
                     {
-                        const bool cur = p->getValue() > 0.5f;
-                        p->setValueNotifyingHost(cur ? 0.0f : 1.0f);
+                        const bool cur = mp->getValue() > 0.5f;
+                        mp->setValueNotifyingHost(cur ? 0.0f : 1.0f);
                     }
                 }
                 else if (r >= 101 && r <= 104)

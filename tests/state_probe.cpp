@@ -1010,6 +1010,55 @@ int main(int argc, char** argv)
                         std::printf("PASS: State XML zero-bloat (10 cycles: %zu B -> %zu B, no nested SEQ)\n",
                                     firstSize, lastSize);
                     }
+
+                    // 24. 8x2 ChannelInsertFx + 4x16 Pad Sequencer (audio + XML persistence)
+                    {
+                        auto pFx = std::make_unique<OldSchoolBoxProcessor>();
+                        pFx->prepareToPlay(44100.0, 256);
+                        pFx->channelFx.setEnabled(0, 0, true); // Kick Over-Clip
+                        pFx->channelFx.setEnabled(4, 0, true); // Perc1 Flanger
+                        pFx->channelFx.setEnabled(4, 1, true); // Perc1 2/3 Delay
+                        pFx->channelFx.setEnabled(6, 0, true); // Bass1 RAT Drive
+                        pFx->channelFx.setEnabled(6, 1, true); // Bass1 HPF 135 Hz
+                        pFx->chaosBus.applyEuclideanToPad(0, 4, 0);
+                        pFx->chaosBusB.setPadStep(2, 8, true);
+
+                        // Process audio with all selected insert FX + pad sequencer active (AUTO OFF!)
+                        pFx->internalPlay.store(true);
+                        juce::AudioBuffer<float> buf(2, 256);
+                        juce::MidiBuffer midi;
+                        float fxPeak = 0.0f;
+                        bool allFin = true;
+                        for (int b = 0; b < 40; ++b)
+                        {
+                            buf.clear(); midi.clear();
+                            pFx->processBlock(buf, midi);
+                            for (int i = 0; i < 256; ++i)
+                            {
+                                const float l = buf.getSample(0, i);
+                                const float r = buf.getSample(1, i);
+                                allFin = allFin && std::isfinite(l) && std::isfinite(r);
+                                fxPeak = std::max(fxPeak, std::max(std::abs(l), std::abs(r)));
+                            }
+                        }
+                        CHECK(allFin && fxPeak > 0.05f);
+
+                        // XML round-trip for chFx1/chFx2 + pad seqPatterns
+                        juce::MemoryBlock fxBlob;
+                        pFx->getStateInformation(fxBlob);
+                        auto pFx2 = std::make_unique<OldSchoolBoxProcessor>();
+                        pFx2->prepareToPlay(44100.0, 256);
+                        pFx2->setStateInformation(fxBlob.getData(), static_cast<int>(fxBlob.getSize()));
+                        CHECK(pFx2->channelFx.isEnabled(0, 0));
+                        CHECK(pFx2->channelFx.isEnabled(4, 0));
+                        CHECK(pFx2->channelFx.isEnabled(4, 1));
+                        CHECK(pFx2->channelFx.isEnabled(6, 0));
+                        CHECK(pFx2->channelFx.isEnabled(6, 1));
+                        CHECK(!pFx2->channelFx.isEnabled(1, 0));
+                        CHECK(pFx2->chaosBus.getPadPattern(0) == pFx->chaosBus.getPadPattern(0));
+                        CHECK(pFx2->chaosBusB.getPadStep(2, 8));
+                        std::printf("PASS: 8x2 ChannelInsertFx + 4x16 Pad Sequencer (peak=%.3f, XML round-trip)\n", fxPeak);
+                    }
                 }
             }
         }

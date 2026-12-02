@@ -45,6 +45,7 @@ public:
         std::atomic<float> pitchSemis   { 0.0f };  // -12..+12 semitones
         std::atomic<float> pan          { 0.5f };  // 0=L, 0.5=C, 1=R
         std::atomic<float> sliceStart   { 0.0f };  // 0..0.95
+        std::atomic<uint16_t> seqPattern { 0u };   // 16-step per-pad sequencer bitmask
         std::atomic<bool>  triggerReq   { false }; // UI -> Audio immediate fire
         std::atomic<bool>  stopReq      { false }; // UI -> Audio immediate stop (declicked)
         std::atomic<bool>  queuedTrigger { false }; // UI -> Audio quantized QNT play/stop
@@ -279,6 +280,65 @@ public:
                     triggerPadAudio(pad);
                 }
             }
+        }
+    }
+
+    // 16-Step Pad Sequencer API (UI + Audio + XML)
+    uint16_t getPadPattern(int padIdx) const noexcept
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return 0u;
+        return pads[static_cast<size_t>(padIdx)].seqPattern.load(std::memory_order_relaxed);
+    }
+
+    void setPadPattern(int padIdx, uint16_t mask) noexcept
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        pads[static_cast<size_t>(padIdx)].seqPattern.store(mask, std::memory_order_release);
+    }
+
+    bool getPadStep(int padIdx, int step) const noexcept
+    {
+        return ((getPadPattern(padIdx) >> (step & 15)) & 1u) != 0u;
+    }
+
+    void setPadStep(int padIdx, int step, bool on) noexcept
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        const uint16_t bit = static_cast<uint16_t>(1u << (step & 15));
+        auto& atom = pads[static_cast<size_t>(padIdx)].seqPattern;
+        uint16_t cur = atom.load(std::memory_order_relaxed);
+        const uint16_t next = on ? static_cast<uint16_t>(cur | bit) : static_cast<uint16_t>(cur & ~bit);
+        atom.store(next, std::memory_order_release);
+    }
+
+    void togglePadStep(int padIdx, int step) noexcept
+    {
+        setPadStep(padIdx, step, !getPadStep(padIdx, step));
+    }
+
+    void clearPadPattern(int padIdx) noexcept
+    {
+        setPadPattern(padIdx, 0u);
+    }
+
+    void applyEuclideanToPad(int padIdx, int hits, int rot = 0) noexcept
+    {
+        const uint64_t m = Euclidean::generate(std::clamp(hits, 0, 16), 16, rot);
+        setPadPattern(padIdx, static_cast<uint16_t>(m & 0xFFFFu));
+    }
+
+    // Audio thread: sample-accurate 16th-note trigger for the 4-pad sequencer (runs even when AUTO is OFF!)
+    void onPadSeqStep(int stepInBar) noexcept
+    {
+        const int s = stepInBar & 15;
+        lastStepIdx.store(s, std::memory_order_relaxed);
+        for (int p = 0; p < NUM_PADS; ++p)
+        {
+            auto& pad = pads[static_cast<size_t>(p)];
+            if (pad.muted.load(std::memory_order_relaxed)) continue;
+            const uint16_t pat = pad.seqPattern.load(std::memory_order_relaxed);
+            if (((pat >> s) & 1u) != 0u)
+                triggerPadAudio(pad);
         }
     }
 
