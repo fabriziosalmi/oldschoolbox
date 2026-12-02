@@ -244,6 +244,12 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                             intPlay, internalPpq, activeBpm, currentSampleRate, buffer.getNumSamples(),
                             &subBlockEvents, &quickSlots, applySceneAudioCb, this);
 
+    if (sequencer.qntBoundaryPulse.exchange(false, std::memory_order_acq_rel))
+    {
+        chaosBus.consumeQuantizedPads();
+        chaosBusB.consumeQuantizedPads();
+    }
+
     // Ensure incoming MIDI events are sorted even when sequencer transport is stopped
     subBlockEvents.sortByOffset();
 
@@ -980,6 +986,8 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
             node.setProperty("rv" + ps, pad.reverse.load(std::memory_order_relaxed) ? 1 : 0, nullptr);
             node.setProperty("mt" + ps, pad.muted.load(std::memory_order_relaxed) ? 1 : 0, nullptr);
             node.setProperty("gn" + ps, static_cast<double>(pad.gain.load(std::memory_order_relaxed)), nullptr);
+            node.setProperty("pt" + ps, static_cast<double>(pad.pitchSemis.load(std::memory_order_relaxed)), nullptr);
+            node.setProperty("pn" + ps, static_cast<double>(pad.pan.load(std::memory_order_relaxed)), nullptr);
             node.setProperty("sl" + ps, static_cast<double>(pad.sliceStart.load(std::memory_order_relaxed)), nullptr);
             if (pad.customFilePath.isNotEmpty())
                 node.setProperty("wav" + ps, pad.customFilePath, nullptr);
@@ -1312,6 +1320,10 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
                 pad.muted.store(static_cast<int>(node.getProperty("mt" + ps, 0)) != 0, std::memory_order_release);
                 pad.gain.store(std::clamp(static_cast<float>(static_cast<double>(node.getProperty("gn" + ps, 0.92))), 0.0f, 1.2f),
                                std::memory_order_release);
+                pad.pitchSemis.store(std::clamp(static_cast<float>(static_cast<double>(node.getProperty("pt" + ps, 0.0))), -12.0f, 12.0f),
+                                     std::memory_order_release);
+                pad.pan.store(std::clamp(static_cast<float>(static_cast<double>(node.getProperty("pn" + ps, 0.5))), 0.0f, 1.0f),
+                              std::memory_order_release);
                 pad.sliceStart.store(std::clamp(static_cast<float>(static_cast<double>(node.getProperty("sl" + ps, 0.0))), 0.0f, 0.95f),
                                      std::memory_order_release);
                 if (const auto wav = node.getProperty("wav" + ps).toString(); wav.isNotEmpty())

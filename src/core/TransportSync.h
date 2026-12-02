@@ -190,6 +190,7 @@ struct TransportSync
 
         if (qntTrigger)
         {
+            seq.qntBoundaryPulse.store(true, std::memory_order_release);
             // Quantized MUTE toggles (zero mid-kick cuts!)
             const uint8_t mMask = seq.queuedMuteMask.exchange(0, std::memory_order_acq_rel);
             if (mMask != 0)

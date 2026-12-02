@@ -966,7 +966,9 @@ int main(int argc, char** argv)
                     pSmp->processBlock(buf, midi);
                     CHECK(!pSmp->chaosBus.isPadPlaying(2));
 
-                    // State XML round-trip for 4-pad banks A & B
+                    // State XML round-trip for 4-pad banks A & B (including pitch & pan)
+                    pSmp->chaosBus.adjustPadPitch(2, 7.0f);
+                    pSmp->chaosBus.pads[2].pan.store(0.25f);
                     pSmp->chaosBusB.setPadBank(3, 1);
                     pSmp->chaosBusB.togglePadLoop(3);
                     juce::MemoryBlock stateMem;
@@ -978,9 +980,11 @@ int main(int argc, char** argv)
                     CHECK(pSmp2->chaosBus.pads[2].bankIdx.load() == 5);
                     CHECK(pSmp2->chaosBus.pads[2].loopEnabled.load());
                     CHECK(pSmp2->chaosBus.pads[2].reverse.load());
+                    CHECK(std::abs(pSmp2->chaosBus.pads[2].pitchSemis.load() - 7.0f) < 0.01f);
+                    CHECK(std::abs(pSmp2->chaosBus.pads[2].pan.load() - 0.25f) < 0.01f);
                     CHECK(pSmp2->chaosBusB.pads[3].bankIdx.load() == 1);
                     CHECK(pSmp2->chaosBusB.pads[3].loopEnabled.load());
-                    std::printf("PASS: 4-Pad Mini-Sampler A+B (peak=%.3f, loop, stop, rev, XML round-trip)\n", padPeak);
+                    std::printf("PASS: 4-Pad Mini-Sampler A+B (peak=%.3f, loop, stop, rev, pitch, pan, XML round-trip)\n", padPeak);
                 }
             }
         }

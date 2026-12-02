@@ -42,12 +42,16 @@ public:
         std::atomic<bool>  reverse      { false }; // reverse playback on/off
         std::atomic<bool>  muted        { false }; // mute pad
         std::atomic<float> gain         { 0.92f }; // 0..1.2
+        std::atomic<float> pitchSemis   { 0.0f };  // -12..+12 semitones
+        std::atomic<float> pan          { 0.5f };  // 0=L, 0.5=C, 1=R
         std::atomic<float> sliceStart   { 0.0f };  // 0..0.95
-        std::atomic<bool>  triggerReq   { false }; // UI -> Audio fire
+        std::atomic<bool>  triggerReq   { false }; // UI -> Audio immediate fire
         std::atomic<bool>  stopReq      { false }; // UI -> Audio immediate stop (declicked)
+        std::atomic<bool>  queuedTrigger { false }; // UI -> Audio quantized QNT play/stop
 
         std::atomic<bool>  playing      { false }; // Audio -> UI LED
         std::atomic<float> playheadNorm { -1.0f }; // Audio -> UI playhead
+        std::atomic<float> peakOut      { 0.0f };  // Audio -> UI per-pad live meter
 
         std::array<std::shared_ptr<SampleData>, NUM_PAD_CUSTOM_SLOTS> customSlots;
         std::atomic<int>  customReadSlot   { 0 };
@@ -57,11 +61,14 @@ public:
         juce::String      customName;
 
         // Audio-thread playback state
-        bool   active      = false;
-        bool   revPlay     = false;
-        double playPos     = 0.0;
-        float  declickTail = 0.0f;
-        float  lastRaw     = 0.0f;
+        bool   active           = false;
+        bool   revPlay          = false;
+        double playPos          = 0.0;
+        float  cachedPitchSemis = 0.0f;
+        double cachedPlayRate   = 1.0;
+        float  peakLocal        = 0.0f;
+        float  declickTail      = 0.0f;
+        float  lastRaw          = 0.0f;
         const std::vector<float>* activeBuf = nullptr;
     };
 
@@ -120,10 +127,13 @@ public:
         {
             pad.active = false;
             pad.playPos = 0.0;
+            pad.peakLocal = 0.0f;
             pad.declickTail = pad.lastRaw = 0.0f;
             pad.activeBuf = nullptr;
             pad.playing.store(false, std::memory_order_relaxed);
             pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+            pad.peakOut.store(0.0f, std::memory_order_relaxed);
+            pad.queuedTrigger.store(false, std::memory_order_relaxed);
         }
 
         buildFactoryBank();
@@ -228,10 +238,68 @@ public:
     {
         if (padIdx < 0 || padIdx >= NUM_PADS) return;
         auto& pad = pads[static_cast<size_t>(padIdx)];
+        pad.queuedTrigger.store(false, std::memory_order_release);
         if (pad.playing.load(std::memory_order_relaxed) && pad.loopEnabled.load(std::memory_order_relaxed))
             pad.stopReq.store(true, std::memory_order_release);
         else
             triggerPad(padIdx);
+    }
+
+    // DJ quantized pad launch/stop: queues onto next QNT boundary when transport is playing
+    void queueOrTogglePad(int padIdx, bool transportPlaying, int qntMode)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        if (transportPlaying && qntMode > 0)
+            pads[static_cast<size_t>(padIdx)].queuedTrigger.store(true, std::memory_order_release);
+        else
+            togglePadPlay(padIdx);
+    }
+
+    // Audio thread: fire all QNT-queued pads on bar / 1/4 beat boundary
+    void consumeQuantizedPads()
+    {
+        for (int p = 0; p < NUM_PADS; ++p)
+        {
+            auto& pad = pads[static_cast<size_t>(p)];
+            if (pad.queuedTrigger.exchange(false, std::memory_order_acq_rel))
+            {
+                if (pad.active && pad.loopEnabled.load(std::memory_order_relaxed))
+                {
+                    pad.declickTail = pad.lastRaw;
+                    pad.active = false;
+                    pad.playing.store(false, std::memory_order_relaxed);
+                    pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+                }
+                else
+                {
+                    pad.muted.store(false, std::memory_order_release);
+                    triggerPadAudio(pad);
+                }
+            }
+        }
+    }
+
+    void togglePadMute(int padIdx)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        auto& pad = pads[static_cast<size_t>(padIdx)];
+        pad.muted.store(!pad.muted.load(std::memory_order_relaxed), std::memory_order_release);
+    }
+
+    void adjustPadGain(int padIdx, float delta)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        auto& pad = pads[static_cast<size_t>(padIdx)];
+        pad.gain.store(std::clamp(pad.gain.load(std::memory_order_relaxed) + delta, 0.0f, 1.20f),
+                       std::memory_order_release);
+    }
+
+    void adjustPadPitch(int padIdx, float deltaSemis)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        auto& pad = pads[static_cast<size_t>(padIdx)];
+        pad.pitchSemis.store(std::clamp(std::round(pad.pitchSemis.load(std::memory_order_relaxed) + deltaSemis), -12.0f, 12.0f),
+                             std::memory_order_release);
     }
 
     void togglePadLoop(int padIdx)
@@ -293,7 +361,9 @@ public:
     bool anyPadPlaying() const
     {
         for (const auto& pad : pads)
-            if (pad.active || pad.playing.load(std::memory_order_relaxed) || pad.triggerReq.load(std::memory_order_relaxed))
+            if (pad.active || pad.playing.load(std::memory_order_relaxed)
+                || pad.triggerReq.load(std::memory_order_relaxed)
+                || pad.queuedTrigger.load(std::memory_order_relaxed))
                 return true;
         return false;
     }
@@ -633,7 +703,13 @@ public:
                         if (distToEnd < 64.0)
                             ps *= static_cast<float>(std::max(0.0, distToEnd) / 64.0);
                     }
-                    pad.playPos += pad.revPlay ? -1.0 : 1.0;
+                    const float pSemis = pad.pitchSemis.load(std::memory_order_relaxed);
+                    if (std::abs(pSemis - pad.cachedPitchSemis) > 1.0e-4f)
+                    {
+                        pad.cachedPitchSemis = pSemis;
+                        pad.cachedPlayRate   = std::pow(2.0, static_cast<double>(pSemis) / 12.0);
+                    }
+                    pad.playPos += pad.revPlay ? -pad.cachedPlayRate : pad.cachedPlayRate;
                     pad.playheadNorm.store(std::clamp(static_cast<float>(pad.playPos) / static_cast<float>(len), 0.0f, 1.0f),
                                            std::memory_order_relaxed);
                     if (!pad.muted.load(std::memory_order_relaxed))
@@ -651,6 +727,9 @@ public:
             }
             else pad.declickTail = 0.0f;
             pad.lastRaw = ps;
+            const float aPs = std::abs(ps);
+            pad.peakLocal = (aPs > pad.peakLocal) ? aPs : (pad.peakLocal * 0.9992f);
+            pad.peakOut.store(pad.peakLocal, std::memory_order_relaxed);
             padSum += ps;
         }
 

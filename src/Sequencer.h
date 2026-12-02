@@ -448,6 +448,8 @@ struct Sequencer
     std::atomic<int>     pendingParamSceneApply { -1 };
     // Queue a Snap-Back / Panic Reload of activeScene on the next bar boundary
     std::atomic<bool>    revertQueued { false };
+    // Pulse set by TransportSync on each QNT boundary (consumed by PluginProcessor for quantized sampler pads)
+    std::atomic<bool>    qntBoundaryPulse { false };
 
     // Queue an absolute 8-channel mute mask (bit i = 1 -> channel i muted).
     // Applies immediately when stopped, QNT == OFF, or immediate == true.

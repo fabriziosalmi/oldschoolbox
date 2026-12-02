@@ -1146,6 +1146,37 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
         repaint(pBox.expanded(4));
         return;
     }
+
+    // Always-visible 4-Pad quick launch pills [1|2|3|4] in SAMPLER A & SAMPLER B headers!
+    {
+        const int modY = TITLE_H + StepGrid::TOTAL_H + 4;
+        const auto bay = UiLayout::BottomBay::compute(getWidth(), modY, 142);
+        auto checkPill = [&](const juce::Rectangle<float>& bayR, ChaosSampleBus& bus, int deckIdx) -> bool {
+            const auto pillR = juce::Rectangle<int>(static_cast<int>(bayR.getRight()) - 216, modY + 6, 100, 18);
+            if (!pillR.contains(e.x, e.y)) return false;
+            const int p = std::clamp((e.x - pillR.getX()) * 4 / std::max(1, pillR.getWidth()), 0, 3);
+            bus.selectedPad.store(p, std::memory_order_release);
+            bus.syncPreviewFromPad(p);
+            if (e.mods.isRightButtonDown())
+                bus.stopPad(p);
+            else if (e.mods.isAltDown())
+                bus.togglePadLoop(p);
+            else if (e.mods.isShiftDown())
+                bus.togglePadPlay(p);
+            else
+                bus.queueOrTogglePad(p, processorRef.sequencer.isPlaying.load(std::memory_order_relaxed),
+                                     processorRef.sequencer.quantizeMode.load(std::memory_order_relaxed));
+            MusicalUnits::hud().text = juce::String(deckIdx == 1 ? "SMP B  P" : "SMP A  P")
+                + juce::String(p + 1) + "  " + bus.getPadDisplayName(p);
+            MusicalUnits::hud().activeParamId.clear();
+            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+            repaint(pillR.expanded(4));
+            stepGrid.repaint();
+            return true;
+        };
+        if (checkPill(bay.samplerABay, processorRef.chaosBus, 0)) return;
+        if (checkPill(bay.samplerBBay, processorRef.chaosBusB, 1)) return;
+    }
 }
 
 void OldSchoolBoxView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
@@ -1544,8 +1575,53 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             }
         };
 
+        auto drawSamplerPadPills = [&](const juce::Rectangle<float>& bayR, const ChaosSampleBus& bus)
+        {
+            const auto pillR = juce::Rectangle<float>(bayR.getRight() - 216.0f, static_cast<float>(modY + 6), 100.0f, 18.0f);
+            const float segW = pillR.getWidth() / 4.0f;
+            const auto greenCol  = SpaceColours::themed(SpaceColours::neonGreen);
+            const auto yellowCol = SpaceColours::themed(SpaceColours::neonYellow);
+            g.setColour(SpaceColours::keyOffBg());
+            g.fillRoundedRectangle(pillR, 2.5f);
+            g.setColour(magCol.withAlpha(0.45f));
+            g.drawRoundedRectangle(pillR, 2.5f, 0.7f);
+            for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+            {
+                const auto& pad = bus.pads[static_cast<size_t>(p)];
+                const bool isPlay   = pad.playing.load(std::memory_order_relaxed);
+                const bool isQueued = pad.queuedTrigger.load(std::memory_order_relaxed);
+                const bool isLoop   = pad.loopEnabled.load(std::memory_order_relaxed);
+                const auto cell = juce::Rectangle<float>(pillR.getX() + static_cast<float>(p) * segW, pillR.getY(), segW, pillR.getHeight());
+                if (isQueued)
+                {
+                    g.setColour(yellowCol.withAlpha(0.38f));
+                    g.fillRoundedRectangle(cell.reduced(0.8f), 2.0f);
+                }
+                else if (isPlay)
+                {
+                    g.setColour(greenCol.withAlpha(0.36f));
+                    g.fillRoundedRectangle(cell.reduced(0.8f), 2.0f);
+                }
+                if (p > 0)
+                {
+                    g.setColour(SpaceColours::theme().sectionLine.withAlpha(0.55f));
+                    g.drawVerticalLine(static_cast<int>(cell.getX()), pillR.getY() + 2.0f, pillR.getBottom() - 2.0f);
+                }
+                g.setFont(SpaceArt::monoFont(8.0f, true));
+                g.setColour(isQueued ? yellowCol : (isPlay ? juce::Colours::white : SpaceColours::txtMid()));
+                g.drawText(juce::String(p + 1), cell.toNearestInt(), juce::Justification::centred);
+                if (isLoop)
+                {
+                    g.setColour(yellowCol);
+                    g.fillEllipse(cell.getRight() - 4.5f, cell.getY() + 2.0f, 3.0f, 3.0f);
+                }
+            }
+        };
+
         drawSamplerBay(bay.samplerABay, "A", "SAMPLER A", processorRef.analyzer.getChaosPeak(),  chaosKnobs,  chaosVolFader.get());
         drawSamplerBay(bay.samplerBBay, "B", "SAMPLER B", processorRef.analyzer.getChaosBPeak(), chaosBKnobs, chaosBVolFader.get());
+        drawSamplerPadPills(bay.samplerABay, processorRef.chaosBus);
+        drawSamplerPadPills(bay.samplerBBay, processorRef.chaosBusB);
 
         // ── CENTER BAY (x = 432..848): MASTER OUT + FLIPPABLE FX (DRIVE/COMP/WASH <-> REVERB/DELAY) ──
         {
