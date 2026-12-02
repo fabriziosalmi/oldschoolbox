@@ -933,6 +933,55 @@ int main(int argc, char** argv)
                 for (int ch = 0; ch < StepGrid::NUM_CH; ++ch)
                     grid.setChannelFlipped(ch, false);
                 std::printf("PASS: StepGrid UI FLIP (all 8 channels, Kick=7 params) + 7 CoreScreens + offscreen paint\n");
+
+                // 20. 4-Pad Polyphonic Mini-Sampler (A+B: trigger, loop, stop, reverse, XML round-trip)
+                {
+                    auto pSmp = std::make_unique<OldSchoolBoxProcessor>();
+                    pSmp->prepareToPlay(44100.0, 256);
+                    pSmp->internalPlay.store(false);
+                    pSmp->apvts.getParameter(ParamId::CHAOS_ENABLE)->setValueNotifyingHost(0.0f);
+                    pSmp->apvts.getParameter(ParamId::CHAOS_VOL)->setValueNotifyingHost(0.95f);
+
+                    // Trigger Pad 0 (one-shot) and Pad 2 (loop + reverse) with Chaos auto-gen OFF
+                    pSmp->chaosBus.setPadBank(2, 5);
+                    pSmp->chaosBus.togglePadReverse(2);
+                    pSmp->chaosBus.togglePadLoop(2); // auto-triggers Pad 2 in loop
+                    pSmp->chaosBus.triggerPad(0);
+
+                    juce::AudioBuffer<float> buf(2, 256);
+                    juce::MidiBuffer midi;
+                    float padPeak = 0.0f;
+                    for (int b = 0; b < 120; ++b) // ~0.7 s (> single sample length, verifies loop keeps playing!)
+                    {
+                        buf.clear(); midi.clear();
+                        pSmp->processBlock(buf, midi);
+                        for (int i = 0; i < 256; ++i)
+                            padPeak = std::max(padPeak, std::abs(buf.getSample(0, i)));
+                    }
+                    CHECK(padPeak > 0.02f);
+                    CHECK(pSmp->chaosBus.isPadPlaying(2)); // still looping after 0.7 s!
+
+                    pSmp->chaosBus.stopPad(2);
+                    buf.clear(); midi.clear();
+                    pSmp->processBlock(buf, midi);
+                    CHECK(!pSmp->chaosBus.isPadPlaying(2));
+
+                    // State XML round-trip for 4-pad banks A & B
+                    pSmp->chaosBusB.setPadBank(3, 1);
+                    pSmp->chaosBusB.togglePadLoop(3);
+                    juce::MemoryBlock stateMem;
+                    pSmp->getStateInformation(stateMem);
+
+                    auto pSmp2 = std::make_unique<OldSchoolBoxProcessor>();
+                    pSmp2->prepareToPlay(44100.0, 256);
+                    pSmp2->setStateInformation(stateMem.getData(), static_cast<int>(stateMem.getSize()));
+                    CHECK(pSmp2->chaosBus.pads[2].bankIdx.load() == 5);
+                    CHECK(pSmp2->chaosBus.pads[2].loopEnabled.load());
+                    CHECK(pSmp2->chaosBus.pads[2].reverse.load());
+                    CHECK(pSmp2->chaosBusB.pads[3].bankIdx.load() == 1);
+                    CHECK(pSmp2->chaosBusB.pads[3].loopEnabled.load());
+                    std::printf("PASS: 4-Pad Mini-Sampler A+B (peak=%.3f, loop, stop, rev, XML round-trip)\n", padPeak);
+                }
             }
         }
     }

@@ -55,6 +55,7 @@ public:
     std::function<void(int)> onActiveSamplerChanged;
     std::function<void(CoreScreen)> onCoreScreenChanged;
     std::function<void()> onOpenProHud;
+    std::function<void(int)> onRequestPadLoadWav;
 
     void paint(juce::Graphics& g) override;
     void resized() override;

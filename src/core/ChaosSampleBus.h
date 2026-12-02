@@ -25,6 +25,7 @@ public:
     static constexpr int NUM_FACTORY_BANKS = 8;
     static constexpr int CUSTOM_BANK_IDX   = 8;
     static constexpr int PREVIEW_POINTS    = 64;
+    static constexpr int NUM_PADS          = 4;
 
     struct SampleData
     {
@@ -32,6 +33,49 @@ public:
         juce::String       name;
         juce::String       filePath;
     };
+
+    struct PadSlot
+    {
+        static constexpr int NUM_PAD_CUSTOM_SLOTS = 4;
+        std::atomic<int>   bankIdx      { 0 };     // 0..7 factory, 8 = custom WAV
+        std::atomic<bool>  loopEnabled  { false }; // continuous loop on/off
+        std::atomic<bool>  reverse      { false }; // reverse playback on/off
+        std::atomic<bool>  muted        { false }; // mute pad
+        std::atomic<float> gain         { 0.92f }; // 0..1.2
+        std::atomic<float> sliceStart   { 0.0f };  // 0..0.95
+        std::atomic<bool>  triggerReq   { false }; // UI -> Audio fire
+        std::atomic<bool>  stopReq      { false }; // UI -> Audio immediate stop (declicked)
+
+        std::atomic<bool>  playing      { false }; // Audio -> UI LED
+        std::atomic<float> playheadNorm { -1.0f }; // Audio -> UI playhead
+
+        std::array<std::shared_ptr<SampleData>, NUM_PAD_CUSTOM_SLOTS> customSlots;
+        std::atomic<int>  customReadSlot   { 0 };
+        std::atomic<int>  audioReadingSlot { -1 };
+        std::atomic<bool> hasCustom        { false };
+        juce::String      customFilePath;
+        juce::String      customName;
+
+        // Audio-thread playback state
+        bool   active      = false;
+        bool   revPlay     = false;
+        double playPos     = 0.0;
+        float  declickTail = 0.0f;
+        float  lastRaw     = 0.0f;
+        const std::vector<float>* activeBuf = nullptr;
+    };
+
+    std::array<PadSlot, NUM_PADS> pads {};
+    std::atomic<int> selectedPad { 0 };
+
+    void initDefaultPadBanks(int bankOffset)
+    {
+        for (int p = 0; p < NUM_PADS; ++p)
+        {
+            if (!pads[static_cast<size_t>(p)].hasCustom.load(std::memory_order_acquire))
+                pads[static_cast<size_t>(p)].bankIdx.store((bankOffset + p) % NUM_FACTORY_BANKS, std::memory_order_release);
+        }
+    }
 
     ~ChaosSampleBus()
     {
@@ -72,6 +116,16 @@ public:
         panPos = 0.5f;
         eucMask = 0xFFFFULL;
 
+        for (auto& pad : pads)
+        {
+            pad.active = false;
+            pad.playPos = 0.0;
+            pad.declickTail = pad.lastRaw = 0.0f;
+            pad.activeBuf = nullptr;
+            pad.playing.store(false, std::memory_order_relaxed);
+            pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+        }
+
         buildFactoryBank();
         updatePreviewFromActive();
     }
@@ -107,6 +161,143 @@ public:
         return true;
     }
 
+    // Background-thread WAV/AIFF decode & resample into a specific pad (0..3)
+    void loadPadCustomFileAsync(int padIdx, const juce::File& file, std::function<void(bool)> onCompleteOnMessageThread)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) { if (onCompleteOnMessageThread) onCompleteOnMessageThread(false); return; }
+        const double sr = sampleRate;
+        auto aliveFlag = alive;
+        juce::Thread::launch([this, aliveFlag, padIdx, file, sr, onDone = std::move(onCompleteOnMessageThread)]() mutable {
+            auto loaded = decodeFileOffThread(file, sr);
+            juce::MessageManager::callAsync([this, aliveFlag, padIdx, sample = std::move(loaded), finish = std::move(onDone)]() mutable {
+                if (!aliveFlag->load(std::memory_order_acquire))
+                    return;
+                bool ok = false;
+                if (sample && !sample->samples.empty())
+                {
+                    commitPadCustomSampleOnUiThread(padIdx, std::move(sample));
+                    ok = true;
+                }
+                if (finish) finish(ok);
+            });
+        });
+    }
+
+    bool loadPadCustomFile(int padIdx, const juce::File& file)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return false;
+        auto decoded = decodeFileOffThread(file, sampleRate);
+        if (!decoded || decoded->samples.empty())
+            return false;
+        commitPadCustomSampleOnUiThread(padIdx, std::move(decoded));
+        return true;
+    }
+
+    void clearPadCustomFile(int padIdx, int fallbackBank = 0)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        auto& pad = pads[static_cast<size_t>(padIdx)];
+        pad.hasCustom.store(false, std::memory_order_release);
+        pad.customFilePath.clear();
+        pad.customName.clear();
+        pad.bankIdx.store(std::clamp(fallbackBank, 0, NUM_FACTORY_BANKS - 1), std::memory_order_release);
+        if (selectedPad.load(std::memory_order_relaxed) == padIdx)
+            syncPreviewFromPad(padIdx);
+    }
+
+    void triggerPad(int padIdx)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        pads[static_cast<size_t>(padIdx)].muted.store(false, std::memory_order_release);
+        pads[static_cast<size_t>(padIdx)].triggerReq.store(true, std::memory_order_release);
+    }
+
+    void stopPad(int padIdx)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        pads[static_cast<size_t>(padIdx)].stopReq.store(true, std::memory_order_release);
+    }
+
+    void stopAllPads()
+    {
+        for (int p = 0; p < NUM_PADS; ++p)
+            pads[static_cast<size_t>(p)].stopReq.store(true, std::memory_order_release);
+    }
+
+    void togglePadPlay(int padIdx)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        auto& pad = pads[static_cast<size_t>(padIdx)];
+        if (pad.playing.load(std::memory_order_relaxed) && pad.loopEnabled.load(std::memory_order_relaxed))
+            pad.stopReq.store(true, std::memory_order_release);
+        else
+            triggerPad(padIdx);
+    }
+
+    void togglePadLoop(int padIdx)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        auto& pad = pads[static_cast<size_t>(padIdx)];
+        const bool next = !pad.loopEnabled.load(std::memory_order_relaxed);
+        pad.loopEnabled.store(next, std::memory_order_release);
+        if (next && !pad.playing.load(std::memory_order_relaxed))
+            triggerPad(padIdx);
+    }
+
+    void togglePadReverse(int padIdx)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        auto& pad = pads[static_cast<size_t>(padIdx)];
+        pad.reverse.store(!pad.reverse.load(std::memory_order_relaxed), std::memory_order_release);
+    }
+
+    void setPadBank(int padIdx, int bankIdx)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        auto& pad = pads[static_cast<size_t>(padIdx)];
+        pad.bankIdx.store(std::clamp(bankIdx, 0, CUSTOM_BANK_IDX), std::memory_order_release);
+        if (selectedPad.load(std::memory_order_relaxed) == padIdx)
+            syncPreviewFromPad(padIdx);
+    }
+
+    juce::String getPadDisplayName(int padIdx) const
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return {};
+        const auto& pad = pads[static_cast<size_t>(padIdx)];
+        const int b = pad.bankIdx.load(std::memory_order_relaxed);
+        if (b == CUSTOM_BANK_IDX && pad.hasCustom.load(std::memory_order_acquire) && pad.customName.isNotEmpty())
+            return pad.customName;
+        return bankName(b);
+    }
+
+    void syncPreviewFromPad(int padIdx)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        const auto& pad = pads[static_cast<size_t>(padIdx)];
+        const int b = pad.bankIdx.load(std::memory_order_relaxed);
+        if (b == CUSTOM_BANK_IDX && pad.hasCustom.load(std::memory_order_acquire))
+        {
+            const auto& ptr = pad.customSlots[static_cast<size_t>(pad.customReadSlot.load(std::memory_order_acquire))];
+            if (ptr) { updatePreviewFromBuffer(ptr->samples); return; }
+        }
+        const int fb = std::clamp(b, 0, NUM_FACTORY_BANKS - 1);
+        updatePreviewFromBuffer(factoryBanks[static_cast<size_t>(fb)]);
+    }
+
+    bool isPadPlaying(int padIdx) const
+    {
+        return (padIdx >= 0 && padIdx < NUM_PADS)
+            && pads[static_cast<size_t>(padIdx)].playing.load(std::memory_order_relaxed);
+    }
+
+    bool anyPadPlaying() const
+    {
+        for (const auto& pad : pads)
+            if (pad.active || pad.playing.load(std::memory_order_relaxed) || pad.triggerReq.load(std::memory_order_relaxed))
+                return true;
+        return false;
+    }
+
     // UI-thread timer garbage collector: safely releases retired sample buffers only after
     // the audio thread is guaranteed not to reference them (zero delete on audio thread!).
     void collectGarbage()
@@ -116,8 +307,12 @@ public:
         const int cur   = customReadSlot.load(std::memory_order_acquire);
         retiredSamples.erase(
             std::remove_if(retiredSamples.begin(), retiredSamples.end(),
-                [inUse, cur](const RetiredEntry& e) {
-                    return e.slot != inUse && e.slot != cur;
+                [this, inUse, cur](const RetiredEntry& e) {
+                    if (e.padIdx < 0)
+                        return e.slot != inUse && e.slot != cur;
+                    const auto& pad = pads[static_cast<size_t>(e.padIdx)];
+                    return e.slot != pad.audioReadingSlot.load(std::memory_order_acquire)
+                        && e.slot != pad.customReadSlot.load(std::memory_order_acquire);
                 }),
             retiredSamples.end());
     }
@@ -180,7 +375,7 @@ private:
         if (nextSlot == inUse) nextSlot = (nextSlot + 1) % NUM_CUSTOM_SLOTS;
 
         if (customSlots[static_cast<size_t>(nextSlot)])
-            retiredSamples.push_back({ nextSlot, std::move(customSlots[static_cast<size_t>(nextSlot)]) });
+            retiredSamples.push_back({ -1, nextSlot, std::move(customSlots[static_cast<size_t>(nextSlot)]) });
 
         customFilePath = data ? data->filePath : juce::String{};
         customSlots[static_cast<size_t>(nextSlot)] = std::move(data);
@@ -189,10 +384,31 @@ private:
         updatePreviewFromBuffer(customSlots[static_cast<size_t>(nextSlot)]->samples);
     }
 
+    void commitPadCustomSampleOnUiThread(int padIdx, std::shared_ptr<SampleData> data)
+    {
+        auto& pad = pads[static_cast<size_t>(padIdx)];
+        const int cur = pad.customReadSlot.load(std::memory_order_acquire);
+        const int inUse = pad.audioReadingSlot.load(std::memory_order_acquire);
+        int nextSlot = (cur + 1) % PadSlot::NUM_PAD_CUSTOM_SLOTS;
+        if (nextSlot == inUse) nextSlot = (nextSlot + 1) % PadSlot::NUM_PAD_CUSTOM_SLOTS;
+
+        if (pad.customSlots[static_cast<size_t>(nextSlot)])
+            retiredSamples.push_back({ padIdx, nextSlot, std::move(pad.customSlots[static_cast<size_t>(nextSlot)]) });
+
+        pad.customFilePath = data ? data->filePath : juce::String{};
+        pad.customName     = data ? data->name     : juce::String{};
+        pad.customSlots[static_cast<size_t>(nextSlot)] = std::move(data);
+        pad.customReadSlot.store(nextSlot, std::memory_order_release);
+        pad.hasCustom.store(true, std::memory_order_release);
+        pad.bankIdx.store(CUSTOM_BANK_IDX, std::memory_order_release);
+        if (selectedPad.load(std::memory_order_relaxed) == padIdx)
+            updatePreviewFromBuffer(pad.customSlots[static_cast<size_t>(nextSlot)]->samples);
+    }
+
 public:
 
     bool hasCustomSample() const { return hasCustom.load(std::memory_order_acquire); }
-    bool isPlaying() const { return active; }
+    bool isPlaying() const { return active || anyPadPlaying(); }
 
     static const char* loopModeName(int m)
     {
@@ -216,12 +432,27 @@ public:
         manualTriggerReq.store(true, std::memory_order_release);
     }
 
-    // Audio thread: consume manual trigger request
+    // Audio thread: consume manual trigger request + 4-pad trigger/stop requests
     void consumeManualTrigger(int bankIdx)
     {
         if (manualTriggerReq.exchange(false, std::memory_order_acq_rel))
             triggerSlice(bankIdx, 1.0, userReverse.load(std::memory_order_relaxed), 0.5f,
                          static_cast<double>(sliceStartNorm.load(std::memory_order_relaxed)));
+
+        for (int p = 0; p < NUM_PADS; ++p)
+        {
+            auto& pad = pads[static_cast<size_t>(p)];
+            if (pad.stopReq.exchange(false, std::memory_order_acq_rel))
+            {
+                if (pad.active)
+                    pad.declickTail = pad.lastRaw;
+                pad.active = false;
+                pad.playing.store(false, std::memory_order_relaxed);
+                pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+            }
+            if (pad.triggerReq.exchange(false, std::memory_order_acq_rel))
+                triggerPadAudio(pad);
+        }
     }
 
     // Called from audio thread on each 16th-note step boundary
@@ -316,52 +547,117 @@ public:
     void process(float& outL, float& outR, float grit, float vol, float kickDuckGain)
     {
         outL = outR = 0.0f;
-        if (!active || activeBuf == nullptr || activeBuf->empty())
-        {
-            playheadNorm.store(-1.0f, std::memory_order_relaxed);
-            return;
-        }
 
-        const int len = static_cast<int>(activeBuf->size());
-        const int idx0 = static_cast<int>(playPos);
-        if (idx0 < 0 || idx0 >= len)
+        float mainRaw = 0.0f;
+        bool mainOn = false;
+        if (active && activeBuf != nullptr && !activeBuf->empty())
         {
-            if (loopMode.load(std::memory_order_relaxed) > 0)
+            const int len = static_cast<int>(activeBuf->size());
+            const int idx0 = static_cast<int>(playPos);
+            if (idx0 < 0 || idx0 >= len)
             {
-                const double sStart = static_cast<double>(sliceStartNorm.load(std::memory_order_relaxed)) * static_cast<double>(len - 1);
-                playPos = reversePlay ? static_cast<double>(len - 1) : sStart;
-                return;
+                if (loopMode.load(std::memory_order_relaxed) > 0)
+                {
+                    const double sStart = static_cast<double>(sliceStartNorm.load(std::memory_order_relaxed)) * static_cast<double>(len - 1);
+                    playPos = reversePlay ? static_cast<double>(len - 1) : sStart;
+                }
+                else
+                {
+                    active = false;
+                    playheadNorm.store(-1.0f, std::memory_order_relaxed);
+                }
             }
-            active = false;
+            else
+            {
+                const int idx1 = std::min(idx0 + 1, len - 1);
+                const float frac = static_cast<float>(playPos - idx0);
+                float s = (*activeBuf)[static_cast<size_t>(idx0)] * (1.0f - frac)
+                        + (*activeBuf)[static_cast<size_t>(idx1)] * frac;
+
+                if (loopMode.load(std::memory_order_relaxed) == 0)
+                {
+                    const double distToEnd = reversePlay ? playPos : (static_cast<double>(len - 1) - playPos);
+                    if (distToEnd < 64.0)
+                        s *= static_cast<float>(std::max(0.0, distToEnd) / 64.0);
+                }
+                if (std::abs(declickTail) > 1.0e-5f) { s += declickTail; declickTail *= declickCoeff; }
+                else declickTail = 0.0f;
+                lastRawSample = s;
+                playPos += reversePlay ? -playRate : playRate;
+                playheadNorm.store(std::clamp(static_cast<float>(playPos) / static_cast<float>(len), 0.0f, 1.0f),
+                                   std::memory_order_relaxed);
+                mainRaw = s;
+                mainOn = true;
+            }
+        }
+        else
+        {
             playheadNorm.store(-1.0f, std::memory_order_relaxed);
+        }
+
+        // Polyphonic 4-Pad Mini-Sampler voices
+        float padSum = 0.0f;
+        bool anyPadOn = false;
+        for (int p = 0; p < NUM_PADS; ++p)
+        {
+            auto& pad = pads[static_cast<size_t>(p)];
+            float ps = 0.0f;
+            if (pad.active && pad.activeBuf != nullptr && !pad.activeBuf->empty())
+            {
+                const int len = static_cast<int>(pad.activeBuf->size());
+                const int idx0 = static_cast<int>(pad.playPos);
+                if (idx0 < 0 || idx0 >= len)
+                {
+                    if (pad.loopEnabled.load(std::memory_order_relaxed))
+                    {
+                        const double sStart = static_cast<double>(pad.sliceStart.load(std::memory_order_relaxed)) * static_cast<double>(len - 1);
+                        pad.playPos = pad.revPlay ? static_cast<double>(len - 1) : sStart;
+                        pad.declickTail = pad.lastRaw;
+                    }
+                    else
+                    {
+                        pad.active = false;
+                        pad.playing.store(false, std::memory_order_relaxed);
+                        pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+                    }
+                }
+                else
+                {
+                    const int idx1 = std::min(idx0 + 1, len - 1);
+                    const float frac = static_cast<float>(pad.playPos - idx0);
+                    ps = (*pad.activeBuf)[static_cast<size_t>(idx0)] * (1.0f - frac)
+                       + (*pad.activeBuf)[static_cast<size_t>(idx1)] * frac;
+                    if (!pad.loopEnabled.load(std::memory_order_relaxed))
+                    {
+                        const double distToEnd = pad.revPlay ? pad.playPos : (static_cast<double>(len - 1) - pad.playPos);
+                        if (distToEnd < 64.0)
+                            ps *= static_cast<float>(std::max(0.0, distToEnd) / 64.0);
+                    }
+                    pad.playPos += pad.revPlay ? -1.0 : 1.0;
+                    pad.playheadNorm.store(std::clamp(static_cast<float>(pad.playPos) / static_cast<float>(len), 0.0f, 1.0f),
+                                           std::memory_order_relaxed);
+                    if (!pad.muted.load(std::memory_order_relaxed))
+                        ps *= pad.gain.load(std::memory_order_relaxed);
+                    else
+                        ps = 0.0f;
+                    anyPadOn = true;
+                }
+            }
+            if (std::abs(pad.declickTail) > 1.0e-5f)
+            {
+                ps += pad.declickTail;
+                pad.declickTail *= declickCoeff;
+                anyPadOn = true;
+            }
+            else pad.declickTail = 0.0f;
+            pad.lastRaw = ps;
+            padSum += ps;
+        }
+
+        if (!mainOn && !anyPadOn)
             return;
-        }
 
-        const int idx1 = std::min(idx0 + 1, len - 1);
-        const float frac = static_cast<float>(playPos - idx0);
-        float s = (*activeBuf)[static_cast<size_t>(idx0)] * (1.0f - frac)
-                + (*activeBuf)[static_cast<size_t>(idx1)] * frac;
-
-        // 1.3 ms one-shot end-of-buffer fade-out (prevents pop on non-zero-crossing WAV tails)
-        if (loopMode.load(std::memory_order_relaxed) == 0)
-        {
-            const double distToEnd = reversePlay ? playPos : (static_cast<double>(len - 1) - playPos);
-            if (distToEnd < 64.0)
-                s *= static_cast<float>(std::max(0.0, distToEnd) / 64.0);
-        }
-
-        // 1.8 ms retrigger / STUT micro-declicker (eliminates slice-jump clicks!)
-        if (std::abs(declickTail) > 1.0e-5f)
-        {
-            s += declickTail;
-            declickTail *= declickCoeff;
-        }
-        else declickTail = 0.0f;
-        lastRawSample = s;
-
-        playPos += reversePlay ? -playRate : playRate;
-        playheadNorm.store(std::clamp(static_cast<float>(playPos) / static_cast<float>(len), 0.0f, 1.0f),
-                           std::memory_order_relaxed);
+        float s = mainRaw + padSum;
 
         // 1. Akai S950 Sample-Rate Reducer + 12-bit grit (#19)
         const int srDiv = 1 + static_cast<int>(grit * 7.0f);
@@ -439,6 +735,37 @@ private:
     {
         r ^= r << 13; r ^= r >> 17; r ^= r << 5;
         return r;
+    }
+
+    void triggerPadAudio(PadSlot& pad)
+    {
+        const int b = pad.bankIdx.load(std::memory_order_relaxed);
+        const std::vector<float>* nextBuf = nullptr;
+        if (b == CUSTOM_BANK_IDX && pad.hasCustom.load(std::memory_order_acquire))
+        {
+            const int slot = pad.customReadSlot.load(std::memory_order_acquire);
+            pad.audioReadingSlot.store(slot, std::memory_order_release);
+            const auto& ptr = pad.customSlots[static_cast<size_t>(slot)];
+            if (ptr && !ptr->samples.empty())
+                nextBuf = &ptr->samples;
+        }
+        if (nextBuf == nullptr)
+        {
+            pad.audioReadingSlot.store(-1, std::memory_order_release);
+            const int fb = std::clamp(b, 0, NUM_FACTORY_BANKS - 1);
+            nextBuf = &factoryBanks[static_cast<size_t>(fb)];
+        }
+        if (nextBuf == nullptr || nextBuf->empty()) return;
+
+        if (pad.active)
+            pad.declickTail = pad.lastRaw;
+        pad.activeBuf = nextBuf;
+        pad.revPlay   = pad.reverse.load(std::memory_order_relaxed);
+        const double len = static_cast<double>(nextBuf->size());
+        const double sOff = static_cast<double>(std::clamp(pad.sliceStart.load(std::memory_order_relaxed), 0.0f, 0.95f)) * (len - 1.0);
+        pad.playPos = pad.revPlay ? (len - 1.0) : sOff;
+        pad.active  = true;
+        pad.playing.store(true, std::memory_order_relaxed);
     }
 
     void triggerSlice(int bankIdx, double rate, bool rev, float pan, double startNorm)
@@ -580,7 +907,7 @@ private:
     }
 
     static constexpr int NUM_CUSTOM_SLOTS = 8;
-    struct RetiredEntry { int slot = -1; std::shared_ptr<SampleData> data; };
+    struct RetiredEntry { int padIdx = -1; int slot = -1; std::shared_ptr<SampleData> data; };
 
     double sampleRate = 44100.0;
     std::array<std::vector<float>, NUM_FACTORY_BANKS> factoryBanks;

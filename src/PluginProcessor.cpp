@@ -41,6 +41,8 @@ OldSchoolBoxProcessor::OldSchoolBoxProcessor()
     midiLearn.init(apvts);
     midiFlushTimer.startTimerHz(60);
     voiceBank.setLfoBank(&beatLfo);
+    chaosBus.initDefaultPadBanks(0);
+    chaosBusB.initDefaultPadBanks(4);
     initSceneParamPtrs();
     for (int s = 0; s < Scenes::COUNT; ++s)
     {
@@ -965,6 +967,28 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
     if (chaosBusB.getCustomFilePath().isNotEmpty())
         seqNode.setProperty("chaosCustomB", chaosBusB.getCustomFilePath(), nullptr);
 
+    // 4-Pad Mini-Sampler state for Sampler A and Sampler B
+    auto savePadBank = [&](const ChaosSampleBus& bus, const char* tag) {
+        juce::ValueTree node(tag);
+        node.setProperty("sel", bus.selectedPad.load(std::memory_order_relaxed), nullptr);
+        for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+        {
+            const auto& pad = bus.pads[static_cast<size_t>(p)];
+            const juce::String ps(p);
+            node.setProperty("b"  + ps, pad.bankIdx.load(std::memory_order_relaxed), nullptr);
+            node.setProperty("lp" + ps, pad.loopEnabled.load(std::memory_order_relaxed) ? 1 : 0, nullptr);
+            node.setProperty("rv" + ps, pad.reverse.load(std::memory_order_relaxed) ? 1 : 0, nullptr);
+            node.setProperty("mt" + ps, pad.muted.load(std::memory_order_relaxed) ? 1 : 0, nullptr);
+            node.setProperty("gn" + ps, static_cast<double>(pad.gain.load(std::memory_order_relaxed)), nullptr);
+            node.setProperty("sl" + ps, static_cast<double>(pad.sliceStart.load(std::memory_order_relaxed)), nullptr);
+            if (pad.customFilePath.isNotEmpty())
+                node.setProperty("wav" + ps, pad.customFilePath, nullptr);
+        }
+        seqNode.addChild(node, -1, nullptr);
+    };
+    savePadBank(chaosBus,  "PADS_A");
+    savePadBank(chaosBusB, "PADS_B");
+
     // Per-channel Beat-Synced LFO Bank
     {
         juce::ValueTree lfoNode("LFO");
@@ -1270,6 +1294,35 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
             juce::File f(pathB);
             if (f.existsAsFile()) chaosBusB.loadCustomFile(f);
         }
+
+        // Restore 4-Pad Mini-Sampler banks for Sampler A and Sampler B
+        auto loadPadBank = [&](ChaosSampleBus& bus, const char* tag) {
+            auto node = seq.getChildWithName(tag);
+            if (!node.isValid()) return;
+            bus.selectedPad.store(std::clamp(static_cast<int>(node.getProperty("sel", 0)), 0, ChaosSampleBus::NUM_PADS - 1),
+                                  std::memory_order_relaxed);
+            for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+            {
+                auto& pad = bus.pads[static_cast<size_t>(p)];
+                const juce::String ps(p);
+                pad.bankIdx.store(std::clamp(static_cast<int>(node.getProperty("b" + ps, p)), 0, ChaosSampleBus::CUSTOM_BANK_IDX),
+                                  std::memory_order_release);
+                pad.loopEnabled.store(static_cast<int>(node.getProperty("lp" + ps, 0)) != 0, std::memory_order_release);
+                pad.reverse.store(static_cast<int>(node.getProperty("rv" + ps, 0)) != 0, std::memory_order_release);
+                pad.muted.store(static_cast<int>(node.getProperty("mt" + ps, 0)) != 0, std::memory_order_release);
+                pad.gain.store(std::clamp(static_cast<float>(static_cast<double>(node.getProperty("gn" + ps, 0.92))), 0.0f, 1.2f),
+                               std::memory_order_release);
+                pad.sliceStart.store(std::clamp(static_cast<float>(static_cast<double>(node.getProperty("sl" + ps, 0.0))), 0.0f, 0.95f),
+                                     std::memory_order_release);
+                if (const auto wav = node.getProperty("wav" + ps).toString(); wav.isNotEmpty())
+                {
+                    juce::File f(wav);
+                    if (f.existsAsFile()) bus.loadPadCustomFile(p, f);
+                }
+            }
+        };
+        loadPadBank(chaosBus,  "PADS_A");
+        loadPadBank(chaosBusB, "PADS_B");
 
         sequencer.queuedScene.store(-1, std::memory_order_release);
         sequencer.fillStartBar.store(-1, std::memory_order_release);

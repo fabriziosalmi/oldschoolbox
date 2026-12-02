@@ -84,6 +84,24 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     };
     stepGrid.onCoreScreenChanged = [this](StepGrid::CoreScreen) { layoutChaosControls(); repaint(); };
     stepGrid.onOpenProHud = [this] { toggleProHud(!proHudOverlay.isVisible()); };
+    stepGrid.onRequestPadLoadWav = [this](int padIdx) {
+        wavChooser = std::make_unique<juce::FileChooser>(
+            "Load Sample into Pad " + juce::String(padIdx + 1) + " (WAV/AIFF, max 8s)",
+            juce::File{}, "*.wav;*.aif;*.aiff");
+        wavChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [this, padIdx](const juce::FileChooser& fc) {
+                const auto f = fc.getResult();
+                if (f.existsAsFile())
+                {
+                    auto& bus = activeSamplerBus();
+                    juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
+                    bus.loadPadCustomFileAsync(padIdx, f, [safeThis](bool ok) {
+                        if (ok && safeThis != nullptr)
+                            safeThis->repaint();
+                    });
+                }
+            });
+    };
     stepGrid.onActiveSamplerChanged = [this](int idx) { setActiveSamplerDeck(idx); };
     proHudOverlay.onActiveSamplerChanged = [this](int idx) { setActiveSamplerDeck(idx); };
 
@@ -256,13 +274,21 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                 {
                     const int deck = activeSamplerDeck;
                     auto& bus = (deck == 1) ? processorRef.chaosBusB : processorRef.chaosBus;
+                    const int padIdx = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
                     const char* bankId = (deck == 1) ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK;
                     juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
-                    bus.loadCustomFileAsync(f, [safeThis, bankId](bool ok) {
+                    bus.loadPadCustomFileAsync(padIdx, f, [safeThis, bankId, f, deck](bool ok) {
                         if (ok && safeThis != nullptr)
                         {
-                            safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
-                            safeThis->updateChaosBankLabel();
+                            auto& b2 = (deck == 1) ? safeThis->processorRef.chaosBusB : safeThis->processorRef.chaosBus;
+                            b2.loadCustomFileAsync(f, [safeThis, bankId](bool ok2) {
+                                if (ok2 && safeThis != nullptr)
+                                {
+                                    safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
+                                    safeThis->updateChaosBankLabel();
+                                    safeThis->repaint();
+                                }
+                            });
                             safeThis->repaint();
                         }
                     });
@@ -827,8 +853,8 @@ void OldSchoolBoxView::layoutChaosControls()
         chaosTrigButton.setBounds(scr.getX() + 146,      scr.getY() + 30, 56,  24);
         chaosWavButton.setBounds (scr.getRight() - 124,  scr.getY() + 30, 110, 24);
 
-        // DJ Vibe strip right below taller 146px waveform (y = +214): LOOP | REV | STUT | SPIRAL
-        const int vibeY = scr.getY() + 214;
+        // DJ Vibe strip below 4-Pad Mini-Sampler Bank (y = +242): LOOP | REV | STUT | SPIRAL
+        const int vibeY = scr.getY() + 242;
         chaosLoopButton.setBounds  (scr.getX() + 14,  vibeY, 92, 22);
         chaosRevButton.setBounds   (scr.getX() + 112, vibeY, 54, 22);
         chaosStutButton.setBounds  (scr.getX() + 172, vibeY, 64, 22);
@@ -1153,15 +1179,23 @@ void OldSchoolBoxView::filesDropped(const juce::StringArray& files, int, int)
         {
             const int deck = activeSamplerDeck;
             auto& bus = (deck == 1) ? processorRef.chaosBusB : processorRef.chaosBus;
+            const int padIdx = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
             const char* bankId = (deck == 1) ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK;
             const char* enId   = (deck == 1) ? ParamId::CHAOS_B_ENABLE : ParamId::CHAOS_ENABLE;
             juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
-            bus.loadCustomFileAsync(f, [safeThis, bankId, enId](bool ok) {
+            bus.loadPadCustomFileAsync(padIdx, f, [safeThis, bankId, enId, f, deck](bool ok) {
                 if (ok && safeThis != nullptr)
                 {
-                    safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
-                    safeThis->processorRef.apvts.getParameter(enId)->setValueNotifyingHost(1.0f);
-                    safeThis->updateChaosBankLabel();
+                    auto& b2 = (deck == 1) ? safeThis->processorRef.chaosBusB : safeThis->processorRef.chaosBus;
+                    b2.loadCustomFileAsync(f, [safeThis, bankId, enId](bool ok2) {
+                        if (ok2 && safeThis != nullptr)
+                        {
+                            safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
+                            safeThis->processorRef.apvts.getParameter(enId)->setValueNotifyingHost(1.0f);
+                            safeThis->updateChaosBankLabel();
+                            safeThis->repaint();
+                        }
+                    });
                     safeThis->stepGrid.setCoreScreen(StepGrid::CoreScreen::Sampler);
                     safeThis->repaint();
                 }
