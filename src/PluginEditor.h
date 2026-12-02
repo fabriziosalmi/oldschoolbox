@@ -161,6 +161,9 @@ private:
     int   masterPeakTicksL = 0, masterPeakTicksR = 0;
     double bootStartMs = 0.0;
     bool   bootDone    = false;
+    SpaceColours::NegativeInvertEffect negativeFx;
+    bool   negativeEffectAttached = false;
+    float  vizPhase = 0.0f;
     std::array<double, 4> tapTimesMs {};
     int    tapCount    = 0;
 

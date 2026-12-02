@@ -567,22 +567,82 @@ namespace SpaceColours
         return theme().isLight ? juce::Colours::black.withAlpha(0.10f) : juce::Colours::white.withAlpha(0.04f);
     }
 
-    // Optional Beat-Synced Visual FX mode (100% UI-thread, zero audio-thread overhead)
-    static constexpr int VIZ_OFF        = 0;
-    static constexpr int VIZ_SUBTLE     = 1;
-    static constexpr int VIZ_RAVE       = 2;
-    static constexpr int VIZ_STROBE     = 3;
-    static constexpr int VIZ_CRT_SCAN   = 4;
-    static constexpr int VIZ_ACID_PULSE = 5;
-    static constexpr int NUM_VIZ_MODES  = 6;
+    // Incremental 12-Level Beat-Synced Visual FX ladder (100% UI-thread, zero audio-thread overhead)
+    static constexpr int VIZ_OFF          = 0;
+    static constexpr int VIZ_SUBTLE       = 1;
+    static constexpr int VIZ_CRT_SCAN     = 2;
+    static constexpr int VIZ_ACID_PULSE   = 3;
+    static constexpr int VIZ_RAVE         = 4;
+    static constexpr int VIZ_LASER_WALL   = 5;
+    static constexpr int VIZ_STROBE       = 6;
+    static constexpr int VIZ_HYPNO_SPIRAL = 7;
+    static constexpr int VIZ_VHS_GLITCH   = 8;
+    static constexpr int VIZ_NEG_KICK     = 9;
+    static constexpr int VIZ_NEG_ACID     = 10;
+    static constexpr int VIZ_OVERDRIVE    = 11;
+    static constexpr int NUM_VIZ_MODES    = 12;
     inline int& vizMode() { static int m = VIZ_SUBTLE; return m; }
     inline const char* vizModeName(int m)
     {
         static const char* kVizNames[NUM_VIZ_MODES] = {
-            "OFF", "SUBTLE", "RAVE", "STROBE", "CRT SCAN", "ACID PULSE"
+            "0. OFF",
+            "1. SUBTLE",
+            "2. CRT SCAN",
+            "3. ACID PULSE",
+            "4. RAVE",
+            "5. LASER WALL",
+            "6. STROBE",
+            "7. HYPNO SPIRAL",
+            "8. VHS GLITCH",
+            "9. NEGATIVE KICK [CTRL]",
+            "10. NEGATIVE ACID [CTRL]",
+            "11. TEKNIVAL OVERDRIVE [CTRL]"
         };
         return kVizNames[std::clamp(m, 0, NUM_VIZ_MODES - 1)];
     }
+
+    // Fast full-console photographic Negative / X-Ray invert filter for Controller-Only Visual FX (0% audio cost)
+    class NegativeInvertEffect : public juce::ImageEffectFilter
+    {
+    public:
+        float strength = 0.0f; // 0 = dry, 1 = full photographic negative
+
+        void applyEffect(juce::Image& sourceImage, juce::Graphics& destContext,
+                         float /*scaleFactor*/, float alpha) override
+        {
+            const float s = std::clamp(strength, 0.0f, 1.0f);
+            if (s > 0.01f && sourceImage.isValid())
+            {
+                juce::Image::BitmapData bd(sourceImage, juce::Image::BitmapData::readWrite);
+                const int w = bd.width;
+                const int h = bd.height;
+                const int blend = static_cast<int>(s * 256.0f);
+                const int invBlend = 256 - blend;
+                for (int y = 0; y < h; ++y)
+                {
+                    auto* row = bd.getLinePointer(y);
+                    for (int x = 0; x < w; ++x)
+                    {
+                        auto* px = row + x * bd.pixelStride;
+                        if (bd.pixelStride >= 3)
+                        {
+                            // JUCE ARGB/RGB memory layout: first 3 bytes are B,G,R on little-endian macOS/Windows/Linux
+                            // Blend each channel toward (255 - c) cleanly (for premultiplied ARGB, cap at alpha)
+                            const int a = (bd.pixelStride >= 4) ? static_cast<int>(px[3]) : 255;
+                            for (int c = 0; c < 3; ++c)
+                            {
+                                const int orig = static_cast<int>(px[c]);
+                                const int inv  = std::max(0, a - orig);
+                                px[c] = static_cast<uint8_t>((orig * invBlend + inv * blend) >> 8);
+                            }
+                        }
+                    }
+                }
+            }
+            destContext.setOpacity(alpha);
+            destContext.drawImageAt(sourceImage, 0, 0);
+        }
+    };
 
     // Compatibility base constants (Obsidian defaults)
     const juce::Colour bg          { 0xff0d0e12 };

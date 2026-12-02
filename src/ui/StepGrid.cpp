@@ -1644,8 +1644,8 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
     const float kickPulse = visualState.kickPulse.load(std::memory_order_relaxed);
     const int   animFrame = visualState.kickCount.load(std::memory_order_relaxed) & 1;
 
-    // RAVE / STROBE / ACID PULSE: Chassis Edge LED Bars flanking the center core
-    if (vizM == SpaceColours::VIZ_RAVE || vizM == SpaceColours::VIZ_STROBE || vizM == SpaceColours::VIZ_ACID_PULSE)
+    // RAVE+ / ACID PULSE: Chassis Edge LED Bars flanking the center core
+    if (vizM >= SpaceColours::VIZ_ACID_PULSE)
     {
         const float subE = std::clamp((analyzerRef.getBand(0) + analyzerRef.getBand(1)) * 1.45f, 0.0f, 1.0f);
         const float acidE = std::clamp((analyzerRef.getBand(3) + analyzerRef.getBand(4)) * 1.35f, 0.0f, 1.0f);
@@ -1654,9 +1654,9 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
         juce::Colour edgeCol = isFill ? SpaceColours::themed(SpaceColours::neonCyan)
                              : isDrop ? SpaceColours::themed(SpaceColours::neonMagenta)
                                       : greenCol;
-        if (vizM == SpaceColours::VIZ_STROBE)
+        if (vizM == SpaceColours::VIZ_STROBE || vizM == SpaceColours::VIZ_OVERDRIVE)
             edgeCol = juce::Colours::white;
-        else if (vizM == SpaceColours::VIZ_ACID_PULSE)
+        else if (vizM == SpaceColours::VIZ_ACID_PULSE || vizM == SpaceColours::VIZ_NEG_ACID)
             edgeCol = SpaceColours::themed(SpaceColours::neonCyan).interpolatedWith(
                 SpaceColours::themed(SpaceColours::neonMagenta), acidE);
 
@@ -1674,16 +1674,16 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
 
     SpaceArt::drawCrtBezel(g, crt, greenCol, true, 7.0f, th.crtCenter, th.crtScanAlpha);
 
-    // SUBTLE / RAVE: Kick Sub-Breath on top CRT rim
+    // SUBTLE / RAVE+: Kick Sub-Breath on top CRT rim
     if (vizM >= SpaceColours::VIZ_SUBTLE && kickPulse > 0.03f)
     {
-        const float breathA = kickPulse * (vizM == SpaceColours::VIZ_RAVE ? 0.34f : 0.16f);
+        const float breathA = kickPulse * (vizM >= SpaceColours::VIZ_RAVE ? 0.34f : 0.16f);
         g.setColour(greenCol.withAlpha(breathA));
         g.drawRoundedRectangle(crt.reduced(1.0f), 6.0f, 1.4f);
     }
 
-    // RAVE mode: gentle 1/4-beat CRT phosphor scan wave across top HUD
-    if (vizM == SpaceColours::VIZ_RAVE && sequencer.isPlaying.load(std::memory_order_relaxed))
+    // RAVE+ modes: gentle 1/4-beat CRT phosphor scan wave across top HUD
+    if (vizM >= SpaceColours::VIZ_RAVE && sequencer.isPlaying.load(std::memory_order_relaxed))
     {
         const int st = sequencer.currentSteps[0].load(std::memory_order_relaxed);
         const float phase = static_cast<float>(st % 4) / 4.0f;

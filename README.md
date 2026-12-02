@@ -1,12 +1,12 @@
 # OldSchoolBox MKII
 
 A 16-channel procedural Acid / Free Tekno groovebox (8 synthesized synth/drum channels + dual 4-pad sequenced Sampler A & B decks), built with JUCE 8 as a **cross-platform VST3 / AU plugin and Standalone app (macOS Universal, Windows x64 & ARM64, Linux x86_64 & arm64)**.
-All 8 synth and drum voices (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, `PERC 2`, `BASS`, `ACID`) are synthesized from scratch with 8x2 per-channel header Insert FX, paired with a dual 4x16 pad-sequenced Chaos Sample Bus, SpiralFx dub unit, Chaosillator X-Y pad, 12 Factory Presets led by 7 Free Tekno / Teknival kits, 18 hardware skins, 6 Visual FX modes, and 10 hardware MIDI controller CC presets.
+All 8 synth and drum voices (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, `PERC 2`, `BASS`, `ACID`) are synthesized from scratch with 8x2 per-channel header Insert FX, paired with a dual 4x16 pad-sequenced Chaos Sample Bus, SpiralFx dub unit, Chaosillator X-Y pad, 12 Factory Presets led by 7 Free Tekno / Teknival kits, 18 hardware skins + custom `.osbtheme` JSON themes, 3 independent knob styles, 12 Visual FX modes, and 10 hardware MIDI controller CC presets.
 
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Format](https://img.shields.io/badge/format-VST3%20%7C%20AU%20%7C%20Standalone-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/version-0.9.1--MKII-orange)
+![Version](https://img.shields.io/badge/version-0.9.2--MKII-orange)
 
 ![OldSchoolBox MKII](screenshot.png)
 
@@ -72,7 +72,10 @@ Muted or non-soloed channels still tick their sidechain envelopes to avoid state
 - **Studio Minimal Top Bar**: uncluttered 7-control header (`OLDSCHOOLBOX` + version, `PRESET`, `[↺ ↻]`, centered `48.0 kHz` / hover Hint Bar, unified `EXPORT>`, auto-collapsing `AUTO`, Settings Gear `[⚙]`, `?`).
 - **18 Hardware Themes + Custom JSON Skins (`.osbtheme`)**: `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIANO LED`, `PORCELAIN`, `GAMEBOY`, `MIAMI 84`, `AMBER 82`, `TOXIC BIO`, `SAKURA`, `GOLD MK2`, `TEKNIVAL 23`, `ELECTRIBE EMX`, `MACKIE 1202`, `ACID PHOSPHOR`, and `RUST BUNKER`, plus import/export of custom `.osbtheme` JSON themes (`~/Documents/OldSchoolBox/Themes/`) and per-instance DAW/preset XML theme persistence.
 - **3 Independent Knob Styles (via Settings Gear `[⚙]`)**: switchable independently of the active theme: `CLASSIC (NOTCH)` (studio knurled), `METALLIC (DOT)` (CNC brushed aluminum with recessed glowing dot), and `VINTAGE MOOG (FLUTED)` (6-lobed scalloped skirted knob with brushed silver cap).
-- **6 Beat-Synced Visual FX Modes**: 100% UI-thread reactive lighting (`OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN`, `ACID PULSE`) with zero audio-thread overhead.
+- **12 Incremental Beat-Synced Visual FX Modes (3 Tiers)**: 100% UI-thread reactive lighting with zero audio-thread overhead:
+  - Studio & Live (readable): `0. OFF`, `1. SUBTLE`, `2. CRT SCAN`, `3. ACID PULSE`, `4. RAVE`
+  - Sound System (intense): `5. LASER WALL`, `6. STROBE`, `7. HYPNO SPIRAL`, `8. VHS GLITCH`
+  - Controller-Only Delirium (hands-free): `9. NEGATIVE KICK`, `10. NEGATIVE ACID`, `11. TEKNIVAL OVERDRIVE` (full-console photographic X-ray negative inversion + lasers + spiral + glitch + strobe).
 - **4-Slot Quick Jam Presets (`1 | 2 | 3 | 4` per channel)**: 1-click groove switching per instrument directly on each strip (`Shift+Click` saves custom groove, `Alt+Click` generates a variation).
 - **Master Output Fader (`OUT`) + 1176/SSL GR Meter**: dedicated vertical Master fader next to the L/R peak-hold meters, plus Ghost Dots, Live Modulation Rings, and Engineering Units HUD (`55.0 Hz (A1)`, `185 ms`, `+9.0 dB [MACKIE SAT]`).
 
@@ -444,7 +447,7 @@ Top row (LIVE):
 - Scene buttons A/B/C/D (click = queue, shift-click = save)
 - FILL button (1-bar fill on next bar, then restore)
 - PRESET button in top bar (Init + 12 factory presets + `.osb` user presets)
-- Settings Gear (`[⚙]`) in top bar (18 Themes, 6 Visual FX modes, Zoom, 10 MIDI Controller CC Presets, MIDI Out, Pro HUD)
+- Settings Gear (`[⚙]`) in top bar (18 Themes + `.osbtheme` JSON, 3 Knob Styles, 12 Visual FX modes, Zoom, 10 MIDI Controller CC Presets, MIDI Out, Pro HUD)
 
 Bottom row (master FX + analyzer):
 

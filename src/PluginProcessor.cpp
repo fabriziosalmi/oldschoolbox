@@ -652,7 +652,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             dl.throwTailActive = false;
     }
 
-    // ── Master Reverb (Freeverb plate, wet HPF @ 250 Hz + kick ducked #27/#28) ──
+    // ── Master Reverb (Dattorro 1997 plate tank, wet HPF @ 250 Hz + kick ducked) ──
     if (reverbMix > 0.001f || smReverbMix > 0.001f)
     {
         for (int i = 0; i < blockSize; ++i)
