@@ -226,16 +226,16 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
         mixPanKnobs[idx(ch)] = std::move(mk);
     }
     {
-        static const char* kSecIds[6] = {
-            ParamId::KICK_PITCHENV, ParamId::KICK_SUB,
+        static const char* kSecIds[7] = {
+            ParamId::KICK_PITCHENV, ParamId::KICK_SUB, ParamId::KICK_RUMBLE,
             ParamId::BASS1_ACCENT,  ParamId::SC_BASS1,
             ParamId::BASS2_ACCENT,  ParamId::SC_BASS2
         };
-        static const char* kSecNames[6] = {
-            "KICK P-ENV", "KICK SUB", "BASS1 ACCENT", "BASS1 SC", "BASS2 ACCENT", "BASS2 SC"
+        static const char* kSecNames[7] = {
+            "KICK P-ENV", "KICK SUB", "KICK RMBL", "BASS1 ACCENT", "BASS1 SC", "BASS2 ACCENT", "BASS2 SC"
         };
-        static const int kSecCh[6] = { 0, 0, 6, 6, 7, 7 };
-        for (int i = 0; i < 6; ++i)
+        static const int kSecCh[7] = { 0, 0, 0, 6, 6, 7, 7 };
+        for (int i = 0; i < 7; ++i)
         {
             auto sk = std::make_unique<DjKnob>(kSecIds[i], &apvts, midiLearnRef, kSecNames[i]);
             sk->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::channelColor(kSecCh[i]));
@@ -306,8 +306,8 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
         const char* kStyle = (ch < 4) ? "909" : (ch < 6) ? "fm" : "303";
         if (mixPanKnobs[idx(ch)]) mixPanKnobs[idx(ch)]->getProperties().set("knobStyle", kStyle);
     }
-    static const char* kSecStyle[6] = { "909", "909", "303", "303", "303", "303" };
-    for (int i = 0; i < 6; ++i)
+    static const char* kSecStyle[7] = { "909", "909", "909", "303", "303", "303", "303" };
+    for (int i = 0; i < 7; ++i)
         if (mixSecKnobs[static_cast<size_t>(i)]) mixSecKnobs[static_cast<size_t>(i)]->getProperties().set("knobStyle", kSecStyle[i]);
 
     // ── Transport PLAY/STOP & SWING ──
@@ -534,6 +534,34 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     };
     addAndMakeVisible(hubVarBtn);
 
+    hubRotLBtn.setButtonText("<ROT");
+    hubRotLBtn.setTooltip("Rotate selected channel pattern left by 1 step");
+    hubRotLBtn.onClick = [this] {
+        undoRef.push(sequencer);
+        sequencer.rotateChannel(selectedChannel, -1);
+        repaint();
+    };
+    addAndMakeVisible(hubRotLBtn);
+
+    hubRotRBtn.setButtonText("ROT>");
+    hubRotRBtn.setTooltip("Rotate selected channel pattern right by 1 step");
+    hubRotRBtn.onClick = [this] {
+        undoRef.push(sequencer);
+        sequencer.rotateChannel(selectedChannel, 1);
+        repaint();
+    };
+    addAndMakeVisible(hubRotRBtn);
+
+    hubEucBtn.setButtonText("EUC");
+    hubEucBtn.setTooltip("Open Euclidean rhythm generator for selected channel");
+    hubEucBtn.onClick = [this] {
+        auto popup = std::make_unique<EuclideanPopup>(sequencer, selectedChannel,
+            [this] { undoRef.push(sequencer); repaint(); });
+        juce::CallOutBox::launchAsynchronously(std::move(popup),
+            localAreaToGlobal(hubEucBtn.getBounds()), nullptr);
+    };
+    addAndMakeVisible(hubEucBtn);
+
     hubRndBtn.setButtonText("RND");
     hubRndBtn.setTooltip("Smart-randomize selected channel pattern");
     hubRndBtn.onClick = [this] {
@@ -674,8 +702,8 @@ void StepGrid::refreshThemeColors()
     for (int ch = 0; ch < NUM_CH; ++ch)
         if (mixPanKnobs[idx(ch)])
             mixPanKnobs[idx(ch)]->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::channelColor(ch).withMultipliedSaturation(0.75f));
-    static const int kSecCh[6] = { 0, 0, 6, 6, 7, 7 };
-    for (int i = 0; i < 6; ++i)
+    static const int kSecCh[7] = { 0, 0, 0, 6, 6, 7, 7 };
+    for (int i = 0; i < 7; ++i)
         if (mixSecKnobs[static_cast<size_t>(i)])
             mixSecKnobs[static_cast<size_t>(i)]->setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::channelColor(kSecCh[i]));
     if (swingKnob)
@@ -880,7 +908,7 @@ void StepGrid::resized()
     }
     for (int ch = 0; ch < NUM_CH; ++ch)
         if (mixPanKnobs[idx(ch)]) mixPanKnobs[idx(ch)]->setVisible(false);
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 7; ++i)
         if (mixSecKnobs[static_cast<size_t>(i)]) mixSecKnobs[static_cast<size_t>(i)]->setVisible(false);
 
     // ── 8 Uniform Left-to-Right Channel Strips: 30px Header + [Meter + Fader + M/S] -> [4 Knobs] ──
@@ -994,35 +1022,41 @@ void StepGrid::resized()
     // ── Screen-Specific Interactive Controls inside mainScreenRect ──
     const auto scr = mainScreenRect();
     const bool showSeqFooter = (coreScreen == CoreScreen::Seq);
+    const bool isBassFooter  = showSeqFooter && (selectedChannel >= 6);
     hubVarBtn.setVisible(showSeqFooter);
+    hubRotLBtn.setVisible(showSeqFooter);
+    hubRotRBtn.setVisible(showSeqFooter);
+    hubEucBtn.setVisible(showSeqFooter && !isBassFooter);
     hubRndBtn.setVisible(showSeqFooter);
     hubClrBtn.setVisible(showSeqFooter);
-    acidRndBtn.setVisible(showSeqFooter && selectedChannel >= 6);
-    acidScaleBtn.setVisible(showSeqFooter && selectedChannel >= 6);
+    acidRndBtn.setVisible(isBassFooter);
+    acidScaleBtn.setVisible(isBassFooter);
 
     if (showSeqFooter)
     {
         const int fy = scr.getBottom() - 28;
-        // Balanced distribution: VAR on left | ACID + SCALE centered (on 303s) | RND + CLR on right
-        hubVarBtn.setBounds   (scr.getX() + 14,       fy, 46, 20);
-        acidRndBtn.setBounds  (scr.getCentreX() - 48, fy, 44, 20);
-        acidScaleBtn.setBounds(scr.getCentreX() + 2,  fy, 48, 20);
-        hubRndBtn.setBounds   (scr.getRight() - 106,  fy, 44, 20);
-        hubClrBtn.setBounds   (scr.getRight() - 56,   fy, 44, 20);
+        hubVarBtn.setBounds   (scr.getX() + 10,       fy, 40, 20);
+        hubRotLBtn.setBounds  (scr.getX() + 54,       fy, 40, 20);
+        hubRotRBtn.setBounds  (scr.getX() + 98,       fy, 40, 20);
+        hubEucBtn.setBounds   (scr.getX() + 144,      fy, 38, 20);
+        acidRndBtn.setBounds  (scr.getX() + 148,      fy, 42, 20);
+        acidScaleBtn.setBounds(scr.getX() + 194,      fy, 48, 20);
+        hubRndBtn.setBounds   (scr.getRight() - 102,  fy, 44, 20);
+        hubClrBtn.setBounds   (scr.getRight() - 54,   fy, 44, 20);
     }
 
     // ── MIX Screen Knobs (dedicated mirror knobs — never steal Face B strip knobs) ──
     if (coreScreen == CoreScreen::Mix)
     {
-        const int mx = scr.getX() + 14;
-        const int mw = scr.getWidth() - 28;
-        const float p1 = static_cast<float>(mw) / 6.0f;
-        for (int i = 0; i < 6; ++i)
+        const int mx = scr.getX() + 10;
+        const int mw = scr.getWidth() - 20;
+        const float p1 = static_cast<float>(mw) / 7.0f;
+        for (int i = 0; i < 7; ++i)
         {
             if (auto* sk = mixSecKnobs[static_cast<size_t>(i)].get())
             {
-                const int kx = mx + static_cast<int>(std::round((static_cast<float>(i) + 0.5f) * p1)) - 21;
-                sk->setBounds(kx, scr.getY() + 42, 42, 42);
+                const int kx = mx + static_cast<int>(std::round((static_cast<float>(i) + 0.5f) * p1)) - 20;
+                sk->setBounds(kx, scr.getY() + 42, 40, 40);
                 sk->setVisible(true);
             }
         }
@@ -2137,8 +2171,7 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     const float velH = 114.0f;
     g.setFont(SpaceArt::monoFont(8.0f, true));
     g.setColour(chCol.withAlpha(0.90f));
-    g.drawText("GATE", static_cast<int>(oled.getX() + 6), static_cast<int>(velY + 8), 34, 12, juce::Justification::centredLeft);
-    g.drawText("VEL",  static_cast<int>(oled.getX() + 6), static_cast<int>(velY + 24), 34, 12, juce::Justification::centredLeft);
+    g.drawText("VEL",  static_cast<int>(oled.getX() + 6), static_cast<int>(velY + velH * 0.42f), 34, 12, juce::Justification::centredLeft);
 
     for (int s = 0; s < 16; ++s)
     {
@@ -2271,7 +2304,7 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
             const auto segR = juce::Rectangle<float>(colR.getX(), sy, colR.getWidth(), segH);
             if (i < lit)
                 // Calm muted amber when 100% (default), bright vivid amber when <100% (real exception!)
-                g.setColour(isException ? probCol.withAlpha(0.92f) : probCol.withAlpha(0.20f));
+                g.setColour(isException ? probCol.withAlpha(0.92f) : probCol.withAlpha(0.36f));
             else
                 g.setColour(SpaceColours::oledBg().brighter(0.08f));
             g.fillRoundedRectangle(segR, 1.0f);
@@ -2347,9 +2380,10 @@ void StepGrid::paintMatrixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         }
 
         g.setFont(SpaceArt::monoFont(8.5f, true));
-        g.setColour(muted ? SpaceColours::textDim : chCol);
-        g.drawText(kChannelShort[ch], static_cast<int>(oled.getX() + 8), static_cast<int>(ry),
-                   static_cast<int>(lblW - 10), static_cast<int>(rowH), juce::Justification::centredLeft);
+        g.setColour(muted ? SpaceColours::txtDim() : chCol);
+        g.drawText(muted ? (juce::String(kChannelShort[ch]) + " M") : juce::String(kChannelShort[ch]),
+                   static_cast<int>(oled.getX() + 6), static_cast<int>(ry),
+                   static_cast<int>(lblW - 6), static_cast<int>(rowH), juce::Justification::centredLeft);
 
         for (int s = 0; s < 16; ++s)
         {
@@ -2366,7 +2400,7 @@ void StepGrid::paintMatrixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
             }
             else if (on)
             {
-                g.setColour(muted ? chCol.withAlpha(0.30f) : chCol.withAlpha(isPlay ? 1.0f : 0.85f));
+                g.setColour(muted ? chCol.withAlpha(0.18f) : chCol.withAlpha(isPlay ? 1.0f : 0.85f));
                 g.fillRoundedRectangle(cell, 2.5f);
                 if (isPlay)
                 {
@@ -2397,14 +2431,14 @@ void StepGrid::paintMixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     g.setColour(SpaceColours::textMid);
     g.drawText("KICK & BASS 303 SECONDARY", static_cast<int>(oled.getX() + 14), static_cast<int>(oled.getY() + 26), 220, 14, juce::Justification::centredLeft);
 
-    static const char* secLabels[6] = { "K-PENV", "K-SUB", "B1-ACC", "B1-SC", "B2-ACC", "B2-SC" };
-    g.setFont(SpaceArt::monoFont(8.0f, true));
-    for (int i = 0; i < 6; ++i)
+    static const char* secLabels[7] = { "K-PENV", "K-SUB", "K-RMBL", "B1-ACC", "B1-SC", "B2-ACC", "B2-SC" };
+    g.setFont(SpaceArt::monoFont(7.6f, true));
+    for (int i = 0; i < 7; ++i)
     {
         if (auto* sk = mixSecKnobs[static_cast<size_t>(i)].get())
         {
             const auto kb = sk->getBounds();
-            g.setColour(SpaceColours::textBright.withAlpha(0.88f));
+            g.setColour(SpaceColours::txtBright().withAlpha(0.88f));
             g.drawText(secLabels[i], kb.getX() - 8, kb.getBottom() + 3, kb.getWidth() + 16, 12, juce::Justification::centred);
         }
     }
@@ -2572,7 +2606,7 @@ void StepGrid::paintChaosXyScreen(juce::Graphics& g, juce::Rectangle<float> oled
 
     g.setFont(SpaceArt::monoFont(10.5f, true));
     g.setColour(xyCol);
-    g.drawText("CHAOS // X-Y LIVE PAD",
+    g.drawText("XY // LIVE FX PAD",
                static_cast<int>(oled.getX() + 8), static_cast<int>(oled.getY() + 6),
                static_cast<int>(oled.getWidth() - 16), 16, juce::Justification::centred);
 
@@ -2606,6 +2640,16 @@ void StepGrid::paintChaosXyScreen(juce::Graphics& g, juce::Rectangle<float> oled
     g.drawVerticalLine(static_cast<int>(cx), padR.getY() + 4.0f, padR.getBottom() - 4.0f);
     g.setColour(liveOn ? juce::Colours::white : xyCol);
     g.fillEllipse(cx - 5.5f, cy - 5.5f, 11.0f, 11.0f);
+
+    const int xyMode = chaosillatorRef.mode.load(std::memory_order_relaxed);
+    g.setFont(SpaceArt::monoFont(7.8f, true));
+    g.setColour(xyCol.withAlpha(0.72f));
+    g.drawText(juce::String("Y: ") + Chaosillator::axisYName(xyMode),
+               static_cast<int>(padR.getX() + 8), static_cast<int>(padR.getY() + 5),
+               120, 12, juce::Justification::centredLeft);
+    g.drawText(juce::String("X: ") + Chaosillator::axisXName(xyMode),
+               static_cast<int>(padR.getX() + 8), static_cast<int>(padR.getBottom() - 18),
+               120, 14, juce::Justification::centredLeft);
 
     g.setFont(SpaceArt::monoFont(8.5f, false));
     g.setColour(SpaceColours::txtDim());
@@ -2871,11 +2915,11 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     {
         const float corr = analyzerRef.getPhaseCorr(); // -1..+1
         const float trackX = phR.getX() + 68.0f;
-        const float trackW = phR.getWidth() - 124.0f;
+        const float trackW = phR.getWidth() - 138.0f;
         const float midX = trackX + trackW * 0.5f;
-        const float dotX = trackX + (corr * 0.5f + 0.5f) * trackW;
+        const float dotX = std::clamp(trackX + (corr * 0.5f + 0.5f) * trackW, trackX + 4.0f, trackX + trackW - 4.0f);
         g.setFont(SpaceArt::monoFont(7.4f, true));
-        g.setColour(SpaceColours::textMid);
+        g.setColour(SpaceColours::txtMid());
         g.drawText("CORR", static_cast<int>(phR.getX() + 6), static_cast<int>(phR.getY() + 4), 42, 14, juce::Justification::centredLeft);
 
         // Scale labels & ticks: -1, 0 (pronounced center tick), +1
@@ -2883,7 +2927,7 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         g.setColour(SpaceColours::neonRed.withAlpha(0.75f));
         g.drawText("-1", static_cast<int>(trackX - 18), static_cast<int>(phR.getY() + 4), 15, 14, juce::Justification::centredRight);
         g.setColour(greenCol.withAlpha(0.80f));
-        g.drawText("+1", static_cast<int>(trackX + trackW + 3), static_cast<int>(phR.getY() + 4), 16, 14, juce::Justification::centredLeft);
+        g.drawText("+1", static_cast<int>(trackX + trackW + 7), static_cast<int>(phR.getY() + 4), 18, 14, juce::Justification::centredLeft);
 
         // Track rail + pronounced center 0 tick
         g.setColour(juce::Colours::white.withAlpha(0.08f));

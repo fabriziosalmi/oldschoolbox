@@ -278,20 +278,23 @@ void ProHudOverlay::refreshHeaderControls()
     const bool isSampler = (activeTab == Tab::Sampler);
     const bool isXy      = (activeTab == Tab::ChaosXy);
 
-    tabSeqProBtn.setColour(juce::TextButton::buttonColourId,
-        isSeq ? SpaceColours::neonCyan.withAlpha(0.85f) : SpaceColours::bg.brighter(0.08f));
-    tabSeqProBtn.setColour(juce::TextButton::textColourOffId,
-        isSeq ? juce::Colours::black : SpaceColours::txtMid());
+    tabSeqProBtn.setToggleState(isSeq, juce::dontSendNotification);
+    tabSeqProBtn.setColour(juce::TextButton::buttonColourId, SpaceColours::bg.brighter(0.08f));
+    tabSeqProBtn.setColour(juce::TextButton::buttonOnColourId, SpaceColours::neonCyan.withAlpha(0.32f));
+    tabSeqProBtn.setColour(juce::TextButton::textColourOffId, SpaceColours::txtMid());
+    tabSeqProBtn.setColour(juce::TextButton::textColourOnId, SpaceColours::neonCyan);
 
-    tabSamplerProBtn.setColour(juce::TextButton::buttonColourId,
-        isSampler ? SpaceColours::neonMagenta.withAlpha(0.85f) : SpaceColours::bg.brighter(0.08f));
-    tabSamplerProBtn.setColour(juce::TextButton::textColourOffId,
-        isSampler ? juce::Colours::black : SpaceColours::txtMid());
+    tabSamplerProBtn.setToggleState(isSampler, juce::dontSendNotification);
+    tabSamplerProBtn.setColour(juce::TextButton::buttonColourId, SpaceColours::bg.brighter(0.08f));
+    tabSamplerProBtn.setColour(juce::TextButton::buttonOnColourId, SpaceColours::neonMagenta.withAlpha(0.32f));
+    tabSamplerProBtn.setColour(juce::TextButton::textColourOffId, SpaceColours::txtMid());
+    tabSamplerProBtn.setColour(juce::TextButton::textColourOnId, SpaceColours::neonMagenta);
 
-    tabChaosXyBtn.setColour(juce::TextButton::buttonColourId,
-        isXy ? SpaceColours::neonPurple.withAlpha(0.85f) : SpaceColours::bg.brighter(0.08f));
-    tabChaosXyBtn.setColour(juce::TextButton::textColourOffId,
-        isXy ? juce::Colours::white : SpaceColours::txtMid());
+    tabChaosXyBtn.setToggleState(isXy, juce::dontSendNotification);
+    tabChaosXyBtn.setColour(juce::TextButton::buttonColourId, SpaceColours::bg.brighter(0.08f));
+    tabChaosXyBtn.setColour(juce::TextButton::buttonOnColourId, SpaceColours::neonPurple.withAlpha(0.35f));
+    tabChaosXyBtn.setColour(juce::TextButton::textColourOffId, SpaceColours::txtMid());
+    tabChaosXyBtn.setColour(juce::TextButton::textColourOnId, SpaceColours::neonPurple.brighter(0.35f));
 
     for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
     {
@@ -603,8 +606,15 @@ void ProHudOverlay::paintSeqPro(juce::Graphics& g)
                 const auto bar = (mt > 0)
                     ? juce::Rectangle<int>(r.getX(), cy - h, r.getWidth(), h)
                     : juce::Rectangle<int>(r.getX(), cy, r.getWidth(), h);
-                g.setColour(SpaceColours::neonPurple.withAlpha((on ? 0.88f : 0.30f) * dimAlpha));
+                g.setColour(SpaceColours::neonCyan.withAlpha((on ? 0.90f : 0.35f) * dimAlpha));
                 g.fillRect(bar);
+            }
+            else if (s < patLen)
+            {
+                const auto dotCol = on ? SpaceColours::neonCyan.withAlpha(0.75f * dimAlpha)
+                                       : SpaceColours::txtDim().withAlpha(0.28f * dimAlpha);
+                g.setColour(dotCol);
+                g.fillEllipse(static_cast<float>(r.getCentreX()) - 2.2f, static_cast<float>(cy) - 2.2f, 4.4f, 4.4f);
             }
         }
 
@@ -684,28 +694,87 @@ void ProHudOverlay::paintSamplerPro(juce::Graphics& g)
                chaosWaveRect.getX(), chaosWaveRect.getBottom() - 20, chaosWaveRect.getWidth() - 12, 16,
                juce::Justification::centredRight);
 
-    const int lastStep = bus.getLastStep();
-    const bool gateOpen = bus.isGateOpen();
     g.setFont(SpaceArt::silkFont(8.5f, true));
     g.setColour(magCol);
-    g.drawText("EUCLIDEAN GATE (16 STEPS)", chaosGateRect.getX(), chaosGateRect.getY() - 16, 220, 14, juce::Justification::centredLeft);
+    g.drawText("4-PAD MINI-SAMPLER BANK  (CLICK: PLAY/QNT  |  SHIFT+CLICK: INSTANT  |  FOOTER: STOP / LOOP / REV)",
+               chaosGateRect.getX(), chaosGateRect.getY() - 16, 620, 14, juce::Justification::centredLeft);
 
-    const float gw = static_cast<float>(chaosGateRect.getWidth()) / 16.0f;
-    for (int s = 0; s < 16; ++s)
+    const int selPad = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
+    const float padGap = 10.0f;
+    const float padW = (static_cast<float>(chaosGateRect.getWidth()) - padGap * 3.0f) / 4.0f;
+    const auto greenCol  = SpaceColours::themed(SpaceColours::neonGreen);
+    const auto yellowCol = SpaceColours::themed(SpaceColours::neonYellow);
+    const auto cyanCol   = SpaceColours::themed(SpaceColours::neonCyan);
+
+    for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
     {
-        const auto sr = juce::Rectangle<float>(static_cast<float>(chaosGateRect.getX()) + static_cast<float>(s) * gw + 2.0f,
+        const auto& pad = bus.pads[static_cast<size_t>(p)];
+        const bool isSel    = (p == selPad);
+        const bool isPlay   = pad.playing.load(std::memory_order_relaxed);
+        const bool isQueued = pad.queuedTrigger.load(std::memory_order_relaxed);
+        const bool isLoop   = pad.loopEnabled.load(std::memory_order_relaxed);
+        const bool isRev    = pad.reverse.load(std::memory_order_relaxed);
+        const float pPh     = pad.playheadNorm.load(std::memory_order_relaxed);
+        const float pPk     = std::clamp(pad.peakOut.load(std::memory_order_relaxed) * 1.4f, 0.0f, 1.0f);
+        const int pVolPct   = static_cast<int>(std::round(pad.gain.load(std::memory_order_relaxed) * 100.0f));
+        const int pSemis    = static_cast<int>(std::round(pad.pitchSemis.load(std::memory_order_relaxed)));
+
+        const auto pr = juce::Rectangle<float>(static_cast<float>(chaosGateRect.getX()) + static_cast<float>(p) * (padW + padGap),
                                                static_cast<float>(chaosGateRect.getY()),
-                                               gw - 4.0f,
-                                               static_cast<float>(chaosGateRect.getHeight()));
-        const bool isCur = (s == lastStep);
-        g.setColour(isCur ? (gateOpen ? SpaceColours::neonCyan.withAlpha(0.85f) : magCol.withAlpha(0.45f))
-                          : th.panelBg.brighter(0.08f));
-        g.fillRoundedRectangle(sr, 4.0f);
-        g.setColour(isCur ? juce::Colours::white : th.sectionLine.withAlpha(0.55f));
-        g.drawRoundedRectangle(sr, 4.0f, isCur ? 1.4f : 0.8f);
-        g.setFont(SpaceArt::monoFont(10.0f, true));
-        g.setColour(isCur ? juce::Colours::black : SpaceColours::txtMid());
-        g.drawText(juce::String(s + 1), sr.toNearestInt(), juce::Justification::centred);
+                                               padW, static_cast<float>(chaosGateRect.getHeight()));
+        g.setColour(isPlay ? magCol.withAlpha(0.18f) : th.panelBg.darker(0.25f));
+        g.fillRoundedRectangle(pr, 5.0f);
+        g.setColour(isQueued ? yellowCol : (isPlay ? greenCol : (isSel ? magCol : th.sectionLine.withAlpha(0.65f))));
+        g.drawRoundedRectangle(pr, 5.0f, (isSel || isPlay || isQueued) ? 1.6f : 1.0f);
+
+        const auto hdrR = pr.withHeight(22.0f);
+        g.setColour(isSel ? magCol.withAlpha(0.22f) : juce::Colours::white.withAlpha(0.04f));
+        g.fillRoundedRectangle(hdrR, 4.0f);
+        g.setFont(SpaceArt::monoFont(9.5f, true));
+        g.setColour(isSel ? juce::Colours::white : magCol);
+        g.drawText("PAD " + juce::String(p + 1) + "  //  " + bus.getPadDisplayName(p),
+                   static_cast<int>(hdrR.getX() + 8), static_cast<int>(hdrR.getY()),
+                   static_cast<int>(hdrR.getWidth() - 26), 22, juce::Justification::centredLeft);
+        g.setColour(isQueued ? yellowCol : (isPlay ? greenCol : SpaceColours::txtDim().withAlpha(0.35f)));
+        g.fillEllipse(hdrR.getRight() - 14.0f, hdrR.getCentreY() - 4.0f, 8.0f, 8.0f);
+
+        const auto bodyR = juce::Rectangle<float>(pr.getX() + 6.0f, hdrR.getBottom() + 4.0f,
+                                                  pr.getWidth() - 12.0f, pr.getHeight() - 56.0f);
+        g.setColour(isPlay ? greenCol.withAlpha(0.14f) : juce::Colours::white.withAlpha(0.03f));
+        g.fillRoundedRectangle(bodyR, 4.0f);
+        g.setFont(SpaceArt::monoFont(10.5f, true));
+        g.setColour(isQueued ? yellowCol : (isPlay ? greenCol : (isLoop ? yellowCol : SpaceColours::txtBright())));
+        g.drawText(isQueued ? "QUEUED" : (isPlay ? (isLoop ? "LOOPING" : "PLAYING") : (isLoop ? "LOOP READY" : "TRIG")),
+                   bodyR.withHeight(bodyR.getHeight() * 0.55f).toNearestInt(), juce::Justification::centred);
+        g.setFont(SpaceArt::monoFont(8.5f, true));
+        g.setColour(SpaceColours::txtMid());
+        g.drawText("VOL " + juce::String(pVolPct) + "%   |   PITCH " + (pSemis >= 0 ? "+" : "") + juce::String(pSemis) + " st",
+                   bodyR.withTrimmedTop(bodyR.getHeight() * 0.48f).toNearestInt(), juce::Justification::centred);
+
+        const float fill = (isPlay && pPh >= 0.0f) ? std::clamp(pPh, 0.0f, 1.0f) : pPk;
+        if (fill > 0.02f)
+        {
+            g.setColour((pPk > 0.85f ? yellowCol : greenCol).withAlpha(0.88f));
+            g.fillRoundedRectangle(bodyR.getX() + 4.0f, bodyR.getBottom() - 4.5f,
+                                   (bodyR.getWidth() - 8.0f) * fill, 3.0f, 1.5f);
+        }
+
+        const auto footR = juce::Rectangle<float>(pr.getX() + 6.0f, pr.getBottom() - 26.0f, pr.getWidth() - 12.0f, 20.0f);
+        const float bw = (footR.getWidth() - 8.0f) / 3.0f;
+        auto drawBtn = [&](int idxB, const char* lbl, bool lit, juce::Colour col) {
+            const auto br = juce::Rectangle<float>(footR.getX() + static_cast<float>(idxB) * (bw + 4.0f),
+                                                   footR.getY(), bw, footR.getHeight());
+            g.setColour(lit ? col.withAlpha(0.32f) : SpaceColours::keyOffBg());
+            g.fillRoundedRectangle(br, 3.0f);
+            g.setColour(lit ? col : col.withAlpha(0.38f));
+            g.drawRoundedRectangle(br, 3.0f, 0.8f);
+            g.setFont(SpaceArt::monoFont(8.2f, true));
+            g.setColour(lit ? juce::Colours::white : SpaceColours::txtMid());
+            g.drawText(lbl, br.toNearestInt(), juce::Justification::centred);
+        };
+        drawBtn(0, "STOP", isPlay, SpaceColours::neonRed);
+        drawBtn(1, "LOOP", isLoop, yellowCol);
+        drawBtn(2, "REV",  isRev,  cyanCol);
     }
 }
 
@@ -754,6 +823,13 @@ void ProHudOverlay::paintChaosXy(juce::Graphics& g)
                + "  ->  " + juce::String(Chaosillator::targetName(tgt)),
                chaosXyRect.getX() + 14, chaosXyRect.getY() + 10, chaosXyRect.getWidth() - 28, 18,
                juce::Justification::centredLeft);
+
+    g.setFont(SpaceArt::monoFont(9.5f, true));
+    g.setColour(xyCol.withAlpha(0.75f));
+    g.drawText(juce::String("Y: ") + Chaosillator::axisYName(md),
+               chaosXyRect.getX() + 14, chaosXyRect.getY() + 30, 140, 16, juce::Justification::centredLeft);
+    g.drawText(juce::String("X: ") + Chaosillator::axisXName(md),
+               chaosXyRect.getX() + 14, chaosXyRect.getBottom() - 24, 140, 18, juce::Justification::centredLeft);
 
     g.setFont(SpaceArt::monoFont(9.5f, false));
     g.setColour(SpaceColours::txtDim());
@@ -874,6 +950,39 @@ void ProHudOverlay::mouseDown(const juce::MouseEvent& e)
         {
             dragZone = DragZone::ChaosWave;
             applyDragAt(e, true);
+            return;
+        }
+        if (chaosGateRect.contains(e.getPosition()))
+        {
+            auto& bus = activeBus();
+            const float padGap = 10.0f;
+            const float padW = (static_cast<float>(chaosGateRect.getWidth()) - padGap * 3.0f) / 4.0f;
+            const float ex = static_cast<float>(e.x), ey = static_cast<float>(e.y);
+            for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+            {
+                const auto pr = juce::Rectangle<float>(static_cast<float>(chaosGateRect.getX()) + static_cast<float>(p) * (padW + padGap),
+                                                       static_cast<float>(chaosGateRect.getY()),
+                                                       padW, static_cast<float>(chaosGateRect.getHeight()));
+                if (!pr.contains(ex, ey)) continue;
+                bus.selectedPad.store(p, std::memory_order_release);
+                bus.syncPreviewFromPad(p);
+                const auto footR = juce::Rectangle<float>(pr.getX() + 6.0f, pr.getBottom() - 26.0f, pr.getWidth() - 12.0f, 20.0f);
+                if (footR.contains(ex, ey))
+                {
+                    const int sub = std::clamp(static_cast<int>((ex - footR.getX()) * 3.0f / std::max(1.0f, footR.getWidth())), 0, 2);
+                    if (sub == 0)      bus.stopPad(p);
+                    else if (sub == 1) bus.togglePadLoop(p);
+                    else               bus.togglePadReverse(p);
+                }
+                else if (e.mods.isShiftDown())
+                    bus.togglePadPlay(p);
+                else
+                    bus.queueOrTogglePad(p, sequencer.isPlaying.load(std::memory_order_relaxed),
+                                         sequencer.quantizeMode.load(std::memory_order_relaxed));
+                refreshHeaderControls();
+                repaint();
+                return;
+            }
         }
         return;
     }

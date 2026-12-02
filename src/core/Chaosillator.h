@@ -45,6 +45,18 @@ public:
         return kNames[std::clamp(m, 0, ModeCount - 1)];
     }
 
+    static const char* axisXName(int m)
+    {
+        static const char* kX[ModeCount] = { "CUTOFF", "TIME", "CRUSH", "RATE" };
+        return kX[std::clamp(m, 0, ModeCount - 1)];
+    }
+
+    static const char* axisYName(int m)
+    {
+        static const char* kY[ModeCount] = { "RESO", "FDBK", "LPF", "DRIVE" };
+        return kY[std::clamp(m, 0, ModeCount - 1)];
+    }
+
     // UI -> Audio atomics
     std::atomic<bool>  engaged { false }; // true while mouse down on XY pad (or latched)
     std::atomic<bool>  hold    { false }; // keeps effect engaged after mouse release

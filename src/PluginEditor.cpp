@@ -1474,8 +1474,8 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
         // Right Pillar: Micro-labels for AUTO MUT & DRF mini-knobs inside Auto pill
         g.setFont(SpaceArt::silkFont(7.0f, true));
         g.setColour(SpaceColours::txtMid());
-        g.drawText("MUT", 1126, 6, 24, 14, juce::Justification::centredRight);
-        g.drawText("DRF", 1180, 6, 24, 14, juce::Justification::centredRight);
+        g.drawText("MUT", 1122, 6, 24, 14, juce::Justification::centredRight);
+        g.drawText("DRF", 1176, 6, 24, 14, juce::Justification::centredRight);
 
         SpaceArt::drawInvader(g, 0, animFrame, w - 26.0f, 6.0f, 2,
                               isClipping ? SpaceColours::neonRed : SpaceColours::themed(SpaceColours::neonGreen),
@@ -1714,7 +1714,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             {
                 g.setFont(SpaceArt::silkFont(7.2f, true));
                 g.setColour(SpaceColours::themed(SpaceColours::neonYellow).brighter(0.15f));
-                g.drawText("DRV", 698, modY + 118, 20, 12, juce::Justification::centredRight);
+                g.drawText("DRV", 693, modY + 118, 20, 12, juce::Justification::centredRight);
             }
 
             // Always-visible Center MASTER OUT L/R Stereo Meter
@@ -1895,9 +1895,9 @@ void OldSchoolBoxView::resized()
     // Face A: DRIVE, COMP, WASH
     if (masterKnobs[0].knob) masterKnobs[0].knob->setBounds(444, fxKy, 46, 46); // DRIVE
     if (masterKnobs[3].knob) masterKnobs[3].knob->setBounds(510, fxKy, 46, 46); // COMP
-    isoHighButton.setBounds(594, modY + 50, 36, 16);
-    isoMidButton.setBounds (594, modY + 69, 36, 16);
-    isoLowButton.setBounds (594, modY + 88, 36, 16);
+    isoHighButton.setBounds(591, modY + 50, 42, 16);
+    isoMidButton.setBounds (591, modY + 69, 42, 16);
+    isoLowButton.setBounds (591, modY + 88, 42, 16);
     if (masterKnobs[7].knob) masterKnobs[7].knob->setBounds(650, fxKy, 46, 46); // WASH
     monoSubButton.setBounds(594, modY + 114, 66, 18);
     killSubButton.setBounds(664, modY + 114, 60, 18);
