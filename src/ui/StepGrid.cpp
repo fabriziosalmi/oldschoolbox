@@ -8,11 +8,11 @@
 namespace
 {
 static const char* kChannelTitles[8] = {
-    "KICK 909", "SNARE", "HATS", "TOM",
-    "PERC 1", "PERC 2", "BASS 1 303", "BASS 2 303"
+    "KICK", "SNARE", "HATS", "TOM",
+    "PERC 1", "PERC 2", "BASS", "ACID"
 };
 static const char* kChannelShort[8] = {
-    "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS1", "BASS2"
+    "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS", "ACID"
 };
 static const char* kChannelBadge[8] = {
     "[909 kick]", "[909 snare]", "[909 hat]", "[909 tom]",
@@ -250,7 +250,7 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
             ParamId::BASS2_ACCENT,  ParamId::SC_BASS2
         };
         static const char* kSecNames[7] = {
-            "KICK P-ENV", "KICK SUB", "KICK RMBL", "BASS1 ACCENT", "BASS1 SC", "BASS2 ACCENT", "BASS2 SC"
+            "KICK P-ENV", "KICK SUB", "KICK RMBL", "BASS ACCENT", "BASS SC", "ACID ACCENT", "ACID SC"
         };
         static const int kSecCh[7] = { 0, 0, 0, 6, 6, 7, 7 };
         for (int i = 0; i < 7; ++i)
@@ -296,19 +296,19 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     channelParams[5].add(apvts, ParamId::PERC2_NOISE, "NOISE", *this, SpaceColours::channelColor(5), midiLearnRef, "PERC2");
     channelParams[5].add(apvts, ParamId::PERC2_PITCH, "PITCH", *this, SpaceColours::channelColor(5), midiLearnRef, "PERC2");
 
-    channelParams[6].add(apvts, ParamId::BASS1_CUTOFF, "CUTOFF", *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
-    channelParams[6].add(apvts, ParamId::BASS1_RESO,   "RES",    *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
-    channelParams[6].add(apvts, ParamId::BASS1_ENVMOD, "ENV",    *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
-    channelParams[6].add(apvts, ParamId::BASS1_DECAY,  "DECAY",  *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
-    channelParams[6].add(apvts, ParamId::BASS1_ACCENT, "ACCENT", *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
-    channelParams[6].add(apvts, ParamId::SC_BASS1,     "SC",     *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
+    channelParams[6].add(apvts, ParamId::BASS1_CUTOFF, "CUTOFF", *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
+    channelParams[6].add(apvts, ParamId::BASS1_RESO,   "RES",    *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
+    channelParams[6].add(apvts, ParamId::BASS1_ENVMOD, "ENV",    *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
+    channelParams[6].add(apvts, ParamId::BASS1_DECAY,  "DECAY",  *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
+    channelParams[6].add(apvts, ParamId::BASS1_ACCENT, "ACCENT", *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
+    channelParams[6].add(apvts, ParamId::SC_BASS1,     "SC",     *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
 
-    channelParams[7].add(apvts, ParamId::BASS2_CUTOFF, "CUTOFF", *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
-    channelParams[7].add(apvts, ParamId::BASS2_RESO,   "RES",    *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
-    channelParams[7].add(apvts, ParamId::BASS2_ENVMOD, "ENV",    *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
-    channelParams[7].add(apvts, ParamId::BASS2_DECAY,  "DECAY",  *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
-    channelParams[7].add(apvts, ParamId::BASS2_ACCENT, "ACCENT", *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
-    channelParams[7].add(apvts, ParamId::SC_BASS2,     "SC",     *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
+    channelParams[7].add(apvts, ParamId::BASS2_CUTOFF, "CUTOFF", *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
+    channelParams[7].add(apvts, ParamId::BASS2_RESO,   "RES",    *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
+    channelParams[7].add(apvts, ParamId::BASS2_ENVMOD, "ENV",    *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
+    channelParams[7].add(apvts, ParamId::BASS2_DECAY,  "DECAY",  *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
+    channelParams[7].add(apvts, ParamId::BASS2_ACCENT, "ACCENT", *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
+    channelParams[7].add(apvts, ParamId::SC_BASS2,     "SC",     *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
 
     // Assign per-section physical knob hardware styles (909 Drums | Elektron Percs | Silver TB-303)
     for (int ch = 0; ch < NUM_CH; ++ch)

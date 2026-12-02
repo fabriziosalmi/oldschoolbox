@@ -34,8 +34,8 @@ public:
             { "TOM FX1: Tribal Dub Delay 3/16 (BPM synced)",               "TOM FX2: Analog Tape Drive (warm saturation)" },
             { "PERC 1 FX1: Jet Flanger (beat-synced Hermite)",             "PERC 1 FX2: Dub Delay 2/3 Beat (BPM synced)" },
             { "PERC 2 FX1: Jet Flanger (beat-synced Hermite)",             "PERC 2 FX2: Dub Delay 2/3 Beat (BPM synced)" },
-            { "BASS 1 FX1: RAT Acid Overdrive (2x OS diode clip)",         "BASS 1 FX2: Bass Filter HPF 135 Hz (kick clearance)" },
-            { "BASS 2 FX1: RAT Acid Overdrive (2x OS diode clip)",         "BASS 2 FX2: Bass Filter HPF 135 Hz (kick clearance)" }
+            { "BASS FX1: RAT Acid Overdrive (2x OS diode clip)",           "BASS FX2: Bass Filter HPF 135 Hz (kick clearance)" },
+            { "ACID FX1: RAT Acid Overdrive (2x OS diode clip)",           "ACID FX2: Bass Filter HPF 135 Hz (kick clearance)" }
         };
         const int c = std::clamp(ch, 0, NUM_CHANNELS - 1);
         const int s = std::clamp(slot, 0, 1);

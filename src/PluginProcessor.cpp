@@ -359,9 +359,9 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         const auto& ev = subBlockEvents.events[static_cast<size_t>(nextEventIdx)];
         if (ev.type == TransportSync::ScheduledEvent::Type::ChaosStep)
         {
-            // 4x16 per-pad sequencer always runs on the master clock (independent of AUTO chaos generator)
-            chaosBus.onPadSeqStep(ev.note);
-            chaosBusB.onPadSeqStep(ev.note);
+            // 4x16 per-pad sequencer + live GATE/STUT always run on master clock (independent of AUTO)
+            chaosBus.onPadSeqStep(ev.note, chaosBar, chaosGate, &audioRng);
+            chaosBusB.onPadSeqStep(ev.note, chaosBar, chaosBGate, &audioRng);
             if (chaosOn)
                 chaosBus.onStep(ev.note, chaosBar, chaosInFill, chaosBank, chaosDens, chaosGate, chaosPitch, audioRng, autoDubThrow);
             if (chaosBOn)
@@ -513,7 +513,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         for (int i = 0; i < blockSize; ++i)
         {
             float cL = 0.0f, cR = 0.0f;
-            chaosBus.process(cL, cR, chaosGrit, chaosVol, fxDuckBuf[i]);
+            chaosBus.process(cL, cR, chaosGrit, chaosVol, fxDuckBuf[i], chaosPitch, chaosOn);
             analyzer.feedChaosSample(cL, cR);
             dstL[i] += cL;
             dstR[i] += cR;
@@ -529,7 +529,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         for (int i = 0; i < blockSize; ++i)
         {
             float cL = 0.0f, cR = 0.0f;
-            chaosBusB.process(cL, cR, chaosBGrit, chaosBVol, fxDuckBuf[i]);
+            chaosBusB.process(cL, cR, chaosBGrit, chaosBVol, fxDuckBuf[i], chaosBPitch, chaosBOn);
             analyzer.feedChaosBSample(cL, cR);
             dstL[i] += cL;
             dstR[i] += cR;

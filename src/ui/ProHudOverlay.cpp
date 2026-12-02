@@ -7,7 +7,7 @@
 namespace
 {
 const char* kChNames[Sequencer::NUM_CHANNELS] = {
-    "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS1", "BASS2"
+    "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS", "ACID"
 };
 } // namespace
 

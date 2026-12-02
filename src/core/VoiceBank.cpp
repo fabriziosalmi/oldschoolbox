@@ -223,8 +223,16 @@ void VoiceBank::renderBus(int ch, float* L, float* R, int n, float vol)
     // Safety: if called with null buffers, nothing to do
     if (L == nullptr) return;
 
-    // Refresh bass params every buffer so automation & BeatLfo are tracked smoothly
-    if (ch == OsbBus::BASS1)
+    // Refresh Kick & Bass params every buffer so live tweaks (RUMBLE/DRIVE/CUTOFF/RESO) & BeatLfo track smoothly
+    if (ch == OsbBus::KICK)
+    {
+        const float tightDec = (raw(ParamId::TIGHT) > 0.5f) ? 0.62f : 1.0f;
+        kick.setParams({ modded(0, 0, ParamId::KICK_TUNE), modded(0, 1, ParamId::KICK_DECAY) * tightDec,
+                         raw(ParamId::KICK_PUNCH), raw(ParamId::KICK_PITCHENV),
+                         raw(ParamId::KICK_DRIVE), raw(ParamId::KICK_SUB),
+                         raw(ParamId::KICK_RUMBLE) });
+    }
+    else if (ch == OsbBus::BASS1)
         bass[0].setParams({ modded(6, 0, ParamId::BASS1_CUTOFF), modded(6, 1, ParamId::BASS1_RESO),
                             raw(ParamId::BASS1_ENVMOD), raw(ParamId::BASS1_DECAY),
                             raw(ParamId::BASS1_ACCENT) });

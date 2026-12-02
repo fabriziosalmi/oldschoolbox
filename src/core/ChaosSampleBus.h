@@ -327,11 +327,32 @@ public:
         setPadPattern(padIdx, static_cast<uint16_t>(m & 0xFFFFu));
     }
 
-    // Audio thread: sample-accurate 16th-note trigger for the 4-pad sequencer (runs even when AUTO is OFF!)
-    void onPadSeqStep(int stepInBar) noexcept
+    // Audio thread: sample-accurate 16th-note trigger for the 4-pad sequencer + live GATE & STUT (runs even when AUTO is OFF!)
+    void onPadSeqStep(int stepInBar, int64_t currentBar = 0, float gateAmt = 0.0f, uint32_t* rngPtr = nullptr) noexcept
     {
         const int s = stepInBar & 15;
         lastStepIdx.store(s, std::memory_order_relaxed);
+
+        // Keep Euclidean rhythmic gate alive for pads even when AUTO is OFF
+        if (s == 0 && (currentBar % 4 == 0) && rngPtr != nullptr)
+        {
+            *rngPtr = nextRng(*rngPtr);
+            const int hits = 5 + static_cast<int>((*rngPtr) % 9u);
+            const int rot  = static_cast<int>(((*rngPtr) >> 8) % 16u);
+            eucMask = Euclidean::generate(hits, 16, rot);
+        }
+        const bool gateOpen = (gateAmt < 0.05f) || (((eucMask >> s) & 1ULL) != 0);
+        gateTarget = gateOpen ? 1.0f : (1.0f - gateAmt * 0.92f);
+        lastGateOpen.store(gateOpen, std::memory_order_relaxed);
+
+        // Momentary 1/16 STUT works directly on the selected pad even when AUTO is OFF!
+        if (stutterHeld.load(std::memory_order_relaxed))
+        {
+            const int sel = std::clamp(selectedPad.load(std::memory_order_relaxed), 0, NUM_PADS - 1);
+            triggerPadAudio(pads[static_cast<size_t>(sel)]);
+            return;
+        }
+
         for (int p = 0; p < NUM_PADS; ++p)
         {
             auto& pad = pads[static_cast<size_t>(p)];
@@ -676,10 +697,15 @@ public:
         }
     }
 
-    // Audio thread: render one stereo sample (pre-ducking; caller passes kick duck gain)
-    void process(float& outL, float& outR, float grit, float vol, float kickDuckGain)
+    // Audio thread: render one stereo sample (pre-ducking; caller passes kick duck gain + live deck pitch)
+    void process(float& outL, float& outR, float grit, float vol, float kickDuckGain,
+                 float deckPitchNorm = 0.35f, bool autoChaosOn = false)
     {
         outL = outR = 0.0f;
+        // When AUTO is OFF, the PTCH knob acts as real-time deck pitch transpose (0.35 default = 0 st)
+        const double deckPitchMul = autoChaosOn
+            ? 1.0
+            : std::pow(2.0, static_cast<double>(std::clamp(deckPitchNorm, 0.0f, 1.0f) - 0.35f) * 18.0 / 12.0);
 
         float mainRaw = 0.0f;
         bool mainOn = false;
@@ -778,7 +804,8 @@ public:
                         pad.cachedPitchSemis = pSemis;
                         pad.cachedPlayRate   = std::pow(2.0, static_cast<double>(pSemis) / 12.0);
                     }
-                    pad.playPos += pad.revPlay ? -pad.cachedPlayRate : pad.cachedPlayRate;
+                    const double effRate = pad.cachedPlayRate * deckPitchMul;
+                    pad.playPos += pad.revPlay ? -effRate : effRate;
                     pad.playheadNorm.store(std::clamp(static_cast<float>(pad.playPos) / static_cast<float>(len), 0.0f, 1.0f),
                                            std::memory_order_relaxed);
                     if (!pad.muted.load(std::memory_order_relaxed))

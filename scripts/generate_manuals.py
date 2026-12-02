@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Procedural Manual Generator for OldSchoolBox MKII.
 
-Single source of truth: extracts version, plugin codes, all 80 APVTS parameters
-(ranges, steps, defaults), bus layout, MIDI note & CC preset maps, BeatLFO
-rates/waves/targets, ChaosSampleBus banks/loops, Chaosillator modes/targets,
-Acid Scales, Factory Presets, and all 13 hardware themes directly from C++.
+Single source of truth: extracts version, plugin codes, all APVTS parameters
+(ranges, steps, defaults), bus layout, MIDI note & 10 CC controller presets,
+BeatLFO rates/waves/targets, 8x2 Channel Insert FX, ChaosSampleBus banks/loops,
+Chaosillator modes/targets, Acid Scales, 12 Factory Presets, and all 18 hardware
+themes directly from C++.
 
 Generates:
   - docs/manual/OldSchoolBox-Manual-EN.md
@@ -92,14 +93,14 @@ def extract_params(id_map: dict[str, str], buses: list[str]) -> list[Param]:
         params.append(Param(f"pan_{i}", f"{b} Pan", "Float", "0.0 (L) .. 0.5 (C) .. 1.0 (R)", "0.5", "Mixer (Channels 1-8)"))
 
     group_map = [
-        ("KICK_", "Voice 1: Kick"),
-        ("SNARE_", "Voice 2: Snare"),
-        ("HATS_", "Voice 3: Hats"),
-        ("TOM_", "Voice 4: Tom"),
-        ("PERC1_", "Voice 5: Perc 1 (Metallic FM)"),
-        ("PERC2_", "Voice 6: Perc 2 (Noise/Tone)"),
-        ("BASS1_", "Voice 7: Bass 1 (303 Offbeat)"),
-        ("BASS2_", "Voice 8: Bass 2 (303 Acid)"),
+        ("KICK_", "Voice 1: KICK"),
+        ("SNARE_", "Voice 2: SNARE"),
+        ("HATS_", "Voice 3: HATS"),
+        ("TOM_", "Voice 4: TOM"),
+        ("PERC1_", "Voice 5: PERC 1 (Metallic FM)"),
+        ("PERC2_", "Voice 6: PERC 2 (Noise/Tone)"),
+        ("BASS1_", "Voice 7: BASS (303 Offbeat)"),
+        ("BASS2_", "Voice 8: ACID (303 Acid)"),
         ("SC_", "Sidechain (Kick -> Bass)"),
         ("SWING", "Global & Timing"),
         ("MIDI_OUT", "Global & Timing"),
@@ -162,7 +163,13 @@ def extract_midi_presets(id_map: dict[str, str]) -> dict[str, list[tuple[int, st
         "Generic16": "Standard / Generic 16-Knob",
         "LaunchControlXL": "Novation LaunchControl XL",
         "AkaiMidiMix": "Akai MidiMix",
-        "CompactLive303": "Live 303 + Master",
+        "CompactLive303": "Live 303 + Master (Compact 16)",
+        "KorgNanoKontrol2": "Korg nanoKONTROL2",
+        "AkaiApc40Mk2": "Akai APC40 MKII",
+        "BehringerBcr2000": "Behringer BCR2000 (32-Rot Tekno)",
+        "AllenHeathXoneK2": "Allen & Heath Xone:K2",
+        "ArturiaBeatStep": "Arturia BeatStep (16 Encoders)",
+        "FaderfoxEc4": "Faderfox EC4 / PC12",
     }
     for key, label in names.items():
         m = re.search(rf"case\s+PresetId::{key}:(.*?)break;", txt, re.S)
@@ -210,7 +217,15 @@ def extract_themes() -> list[str]:
 
 def extract_factory_presets() -> list[str]:
     txt = read_text("src/core/FactoryPresets.h")
-    return re.findall(r'^\s*"([A-Za-z0-9 ]+)",\s*$', txt, re.M)
+    return re.findall(r'^\s*"([A-Za-z0-9 /+-]+)",\s*$', txt, re.M)
+
+
+def extract_channel_fx() -> list[tuple[str, str]]:
+    txt = read_text("src/core/ChannelInsertFx.h")
+    m = re.search(r"kTips\[NUM_CHANNELS\]\[2\]\s*=\s*\{(.*?)\};", txt, re.S)
+    if not m:
+        return []
+    return re.findall(r'\{\s*"([^"]+)",\s*"([^"]+)"\s*\}', m.group(1))
 
 
 def extract_release_date() -> str:
@@ -285,14 +300,20 @@ def build_manual(lang: str, data: dict) -> str:
     themes = data["themes"]
     fpresets = data["factory_presets"]
     scales = data["scales"]
+    ch_fx = data["channel_fx"]
     today = extract_release_date()
 
     is_en = lang == "en"
     param_count = len(params)
 
+    ui_names = ["KICK", "SNARE", "HATS", "TOM", "PERC 1", "PERC 2", "BASS", "ACID"]
     lfo_rows = "\n".join(
-        f"| {i + 1} | **{buses[i]}** | `{lfo['targets'][i][0]}` | `{lfo['targets'][i][1]}` |"
+        f"| {i + 1} | **{ui_names[i]}** | `{lfo['targets'][i][0]}` | `{lfo['targets'][i][1]}` |"
         for i in range(len(buses))
+    )
+    ch_fx_rows = "\n".join(
+        f"| {i + 1} | **{ui_names[i]}** | {ch_fx[i][0].split(': ', 1)[-1]} | {ch_fx[i][1].split(': ', 1)[-1]} |"
+        for i in range(min(len(ui_names), len(ch_fx)))
     )
     scale_rows = "\n".join(
         f"| `{name}` | `{', '.join(str(x) for x in intervals)}` |"
@@ -339,21 +360,22 @@ OldSchoolBox MKII is a cross-platform, real-time procedural Acid and Free Tekno 
 ## 1.2 Signal Flow
 
 ```text
-[8 Synthesized Voices: Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2]
+[8 Synthesized Voices: KICK, SNARE, HATS, TOM, PERC 1, PERC 2, BASS, ACID]
+  -> 8x2 Per-Channel Header Insert FX (RT-safe, 5 ms anti-click, natural delay/reverb tails)
   -> Per-voice Volume & Equal-Power Pan (-3 dB law) + 5 ms click-free Mute/Solo ramp
   -> Per-voice Mono Crossover (< 300 Hz, or < 150 Hz in TIGHT mode)
   -> Optional Per-Voice Aux Stereo Outputs (Buses 1..8) + Sum to Main Stereo Bus
-  -> Master Drive ("Mackie 1202 Redline", 2x oversampled asymmetric saturation)
-  -> Dual Sampler A & B (8 Tekno DNA banks + custom WAV/AIFF <= 8 s, kick-ducked)
-  -> SpiralFx (Jet Flanger + 3/16 gated decaying dub delay + drive from Perc1/Perc2/Samplers)
+  -> Master Drive ("Mackie 1202 Redline", 1st-order ADAA ln(cosh(x)) asymmetric saturation)
+  -> Dual 4x16 Pad-Sequenced Sampler A & B (8 Tekno DNA banks + custom WAV/AIFF <= 8 s, kick-ducked)
+  -> SpiralFx (4-pt Hermite Jet Flanger + 3/16 gated decaying dub delay + fastTanh drive from Perc1/Perc2/Samplers)
   -> Master Delay (4-pt Hermite cubic tape delay, free or BPM-synced, 300 Hz HPF, 6 kHz LP, DUB THROW)
-  -> Master Reverb (Freeverb plate, 160 Hz input HPF, 250 Hz wet HPF, kick-ducked)
+  -> Master Reverb (Dattorro 1997 modulated figure-8 plate tank, 160 Hz input HPF, 250 Hz wet HPF, kick-ducked)
   -> Master 8 Hz DC Blocker -> Glue Compressor (65 Hz SC HPF, RMS+Peak detector)
   -> LR4 (24 dB/oct) M/S Mono-Maker (Side HPF @ 120 Hz) + TIGHT 40 Hz low-cut
-  -> Chaosillator X-Y Pad (MASTER or exclusive routing on DRUMS / BASS / CHAOS / single channel)
+  -> Chaosillator X-Y Pad (dual parallel LP+HP SVF, 4-pt Hermite Dub, continuous Crush, 2x OS Gate; MASTER or exclusive channel/group routing)
   -> 3-Band LR4 DJ Isolator (LOW <250 Hz / MID 250..2500 Hz / HIGH >2500 Hz)
   -> Bipolar DJ WASH Filter (SVF LP <-> Bypass <-> HP) + Momentary KILL SUB (24 dB/oct HPF @ 120 Hz)
-  -> Master Output Fader (OUT, 0..1.25) -> True-Peak Limiter (-0.3 dBTP)
+  -> Master Output Fader (OUT, 0..1.25) -> C1 Soft-Knee Dual-Release True-Peak Limiter (-0.3 dBTP)
   -> Output Analyzer (L/R Peak+RMS meters, GR meter, phase-locked CRT oscilloscope, 8-band spectrum)
 ```
 
@@ -391,11 +413,11 @@ By default, OldSchoolBox opens at **160 BPM with Kick soloed** for immediate sou
 
 ## 3.1 Layout Zones
 
-- **Top Command Bar:** `PLAY/STOP`, BPM display, Quantize mode (`QNT: 1B / 1/4 / OFF`), Scenes `A / B / C / D`, `REVERT`, `FILL`, `UNDO`, `INIT` (Factory & `.osb` User Presets), `WAV>` / `MID>` DAW drag-and-drop, `MIDI` Out & controller presets, `PRO` HUD overlay, `THEME`, `VIZ`, and Help (`?`).
-- **8 Channel Strips (4 Left + 4 Right):** Left column holds `KICK`, `SNARE`, `HATS`, `TOM`; right column holds `PERC1`, `PERC2`, `BASS1`, `BASS2`. Each strip contains a vertical Volume fader, optical Peak-Hold meter, `M` (Mute), `S` (Solo), `VAR`, `H`, `LFO`, `FLIP` (Face A synth knobs / Face B Pan & secondary parameters), 4 Quick-Jam slots (`1 | 2 | 3 | 4`), and 4 main rotary knobs.
-- **Center Command Core (1U Status + 3U Screen):** Switchable screens: `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL` (Sampler A/B), `CHAOS` (X-Y pad), and `SCOPE`.
+- **Studio Minimal Top Bar:** `OLDSCHOOLBOX` + clickable version badge, `PRESET` ({len(fpresets)} Factory Presets + `.osb` User Presets), Undo/Redo (`[↺ ↻]`), centered Telemetry / Hover Hint Bar (`48.0 kHz` / live control description), unified `EXPORT>` (left-drag 4-bar WAV, click menu for WAV Loop / MIDI Clip / All Stems), auto-collapsing `AUTO` (`MUT`/`DRF` appear only when active), Settings Gear (`[⚙]` for {len(themes)} Themes, 6 Visual FX modes, Zoom `65%..200%`, {len(data['midi_presets'])} MIDI CC Presets, MIDI Out, `PRO HUD`), and Help (`?`).
+- **8 Channel Strips (4 Left + 4 Right):** Left column holds `KICK`, `SNARE`, `HATS`, `TOM`; right column holds `PERC 1`, `PERC 2`, `BASS`, `ACID`. Each strip contains a vertical Volume fader, optical Peak-Hold meter, `M` (Mute), `S` (Solo), 2 icon-only header Insert FX toggles (`FX1` / `FX2`) before `LFO`, `FLIP` (Face A synth knobs / Face B Pan & secondary parameters), 4 Quick-Jam slots (`1 | 2 | 3 | 4`), and 4 main rotary knobs.
+- **Center Command Core (1U Status + 3U Screen):** Transport (`PLAY/STOP`, BPM, `QNT: 1B / 1/4 / OFF`, Scenes `A / B / C / D`, `REVERT`, `FILL`) and switchable screens: `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL` (4x16 Pad-Sequenced Sampler A/B), `CHAOS` (X-Y pad), and `SCOPE`.
 - **Bottom Bar (3x416 px Symmetric Bays):** `SAMPLER A` (left), `MASTER` FX + `OUT` fader + GR/L/R meters (center), `SAMPLER B` (right).
-- **PRO HUD Overlay (`Tab` / `PRO`):** Resizable 3-tab cockpit (`SEQ PRO` 64-step lane editor, `SAMPLER PRO` full-width CRT waveform & Euclidean gate, `CHAOS X-Y` pad).
+- **PRO HUD Overlay (`Tab` / Gear menu):** Resizable 3-tab cockpit (`SEQ PRO` 64-step lane editor, `SAMPLER PRO` full-width CRT waveform & Euclidean gate, `CHAOS X-Y` pad).
 
 ## 3.2 Knob, Fader & UI Gestures
 
@@ -409,13 +431,21 @@ By default, OldSchoolBox opens at **160 BPM with Kick soloed** for immediate sou
 | `Right-Click` on knob | 1-Click MIDI CC Learn (`Shift + Right-Click` clears CC binding) |
 | `Shift + Click` on `M` | Instant Mute bypass (ignores `QNT` boundary) |
 | `Right-Click` on Strip Header | Open Euclidean Rhythm Generator popup for that channel |
-| `Shift + Click` on `THEME` | Open dropdown menu with all {len(themes)} hardware themes |
+| Click Gear (`[⚙]`) | Open Themes ({len(themes)}), Visual FX (6), Zoom, MIDI CC Presets ({len(data['midi_presets'])}), MIDI Out, Pro HUD |
 
-## 3.3 Hardware Themes ({len(themes)} Skins) & Visual FX
+## 3.3 Hardware Themes ({len(themes)} Skins) & Visual FX (6 Modes)
 
 Available themes: {themes_inline}.
 
-Visual FX (`VIZ`) runs 100% on the UI thread at 60 FPS with zero audio-thread cost (`VIZ OFF`, `VIZ SUB`, `VIZ RAVE`). Selected **Theme**, **VIZ**, and **Window Zoom** (`65%..200%`) are saved globally to `OldSchoolBox/OldSchoolBox.settings` and restored automatically on every new plugin instance.
+Visual FX (`VIZ`) runs 100% on the UI thread at 60 FPS with zero audio-thread cost across 6 modes: `OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN`, and `ACID PULSE`. Selected **Theme**, **VIZ**, and **Window Zoom** (`65%..200%`) are saved globally to `OldSchoolBox/OldSchoolBox.settings` and restored automatically on every new plugin instance.
+
+## 3.4 Per-Channel Header Insert FX (8x2 Icon Toggles)
+
+Each channel strip header includes two icon-only Insert FX toggles immediately before `LFO`. Every FX uses 5 ms anti-click ramps, zero heap allocations, and preserves natural delay/reverb tails when bypassed:
+
+| Ch | Channel | FX 1 (Left Icon) | FX 2 (Right Icon) |
+|----|---------|------------------|-------------------|
+{ch_fx_rows}
 
 ---
 
@@ -427,8 +457,8 @@ Visual FX (`VIZ`) runs 100% on the UI thread at 60 FPS with zero audio-thread co
 4. **TOM (`TomVoice`):** Dual-stage pitch sweep (15 ms + 60 ms), 1.5 kHz HP click + 2nd-harmonic punch transient, 8 kHz analog LP body, `fastTanh` saturation.
 5. **PERC 1 (`Perc1Voice`):** Dual inharmonic FM/ring-mod sine oscillators with 8 ms attack pitch sweep, 800 Hz-12 kHz bandpass, 2x oversampled `fastTanh` drive. Tapped into `SpiralFx`.
 6. **PERC 2 (`Perc2Voice`):** Dual-stage pitch sweep (8 ms + 40 ms), 1-8 kHz band-passed noise with faster noise decay envelope, 10 kHz LP tonal body. Tapped into `SpiralFx`.
-7. **BASS 1 (`BassVoice` - Offbeat 303):** 4x oversampled ZDF 18 dB/oct diode ladder with 96-tap windowed-sinc FIR decimator, saw+sub oscillator mix, sub-bass resonance compensation, accent resonance envelope, kick sidechain (`SC_BASS1`).
-8. **BASS 2 (`BassVoice` - Acid 303):** 4x oversampled ZDF diode ladder with 2-pole 135 Hz HPF for screaming acid cuts, asymmetric square shaper, capacitor charge accumulation on legato, asymmetric slide portamento, fixed component-tolerance seed for bit-identical renders, kick sidechain (`SC_BASS2`).
+7. **BASS (`BassVoice` - Offbeat 303):** 4x oversampled ZDF 18 dB/oct diode ladder with 96-tap windowed-sinc FIR decimator, 4x OS Devil Fish Filter-FM, saw+sub oscillator mix, sub-bass resonance compensation, accent resonance envelope, sample-rate-invariant 18 Hz DC blocker, kick sidechain (`SC_BASS1`).
+8. **ACID (`BassVoice` - Acid 303):** 4x oversampled ZDF diode ladder with 2-pole 135 Hz HPF for screaming acid cuts, asymmetric square shaper, capacitor charge accumulation on legato, asymmetric slide portamento, fixed component-tolerance seed for bit-identical renders, sample-rate-invariant 18 Hz DC blocker, kick sidechain (`SC_BASS2`).
 
 ---
 
@@ -472,11 +502,12 @@ Constrains `RND` and `ACID` bass randomizers to underground intervals (semitones
 
 # 6. Dual Sampler A/B, SpiralFx, Chaosillator & Master Chain
 
-- **Dual Sampler A & B (`ChaosSampleBus`):** Two independent sample buses selectable via `[A | B]` in `SMPL` and `SAMPLER PRO`.
+- **Dual 4x16 Pad-Sequenced Sampler A & B (`ChaosSampleBus`):** Two independent 4-pad sample decks (`P1..P4`) selectable via `[A | B]` in `SMPL` and `SAMPLER PRO`, giving 8 sample sequencer lanes synced to the master clock.
+  - **4x16 Pad Sequencer (`SMPL`):** Swipe-to-paint step toggles across `P1..P4`, compact 48 px waveform preview, right-click pad menu (Load WAV/AIFF, Trim/Slice, Reverse, Loop Mode, Clear). Patterns persist in DAW state (`sq0..sq3`) and `.osb` presets.
   - **Banks:** {banks_inline}
   - **Loop Modes:** {loops_inline}
-  - **Custom Samples:** Load any WAV/AIFF (up to 8 s) via `DROP WAV` or drag-and-drop anywhere on the plugin window. Decoded off-thread and swapped lock-free; file paths persist in DAW state and `.osb` presets.
-  - **Processing:** 24 dB/oct 400 Hz HPF + megaphone resonant bandpass, Akai S950 SR reducer/grit + 13.5 kHz analog LP, Euclidean 1/16 auto-gate, click-to-slice start point, reverse, momentary 1/16 stutter, and kick ducking.
+  - **Custom Samples:** Load any WAV/AIFF (up to 8 s) via pad right-click or drag-and-drop anywhere on the plugin window. Decoded off-thread and swapped lock-free; file paths persist in DAW state and `.osb` presets.
+  - **Processing:** 4-pt Hermite interpolation with 1.5 ms click-free attack/loop fade-in, active per-pad stereo pan, 24 dB/oct 400 Hz HPF + megaphone resonant bandpass, continuous Akai S950 `GRIT` + 13.5 kHz analog LP, Euclidean 1/16 `GATE`, 1/16 `STUT`, live `PTCH` deck transpose (all active with or without `AUTO`), and kick ducking.
 - **SpiralFx (`SPIRAL` + `DRV`):** Beat-synced Jet Flanger + 3/16 gated decaying dub delay + overdrive fed exclusively by `PERC1`, `PERC2`, `SAMPLER A`, and `SAMPLER B`. Click = 2-beat throw; `Shift+Click` = latch.
 - **Chaosillator X-Y Pad:**
   - **Modes:** {xy_modes_inline}
@@ -505,9 +536,9 @@ Constrains `RND` and `ACID` bass randomizers to underground intervals (semitones
 | `56` | Toggle 1-bar Fill (captures `preFillSnapshot` and triggers on `currentBar + 1`) |
 | `57` | Toggle Internal Play / Stop |
 
-## 7.3 Built-In MIDI Controller CC Presets
+## 7.3 Built-In MIDI Controller CC Presets ({len(data['midi_presets'])} Controllers)
 
-Right-click the **`MIDI`** button in the top bar to load a controller preset in 1 click (mappings persist in DAW state and flush at 60 Hz even with the editor closed). Ready-to-use Ableton Live (`UserConfiguration.txt`) and generic CSV/JSON maps live in `daw-templates/`.
+Open the Settings Gear (`[⚙]`) in the top bar and choose **MIDI Controller Preset** to load any hardware mapping in 1 click (mappings persist in DAW state and flush at 60 Hz even with the editor closed). Ready-to-use Ableton Live (`UserConfiguration.txt`) and generic CSV/JSON maps live in `daw-templates/`.
 
 {render_midi_presets(data['midi_presets'], 'en')}
 
@@ -515,15 +546,14 @@ Right-click the **`MIDI`** button in the top bar to load a controller preset in 
 
 # 8. Export, User Presets & Keyboard Shortcuts
 
-## 8.1 Direct DAW Drag & Drop & Stems
+## 8.1 Direct DAW Drag & Drop & Stems (`EXPORT>`)
 
-- **Left-drag `WAV>`:** Renders a seamless 2-pass, 4-bar, 24-bit stereo WAV **1:1 through the full Master FX, Dual Sampler A/B, SpiralFx, and BeatLFO chain**.
-- **Right-click `WAV>`:** Exports 24-bit 4-bar stereo stems into a chosen folder: `01_KICK..08_BASS2` plus `09_SAMPLER_A` and `10_SAMPLER_B` whenever active.
-- **Left-drag `MID>`:** Exports a 4-bar Standard MIDI File (Drums Ch 10, Bass1 Ch 1, Bass2 Ch 2) including global `SWING`, per-step micro-timing, and 303 slide/accent/octave attributes.
+- **Left-drag `EXPORT>`:** Renders a seamless 2-pass, 4-bar, 24-bit stereo WAV **1:1 through the full Master FX, 8x2 Channel Insert FX, Dual Sampler A/B, SpiralFx, and BeatLFO chain**.
+- **Click `EXPORT>`:** Opens the export menu for 4-bar WAV Loop, 4-bar Standard MIDI File (Drums Ch 10, `BASS` Ch 1, `ACID` Ch 2 with `SWING`, micro-timing, and 303 slide/accent/octave), or All 24-bit Stereo Stems (`01_KICK..08_BASS2` plus `09_SAMPLER_A` and `10_SAMPLER_B` whenever active).
 
 ## 8.2 User Presets (`.osb`)
 
-Open **`INIT`** to save or load complete `.osb` snapshots (including APVTS knobs, 8-track sequencer, 4 scenes + scene knobs, 8 BeatLFOs, custom Quick-Jam slots, MIDI CC mappings, Chaosillator state, and custom Sampler WAV paths). Files saved in `~/Documents/OldSchoolBox/Presets/` are listed directly inside the `INIT` menu for 1-click recall.
+Open **`PRESET`** in the top bar to load any of the {len(fpresets)} Factory Presets or save/load complete `.osb` snapshots (including APVTS knobs, 8-track sequencer, 8x2 Channel Insert FX, 4x16 Sampler A/B sequences, 4 scenes + scene knobs, 8 BeatLFOs, custom Quick-Jam slots, MIDI CC mappings, Chaosillator state, and custom Sampler WAV paths). Files saved in `~/Documents/OldSchoolBox/Presets/` are listed directly inside the `PRESET` menu for 1-click recall.
 
 ## 8.3 QWERTY Shortcuts
 
@@ -583,21 +613,22 @@ OldSchoolBox MKII e una groovebox procedurale Acid e Free Tekno multipiattaforma
 ## 1.2 Flusso del Segnale
 
 ```text
-[8 Voci Sintetizzate: Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2]
+[8 Voci Sintetizzate: KICK, SNARE, HATS, TOM, PERC 1, PERC 2, BASS, ACID]
+  -> 8x2 Insert FX per Canale in Header (RT-safe, rampe anti-click 5 ms, code delay/reverb naturali)
   -> Volume per voce & Pan Equal-Power (-3 dB) + rampa anti-click 5 ms Mute/Solo
   -> Crossover Mono per voce (< 300 Hz, oppure < 150 Hz in modalita TIGHT)
   -> Uscite Aux Stereo Opzionali (Bus 1..8) + Somma sul Bus Stereo Main
-  -> Master Drive ("Mackie 1202 Redline", saturazione asimmetrica 2x oversampled)
-  -> Dual Sampler A & B (8 banchi Tekno DNA + WAV/AIFF custom <= 8 s, ducking da Kick)
-  -> SpiralFx (Jet Flanger + dub delay 3/16 gated + drive da Perc1/Perc2/Sampler)
+  -> Master Drive ("Mackie 1202 Redline", saturazione asimmetrica ADAA 1o ordine ln(cosh(x)))
+  -> Dual Sampler A & B con Pad Sequencer 4x16 (8 banchi Tekno DNA + WAV/AIFF custom <= 8 s, ducking da Kick)
+  -> SpiralFx (Jet Flanger Hermite 4 punti + dub delay 3/16 gated + drive fastTanh da Perc1/Perc2/Sampler)
   -> Master Delay (tape delay cubico Hermite 4 punti, libero o sync BPM, HPF 300 Hz, LP 6 kHz, DUB THROW)
-  -> Master Reverb (Freeverb plate, HPF ingresso 160 Hz, HPF wet 250 Hz, ducking da Kick)
+  -> Master Reverb (plate tank figure-8 modulato Dattorro 1997, HPF ingresso 160 Hz, HPF wet 250 Hz, ducking da Kick)
   -> DC Blocker Master 8 Hz -> Glue Compressor (SC HPF 65 Hz, detector RMS+Peak)
   -> M/S Mono-Maker LR4 24 dB/oct (Side HPF @ 120 Hz) + TIGHT low-cut 40 Hz
-  -> Chaosillator X-Y Pad (su MASTER oppure routing esclusivo su DRUMS / BASS / CHAOS / singolo canale)
+  -> Chaosillator X-Y Pad (SVF LP+HP parallelo, Dub Hermite 4-pt, Crush continuo, Gate 2x OS; MASTER o routing esclusivo)
   -> Isolatore DJ 3 Bande LR4 (LOW <250 Hz / MID 250..2500 Hz / HIGH >2500 Hz)
   -> Filtro DJ WASH Bipolare (SVF LP <-> Bypass <-> HP) + KILL SUB momentaneo (HPF 24 dB/oct @ 120 Hz)
-  -> Fader Uscita Master (OUT, 0..1.25) -> True-Peak Limiter (-0.3 dBTP)
+  -> Fader Uscita Master (OUT, 0..1.25) -> True-Peak Limiter C1 Soft-Knee Dual-Release (-0.3 dBTP)
   -> Output Analyzer (meter L/R Peak+RMS, meter GR, oscilloscopio CRT phase-locked, spettro 8 bande)
 ```
 
@@ -635,11 +666,11 @@ All'apertura OldSchoolBox parte a **160 BPM con il Kick in Solo**, pronto per il
 
 ## 3.1 Zone dell'Interfaccia
 
-- **Barra Superiore:** `PLAY/STOP`, BPM, Quantizzazione (`QNT: 1B / 1/4 / OFF`), Scene `A / B / C / D`, `REVERT`, `FILL`, `UNDO`, `INIT` (Factory e Preset Utente `.osb`), drag-and-drop `WAV>` / `MID>`, `MIDI` Out e preset controller, overlay `PRO` HUD, `THEME`, `VIZ` e Guida (`?`).
-- **8 Channel Strip (4 Sinistra + 4 Destra):** A sinistra `KICK`, `SNARE`, `HATS`, `TOM`; a destra `PERC1`, `PERC2`, `BASS1`, `BASS2`. Ogni strip integra fader Volume verticale, meter ottico Peak-Hold, `M` (Mute), `S` (Solo), `VAR`, `H`, `LFO`, `FLIP` (Faccia A synth / Faccia B Pan e parametri secondari), 4 slot Quick-Jam (`1 | 2 | 3 | 4`) e 4 potenziometri principali.
-- **Core Centrale (Status 1U + Schermo 3U):** Schermate `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL` (Sampler A/B), `CHAOS` (pad X-Y) e `SCOPE`.
+- **Barra Superiore Studio Minimal:** `OLDSCHOOLBOX` + badge versione cliccabile, `PRESET` ({len(fpresets)} Factory Preset + Preset Utente `.osb`), Undo/Redo (`[↺ ↻]`), barra Telemetria / Hover centrata (`48.0 kHz` / descrizione live del controllo), `EXPORT>` unificato (trascina per loop WAV 4 battute, click per menu WAV / MIDI / Tutti gli Stem), `AUTO` auto-collassante (`MUT`/`DRF` visibili solo quando attivo), Ingranaggio (`[⚙]` con {len(themes)} Temi, 6 Visual FX, Zoom `65%..200%`, {len(data['midi_presets'])} Preset MIDI CC, MIDI Out, `PRO HUD`) e Guida (`?`).
+- **8 Channel Strip (4 Sinistra + 4 Destra):** A sinistra `KICK`, `SNARE`, `HATS`, `TOM`; a destra `PERC 1`, `PERC 2`, `BASS`, `ACID`. Ogni strip integra fader Volume verticale, meter ottico Peak-Hold, `M` (Mute), `S` (Solo), 2 pulsanti icona Insert FX in header (`FX1` / `FX2`) prima di `LFO`, `FLIP` (Faccia A synth / Faccia B Pan e parametri secondari), 4 slot Quick-Jam (`1 | 2 | 3 | 4`) e 4 potenziometri principali.
+- **Core Centrale (Status 1U + Schermo 3U):** Trasporto (`PLAY/STOP`, BPM, `QNT: 1B / 1/4 / OFF`, Scene `A / B / C / D`, `REVERT`, `FILL`) e schermate `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL` (Sampler A/B con Pad Sequencer 4x16), `CHAOS` (pad X-Y) e `SCOPE`.
 - **Barra Inferiore (3 Bay Simmetriche 416 px):** `SAMPLER A` (sinistra), `MASTER` FX + fader `OUT` + meter GR/L/R (centro), `SAMPLER B` (destra).
-- **PRO HUD Overlay (`Tab` / `PRO`):** Cockpit ridimensionabile a 3 tab (`SEQ PRO` 64 step, `SAMPLER PRO` waveform estesa e gate euclideo, `CHAOS X-Y`).
+- **PRO HUD Overlay (`Tab` / Menu Ingranaggio):** Cockpit ridimensionabile a 3 tab (`SEQ PRO` 64 step, `SAMPLER PRO` waveform estesa e gate euclideo, `CHAOS X-Y`).
 
 ## 3.2 Gesti su Potenziometri, Fader e Controlli
 
@@ -653,13 +684,21 @@ All'apertura OldSchoolBox parte a **160 BPM con il Kick in Solo**, pronto per il
 | `Click Destro` su knob | MIDI CC Learn in 1 click (`Shift + Click Destro` rimuove il binding) |
 | `Shift + Click` su `M` | Mute istantaneo (ignora il confine `QNT`) |
 | `Click Destro` su Header Strip | Apre il generatore di ritmi Euclidei per il canale |
-| `Shift + Click` su `THEME` | Menu con tutti i {len(themes)} temi hardware |
+| Click Ingranaggio (`[⚙]`) | Apre Temi ({len(themes)}), Visual FX (6), Zoom, Preset MIDI CC ({len(data['midi_presets'])}), MIDI Out, Pro HUD |
 
-## 3.3 Temi Hardware ({len(themes)} Skin) ed Effetti Visivi
+## 3.3 Temi Hardware ({len(themes)} Skin) ed Effetti Visivi (6 Modalita)
 
 Temi disponibili: {themes_inline}.
 
-Gli effetti visivi (`VIZ`) girano al 100% sul thread UI a 60 FPS senza alcun costo sul thread audio (`VIZ OFF`, `VIZ SUB`, `VIZ RAVE`). **Theme**, **VIZ** e **Zoom finestra** (`65%..200%`) vengono salvati globalmente in `OldSchoolBox/OldSchoolBox.settings` e ripristinati automaticamente ad ogni nuova istanza.
+Gli effetti visivi (`VIZ`) girano al 100% sul thread UI a 60 FPS senza alcun costo sul thread audio in 6 modalita: `OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN` e `ACID PULSE`. **Theme**, **VIZ** e **Zoom finestra** (`65%..200%`) vengono salvati globalmente in `OldSchoolBox/OldSchoolBox.settings` e ripristinati automaticamente ad ogni nuova istanza.
+
+## 3.4 Insert FX per Canale in Header (8x2 Pulsanti Icona)
+
+Ogni header di canale include due pulsanti icona Insert FX prima di `LFO`. Ogni effetto usa rampe anti-click da 5 ms, zero allocazioni heap e preserva naturalmente le code di delay/reverb quando disattivato:
+
+| Ch | Canale | FX 1 (Icona Sinistra) | FX 2 (Icona Destra) |
+|----|--------|-----------------------|---------------------|
+{ch_fx_rows}
 
 ---
 
@@ -671,8 +710,8 @@ Gli effetti visivi (`VIZ`) girano al 100% sul thread UI a 60 FPS senza alcun cos
 4. **TOM (`TomVoice`):** Pitch sweep a 2 stadi (15 ms + 60 ms), click HP 1.5 kHz + transiente punch di seconda armonica, corpo LP 8 kHz, saturazione `fastTanh`.
 5. **PERC 1 (`Perc1Voice`):** Doppio oscillatore sinusoidale inarmonico FM/ring-mod con sweep pitch 8 ms, bandpass 800 Hz-12 kHz, drive `fastTanh` 2x oversampled. Inviata a `SpiralFx`.
 6. **PERC 2 (`Perc2Voice`):** Pitch sweep a 2 stadi (8 ms + 40 ms), noise band-pass 1-8 kHz con inviluppo piu rapido, corpo tonale LP 10 kHz. Inviata a `SpiralFx`.
-7. **BASS 1 (`BassVoice` - Offbeat 303):** Diode ladder ZDF 18 dB/oct 4x oversampled con decimatore FIR windowed-sinc a 96 tap, mix saw+sub, compensazione sub-bass sulla risonanza, inviluppo risonanza accent, sidechain da kick (`SC_BASS1`).
-8. **BASS 2 (`BassVoice` - Acid 303):** Diode ladder ZDF 4x oversampled con HPF 2 poli 135 Hz per tagli acid taglienti, shaper quadra asimmetrico, accumulo condensatore su legato, slide asimmetrico, seed fisso di tolleranza componenti per render bit-identici, sidechain da kick (`SC_BASS2`).
+7. **BASS (`BassVoice` - Offbeat 303):** Diode ladder ZDF 18 dB/oct 4x oversampled con decimatore FIR windowed-sinc a 96 tap, Filter-FM Devil Fish 4x OS, mix saw+sub, compensazione sub-bass sulla risonanza, inviluppo risonanza accent, DC blocker 18 Hz invariante al sample rate, sidechain da kick (`SC_BASS1`).
+8. **ACID (`BassVoice` - Acid 303):** Diode ladder ZDF 4x oversampled con HPF 2 poli 135 Hz per tagli acid taglienti, shaper quadra asimmetrico, accumulo condensatore su legato, slide asimmetrico, seed fisso di tolleranza componenti per render bit-identici, DC blocker 18 Hz invariante al sample rate, sidechain da kick (`SC_BASS2`).
 
 ---
 
@@ -716,11 +755,12 @@ Vincola i randomizzatori `RND` e `ACID` dei bassi a intervalli underground (semi
 
 # 6. Dual Sampler A/B, SpiralFx, Chaosillator e Master Chain
 
-- **Dual Sampler A & B (`ChaosSampleBus`):** Due bus sampler indipendenti selezionabili con `[A | B]` in `SMPL` e `SAMPLER PRO`.
+- **Dual Sampler A & B con Pad Sequencer 4x16 (`ChaosSampleBus`):** Due deck sampler indipendenti da 4 pad (`P1..P4`) selezionabili con `[A | B]` in `SMPL` e `SAMPLER PRO`, per 8 tracce sample sincronizzate al master clock.
+  - **Pad Sequencer 4x16 (`SMPL`):** Swipe-to-paint sugli step di `P1..P4`, waveform compatta da 48 px, click destro su pad per caricare WAV/AIFF, Trim/Slice, Reverse, Loop Mode o Clear. I pattern persistono nello stato DAW (`sq0..sq3`) e nei preset `.osb`.
   - **Banchi:** {banks_inline}
   - **Modalita Loop:** {loops_inline}
-  - **Sample Custom:** Carica WAV/AIFF (fino a 8 s) tramite `DROP WAV` o drag-and-drop sulla finestra. Decodifica off-thread e swap lock-free; i percorsi file vengono salvati nello stato DAW e nei preset `.osb`.
-  - **Catena DSP:** HPF 24 dB/oct 400 Hz + bandpass megafono, grit/riduzione sample rate Akai S950 + LP analogico 13.5 kHz, gate euclideo 1/16, click-to-slice, reverse, stutter 1/16 momentaneo e ducking da kick.
+  - **Sample Custom:** Carica WAV/AIFF (fino a 8 s) tramite click destro sul pad o drag-and-drop sulla finestra. Decodifica off-thread e swap lock-free; i percorsi file vengono salvati nello stato DAW e nei preset `.osb`.
+  - **Catena DSP:** Interpolazione Hermite 4 punti con fade-in anti-click 1.5 ms, pan stereo per pad, HPF 24 dB/oct 400 Hz + bandpass megafono, `GRIT` continuo stile Akai S950 + LP analogico 13.5 kHz, `GATE` euclideo 1/16, `STUT` 1/16, trasposizione pitch live `PTCH` (tutti attivi anche con `AUTO` spento) e ducking da kick.
 - **SpiralFx (`SPIRAL` + `DRV`):** Jet Flanger beat-synced + dub delay 3/16 gated + overdrive alimentato esclusivamente da `PERC1`, `PERC2`, `SAMPLER A` e `SAMPLER B`. Click = throw 2 beat; `Shift+Click` = latch.
 - **Chaosillator X-Y Pad:**
   - **Modalita:** {xy_modes_inline}
@@ -749,9 +789,9 @@ Vincola i randomizzatori `RND` e `ACID` dei bassi a intervalli underground (semi
 | `56` | Toggle Fill 1 battuta (cattura `preFillSnapshot` e parte su `currentBar + 1`) |
 | `57` | Toggle Play / Stop Interno |
 
-## 7.3 Preset MIDI CC Integrati
+## 7.3 Preset MIDI CC Integrati ({len(data['midi_presets'])} Controller)
 
-Click destro su **`MIDI`** nella barra superiore per caricare un preset controller in 1 click (le mappature persistono nello stato DAW e si aggiornano a 60 Hz anche a finestra chiusa). Template Ableton Live (`UserConfiguration.txt`) e mappe CSV/JSON generiche sono in `daw-templates/`.
+Apri l'Ingranaggio (`[⚙]`) nella barra superiore e scegli **MIDI Controller Preset** per caricare una mappatura hardware in 1 click (le mappature persistono nello stato DAW e si aggiornano a 60 Hz anche a finestra chiusa). Template Ableton Live (`UserConfiguration.txt`) e mappe CSV/JSON generiche sono in `daw-templates/`.
 
 {render_midi_presets(data['midi_presets'], 'it')}
 
@@ -759,15 +799,14 @@ Click destro su **`MIDI`** nella barra superiore per caricare un preset controll
 
 # 8. Export, Preset Utente e Scorciatoie Tastiera
 
-## 8.1 Drag & Drop diretto verso DAW ed Export Stems
+## 8.1 Drag & Drop diretto verso DAW ed Export Stems (`EXPORT>`)
 
-- **Trascina `WAV>` (sinistro):** Renderizza in 2 passaggi seamless un loop WAV stereo 24-bit da 4 battute **1:1 attraverso tutta la catena Master FX, Dual Sampler A/B, SpiralFx e BeatLFO**.
-- **Click destro `WAV>`:** Esporta stem stereo 24-bit da 4 battute nella cartella scelta: `01_KICK..08_BASS2` piu `09_SAMPLER_A` e `10_SAMPLER_B` quando attivi.
-- **Trascina `MID>` (sinistro):** Esporta un file MIDI Standard da 4 battute (Batteria Ch 10, Bass1 Ch 1, Bass2 Ch 2) con `SWING` globale, micro-timing per step e attributi 303 (slide/accent/ottava).
+- **Trascina `EXPORT>` (sinistro):** Renderizza in 2 passaggi seamless un loop WAV stereo 24-bit da 4 battute **1:1 attraverso tutta la catena Master FX, Insert FX 8x2, Dual Sampler A/B, SpiralFx e BeatLFO**.
+- **Click `EXPORT>`:** Apre il menu export per Loop WAV 4 battute, Standard MIDI File 4 battute (Batteria Ch 10, `BASS` Ch 1, `ACID` Ch 2 con `SWING`, micro-timing e attributi 303 slide/accent/ottava), oppure Tutti gli Stem stereo 24-bit (`01_KICK..08_BASS2` piu `09_SAMPLER_A` e `10_SAMPLER_B` quando attivi).
 
 ## 8.2 Preset Utente (`.osb`)
 
-Apri **`INIT`** per salvare/caricare snapshot completi `.osb` (parametri APVTS, sequencer 8 tracce, 4 scene + knob scene, 8 BeatLFO, Quick-Jam custom, mappature MIDI CC, stato Chaosillator e percorsi WAV custom Sampler). I file in `~/Documents/OldSchoolBox/Presets/` compaiono direttamente nel menu `INIT` in 1 click.
+Apri **`PRESET`** nella barra superiore per caricare uno dei {len(fpresets)} Factory Preset o salvare/caricare snapshot completi `.osb` (parametri APVTS, sequencer 8 tracce, 8x2 Channel Insert FX, sequenze 4x16 Sampler A/B, 4 scene + knob scene, 8 BeatLFO, Quick-Jam custom, mappature MIDI CC, stato Chaosillator e percorsi WAV custom Sampler). I file in `~/Documents/OldSchoolBox/Presets/` compaiono direttamente nel menu `PRESET` in 1 click.
 
 ## 8.3 Scorciatoie Tastiera (QWERTY)
 
@@ -817,6 +856,7 @@ def main() -> int:
         "themes": extract_themes(),
         "factory_presets": extract_factory_presets(),
         "scales": extract_acid_scales(),
+        "channel_fx": extract_channel_fx(),
     }
 
     manual_dir = ROOT / "docs" / "manual"
