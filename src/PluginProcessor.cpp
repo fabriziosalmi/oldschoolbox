@@ -857,6 +857,7 @@ juce::AudioProcessorEditor* OldSchoolBoxProcessor::createEditor()
 void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    stripSeqChildren(state);
     auto seqNode = juce::ValueTree("SEQ");
 
     for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
@@ -956,7 +957,9 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
         if (sceneParams[idx(i)].isValid())
         {
             juce::ValueTree spWrapper("SCENE_PARAMS");
-            spWrapper.addChild(sceneParams[idx(i)].createCopy(), -1, nullptr);
+            auto spCopy = sceneParams[idx(i)].createCopy();
+            stripSeqChildren(spCopy);
+            spWrapper.addChild(spCopy, -1, nullptr);
             scNode.addChild(spWrapper, -1, nullptr);
         }
 
@@ -1056,9 +1059,23 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
     auto xml = getXmlFromBinary(data, sizeInBytes);
     if (!xml || !xml->hasTagName(apvts.state.getType())) return;
     auto tree = juce::ValueTree::fromXml(*xml);
+
+    // Extract the most recent SEQ node (if legacy bloated state had multiple SEQ nodes,
+    // the last one is the newest) and strip ALL SEQ children before passing tree to APVTS
+    // so APVTS never retains nested SEQ copies across save/load cycles!
+    juce::ValueTree seq;
+    for (int i = tree.getNumChildren() - 1; i >= 0; --i)
+    {
+        if (tree.getChild(i).hasType("SEQ"))
+        {
+            seq = tree.getChild(i).createCopy();
+            break;
+        }
+    }
+    stripSeqChildren(tree);
     apvts.replaceState(tree);
 
-    if (auto seq = tree.getChildWithName("SEQ"); seq.isValid())
+    if (seq.isValid())
     {
         for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
         {
@@ -1196,7 +1213,11 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
             }
             scenes[idx(si)] = sc;
             if (auto spWrapper = scNode.getChildWithName("SCENE_PARAMS"); spWrapper.isValid() && spWrapper.getNumChildren() > 0)
-                sceneParams[idx(si)] = spWrapper.getChild(0).createCopy();
+            {
+                auto spCopy = spWrapper.getChild(0).createCopy();
+                stripSeqChildren(spCopy);
+                sceneParams[idx(si)] = std::move(spCopy);
+            }
             else
                 sceneParams[idx(si)] = apvts.copyState();
             anySceneLoaded = true;
