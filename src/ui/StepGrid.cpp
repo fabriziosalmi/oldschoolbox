@@ -1641,22 +1641,31 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
     const float kickPulse = visualState.kickPulse.load(std::memory_order_relaxed);
     const int   animFrame = visualState.kickCount.load(std::memory_order_relaxed) & 1;
 
-    // RAVE mode: subtle 2px Chassis Edge LED Bars flanking the center core (driven by 60+125 Hz sub energy!)
-    if (vizM == SpaceColours::VIZ_RAVE)
+    // RAVE / STROBE / ACID PULSE: Chassis Edge LED Bars flanking the center core
+    if (vizM == SpaceColours::VIZ_RAVE || vizM == SpaceColours::VIZ_STROBE || vizM == SpaceColours::VIZ_ACID_PULSE)
     {
         const float subE = std::clamp((analyzerRef.getBand(0) + analyzerRef.getBand(1)) * 1.45f, 0.0f, 1.0f);
+        const float acidE = std::clamp((analyzerRef.getBand(3) + analyzerRef.getBand(4)) * 1.35f, 0.0f, 1.0f);
         const bool isFill = sequencer.fillStartBar.load(std::memory_order_relaxed) >= 0;
         const bool isDrop = ((sequencer.currentBar.load(std::memory_order_relaxed) % 16) == 15);
-        const auto edgeCol = isFill ? SpaceColours::themed(SpaceColours::neonCyan)
-                           : isDrop ? SpaceColours::themed(SpaceColours::neonMagenta)
-                                    : greenCol;
-        if (subE > 0.03f)
+        juce::Colour edgeCol = isFill ? SpaceColours::themed(SpaceColours::neonCyan)
+                             : isDrop ? SpaceColours::themed(SpaceColours::neonMagenta)
+                                      : greenCol;
+        if (vizM == SpaceColours::VIZ_STROBE)
+            edgeCol = juce::Colours::white;
+        else if (vizM == SpaceColours::VIZ_ACID_PULSE)
+            edgeCol = SpaceColours::themed(SpaceColours::neonCyan).interpolatedWith(
+                SpaceColours::themed(SpaceColours::neonMagenta), acidE);
+
+        const float drive = (vizM == SpaceColours::VIZ_STROBE) ? (kickPulse > 0.55f ? kickPulse : 0.0f)
+                          : (vizM == SpaceColours::VIZ_ACID_PULSE ? std::max(subE, acidE) : subE);
+        if (drive > 0.03f)
         {
-            const float barH = (coreRect.getHeight() - 20.0f) * (0.20f + 0.80f * subE);
+            const float barH = (coreRect.getHeight() - 20.0f) * (0.20f + 0.80f * drive);
             const float barY = coreRect.getCentreY() - barH * 0.5f;
-            g.setColour(edgeCol.withAlpha(0.18f + subE * 0.55f));
-            g.fillRoundedRectangle(coreRect.getX() + 1.5f, barY, 2.0f, barH, 1.0f);
-            g.fillRoundedRectangle(coreRect.getRight() - 3.5f, barY, 2.0f, barH, 1.0f);
+            g.setColour(edgeCol.withAlpha(0.18f + drive * 0.60f));
+            g.fillRoundedRectangle(coreRect.getX() + 1.5f, barY, 2.5f, barH, 1.0f);
+            g.fillRoundedRectangle(coreRect.getRight() - 4.0f, barY, 2.5f, barH, 1.0f);
         }
     }
 
@@ -2093,7 +2102,22 @@ void StepGrid::paintMainScreen(juce::Graphics& g)
     if (vizM >= SpaceColours::VIZ_SUBTLE)
     {
         const float kp = visualState.kickPulse.load(std::memory_order_relaxed);
-        if (kp > 0.03f)
+        if (vizM == SpaceColours::VIZ_STROBE && kp > 0.62f)
+        {
+            g.setColour(juce::Colours::white.withAlpha((kp - 0.55f) * 0.35f));
+            g.fillRoundedRectangle(oled.reduced(1.5f), 5.0f);
+            g.setColour(juce::Colours::white.withAlpha(0.65f));
+            g.drawRoundedRectangle(oled.reduced(1.0f), 5.0f, 1.6f);
+        }
+        else if (vizM == SpaceColours::VIZ_ACID_PULSE)
+        {
+            const float midE = std::clamp((analyzerRef.getBand(3) + analyzerRef.getBand(4)) * 1.3f, 0.0f, 1.0f);
+            const auto acidC = SpaceColours::themed(SpaceColours::neonCyan).interpolatedWith(
+                SpaceColours::themed(SpaceColours::neonMagenta), midE);
+            g.setColour(acidC.withAlpha(0.14f + std::max(kp, midE) * 0.32f));
+            g.drawRoundedRectangle(oled.reduced(1.0f), 5.0f, 1.5f);
+        }
+        else if (kp > 0.03f)
         {
             g.setColour(accent.withAlpha(kp * (vizM == SpaceColours::VIZ_RAVE ? 0.28f : 0.12f)));
             g.drawRoundedRectangle(oled.reduced(1.0f), 5.0f, 1.3f);
@@ -2109,6 +2133,16 @@ void StepGrid::paintMainScreen(juce::Graphics& g)
         case CoreScreen::Sampler: paintChaosScreen(g, oled);   break;
         case CoreScreen::ChaosXy: paintChaosXyScreen(g, oled); break;
         case CoreScreen::Scope:   paintScopeScreen(g, oled);   break;
+    }
+
+    // CRT SCAN mode: vintage horizontal phosphor scanlines over the OLED display
+    if (vizM == SpaceColours::VIZ_CRT_SCAN)
+    {
+        g.setColour(juce::Colours::black.withAlpha(0.22f));
+        for (float sy = oled.getY() + 2.0f; sy < oled.getBottom() - 2.0f; sy += 3.0f)
+            g.drawHorizontalLine(static_cast<int>(sy), oled.getX() + 2.0f, oled.getRight() - 2.0f);
+        g.setColour(accent.withAlpha(0.10f));
+        g.drawRoundedRectangle(oled.reduced(1.0f), 5.0f, 1.4f);
     }
 
     // Subtle OLED curved-glass corner vignette for extra realism

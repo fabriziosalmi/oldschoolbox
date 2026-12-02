@@ -219,18 +219,22 @@ static void testFactoryPresetsAndVersionedScenes()
     auto procAOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
     auto& procA = *procAOwner;
     const auto& presets = FactoryPresets::all();
-    CHECK(presets.size() == 5);
+    CHECK(presets.size() == 12);
 
-    // Apply Acid House preset (index 1) and verify both pattern AND synth params change
-    FactoryPresets::applyParams(presets[1], procA.apvts);
-    Scenes::apply(presets[1].snapshot, procA.sequencer);
+    // Apply SP23 Tribe 170 (index 0) and verify Free Tekno rumble + drive
+    FactoryPresets::applyParams(presets[0], procA.apvts);
+    CHECK(std::abs(procA.apvts.getRawParameterValue(ParamId::KICK_RUMBLE)->load() - 0.36f) < 0.02f);
+
+    // Apply Acid House preset (index 8) and verify both pattern AND synth params change
+    FactoryPresets::applyParams(presets[8], procA.apvts);
+    Scenes::apply(presets[8].snapshot, procA.sequencer);
     const float acidReso = procA.apvts.getRawParameterValue(ParamId::BASS2_RESO)->load();
     const float acidSwing = procA.apvts.getRawParameterValue(ParamId::SWING)->load();
     CHECK(std::abs(acidReso - 0.86f) < 0.02f);
     CHECK(std::abs(acidSwing - 0.20f) < 0.02f);
 
-    // Apply UK Garage preset (index 2) and verify swing + drive reset cleanly
-    FactoryPresets::applyParams(presets[2], procA.apvts);
+    // Apply UK Garage preset (index 9) and verify swing + drive reset cleanly
+    FactoryPresets::applyParams(presets[9], procA.apvts);
     const float ukgSwing = procA.apvts.getRawParameterValue(ParamId::SWING)->load();
     const float ukgDrive = procA.apvts.getRawParameterValue(ParamId::MASTER_DRIVE)->load();
     CHECK(std::abs(ukgSwing - 0.55f) < 0.02f);

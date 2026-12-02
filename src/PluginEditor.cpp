@@ -580,10 +580,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         menu.addItem(1, "MIDI Out (Sequence External Gear)", true, midiOn);
 
         juce::PopupMenu ccMenu;
-        ccMenu.addItem(101, "Standard / Generic 16-Knob");
-        ccMenu.addItem(102, "Novation LaunchControl XL");
-        ccMenu.addItem(103, "Akai MidiMix");
-        ccMenu.addItem(104, "Live 303 + Master (Compact 16)");
+        for (int id = 1; id <= MidiControllerPresets::NUM_PRESETS; ++id)
+            ccMenu.addItem(100 + id, MidiControllerPresets::presetName(id));
         ccMenu.addSeparator();
         ccMenu.addItem(199, "Clear All MIDI CC Mappings");
         menu.addSubMenu("MIDI Controller CC Presets", ccMenu);
@@ -603,9 +601,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
         juce::PopupMenu vizMenu;
         const int curViz = SpaceColours::vizMode();
-        vizMenu.addItem(300, "OFF",    true, curViz == 0);
-        vizMenu.addItem(301, "SUBTLE", true, curViz == 1);
-        vizMenu.addItem(302, "RAVE",   true, curViz == 2);
+        for (int v = 0; v < SpaceColours::NUM_VIZ_MODES; ++v)
+            vizMenu.addItem(300 + v, SpaceColours::vizModeName(v), true, curViz == v);
         menu.addSubMenu("Visual FX (" + juce::String(SpaceColours::vizModeName(curViz)) + ")", vizMenu);
 
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&settingsButton),
@@ -620,7 +617,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                         mp->setValueNotifyingHost(cur ? 0.0f : 1.0f);
                     }
                 }
-                else if (r >= 101 && r <= 104)
+                else if (r >= 101 && r <= 100 + MidiControllerPresets::NUM_PRESETS)
                 {
                     MidiControllerPresets::apply(processorRef.midiLearn,
                         static_cast<MidiControllerPresets::PresetId>(r - 100));
@@ -637,10 +634,10 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                         if (mk.knob) mk.knob->setColour(juce::Slider::rotarySliderFillColourId, mCol);
                     if (masterVolFader) masterVolFader->setColour(juce::Slider::trackColourId, mCol);
                     stepGrid.refreshThemeColors();
-                    UserPrefs::saveTheme(SpaceColours::activeTheme());
+                    UserPrefs::saveTheme(SpaceColours::activeTheme(), SpaceColours::NUM_THEMES);
                     stepGrid.repaint();
                 }
-                else if (r >= 300 && r <= 302)
+                else if (r >= 300 && r < 300 + SpaceColours::NUM_VIZ_MODES)
                 {
                     SpaceColours::vizMode() = r - 300;
                     UserPrefs::saveVizMode(SpaceColours::vizMode());

@@ -5,7 +5,7 @@
 // ── 13-SKIN HARDWARE THEME ENGINE ──
 namespace SpaceColours
 {
-    static constexpr int NUM_THEMES = 13;
+    static constexpr int NUM_THEMES = 18;
 
     inline int& activeTheme()
     {
@@ -206,6 +206,71 @@ namespace SpaceColours
                     juce::Colour(0xffffc847), juce::Colour(0xffe0a82e), juce::Colour(0xffff6b35), juce::Colour(0xfff2c94c)
                 },
                 false, true, juce::Colour(0xfffff6de), juce::Colour(0xffc7b07b), juce::Colour(0xff78663d)
+            },
+            // 13: TEKNIVAL 23 — Blackout Sound-System Matte Black, Strobe White & Military Red/Olive
+            {
+                "TEKNIVAL 23",
+                juce::Colour(0xff060706), juce::Colour(0xff0c0d0c),
+                juce::Colour(0xff0f110e), juce::Colour(0xff0a0b0a), juce::Colour(0xff161915),
+                juce::Colour(0xff141613), juce::Colour(0xff050505), juce::Colour(0xff2c3129),
+                juce::Colour(0xff090d08), 0.068f, juce::Colour(0xffe63946),
+                {
+                    juce::Colour(0xffe63946), juce::Colour(0xfff1faee), juce::Colour(0xffa8dadc), juce::Colour(0xff8ab17d),
+                    juce::Colour(0xffe9c46a), juce::Colour(0xffb5e48c), juce::Colour(0xffff006e), juce::Colour(0xffffbe0b)
+                },
+                false, false, juce::Colour(0xfff2f4f1), juce::Colour(0xff9da39a), juce::Colour(0xff595f57)
+            },
+            // 14: ELECTRIBE EMX — Korg EMX-1 Metallic Cobalt Blue, Vacuum-Tube Orange & White LED
+            {
+                "ELECTRIBE EMX",
+                juce::Colour(0xff0a1020), juce::Colour(0xff111b33),
+                juce::Colour(0xff14203c), juce::Colour(0xff0e162b), juce::Colour(0xff1c2b4f),
+                juce::Colour(0xff192748), juce::Colour(0xff070c18), juce::Colour(0xff2f4475),
+                juce::Colour(0xff0a152e), 0.048f, juce::Colour(0xffff7a1a),
+                {
+                    juce::Colour(0xffff7a1a), juce::Colour(0xffffb703), juce::Colour(0xff56cfe1), juce::Colour(0xff80ffdb),
+                    juce::Colour(0xff64dfdf), juce::Colour(0xff72efdd), juce::Colour(0xffff4d6d), juce::Colour(0xffff9f1c)
+                },
+                false, true, juce::Colour(0xffeef4ff), juce::Colour(0xff9bb0d6), juce::Colour(0xff546a94)
+            },
+            // 15: MACKIE 1202 — Classic Mackie Console Slate Charcoal, Redline Peak & Teal Silkscreen
+            {
+                "MACKIE 1202",
+                juce::Colour(0xff131518), juce::Colour(0xff1c1f24),
+                juce::Colour(0xff20242a), juce::Colour(0xff181b20), juce::Colour(0xff282d35),
+                juce::Colour(0xff252a31), juce::Colour(0xff0e1013), juce::Colour(0xff3c434e),
+                juce::Colour(0xff0e1717), 0.042f, juce::Colour(0xff2ec4b6),
+                {
+                    juce::Colour(0xffff3b30), juce::Colour(0xff2ec4b6), juce::Colour(0xffcbf3f0), juce::Colour(0xff4cc9f0),
+                    juce::Colour(0xff80ed99), juce::Colour(0xff57cc99), juce::Colour(0xffff9f1c), juce::Colour(0xffff595e)
+                },
+                false, false, juce::Colour(0xffeaeef3), juce::Colour(0xff9ea7b3), juce::Colour(0xff636b75)
+            },
+            // 16: ACID PHOSPHOR — Tektronix P31 Oscilloscope Deep Forest Black & Radioactive Acid Green
+            {
+                "ACID PHOSPHOR",
+                juce::Colour(0xff040a06), juce::Colour(0xff08130c),
+                juce::Colour(0xff0a170f), juce::Colour(0xff061009), juce::Colour(0xff102418),
+                juce::Colour(0xff0e2015), juce::Colour(0xff030704), juce::Colour(0xff1e452d),
+                juce::Colour(0xff051a0d), 0.072f, juce::Colour(0xff39ff14),
+                {
+                    juce::Colour(0xff39ff14), juce::Colour(0xff72ff59), juce::Colour(0xff00ff9d), juce::Colour(0xffb5ff3b),
+                    juce::Colour(0xff00e676), juce::Colour(0xff69f0ae), juce::Colour(0xffccff00), juce::Colour(0xff00ffb3)
+                },
+                false, false, juce::Colour(0xffd9ffe3), juce::Colour(0xff77c48c), juce::Colour(0xff3b734c)
+            },
+            // 17: RUST BUNKER — Industrial Concrete Dark Grey, Oxidized Rust Orange & Hazard Yellow
+            {
+                "RUST BUNKER",
+                juce::Colour(0xff11100f), juce::Colour(0xff1a1816),
+                juce::Colour(0xff1f1c1a), juce::Colour(0xff161413), juce::Colour(0xff292420),
+                juce::Colour(0xff25211e), juce::Colour(0xff0c0b0a), juce::Colour(0xff453930),
+                juce::Colour(0xff18100a), 0.058f, juce::Colour(0xffd95d39),
+                {
+                    juce::Colour(0xffd95d39), juce::Colour(0xfff0a202), juce::Colour(0xffc9ada7), juce::Colour(0xffe07a5f),
+                    juce::Colour(0xfff2cc8f), juce::Colour(0xff81b29a), juce::Colour(0xffff5400), juce::Colour(0xffffb703)
+                },
+                false, false, juce::Colour(0xfff2ebe6), juce::Colour(0xffb5a59b), juce::Colour(0xff6e625a)
             }
         };
         return kThemes[std::clamp(activeTheme(), 0, NUM_THEMES - 1)];
@@ -249,13 +314,20 @@ namespace SpaceColours
     }
 
     // Optional Beat-Synced Visual FX mode (100% UI-thread, zero audio-thread overhead)
-    static constexpr int VIZ_OFF    = 0;
-    static constexpr int VIZ_SUBTLE = 1;
-    static constexpr int VIZ_RAVE   = 2;
+    static constexpr int VIZ_OFF        = 0;
+    static constexpr int VIZ_SUBTLE     = 1;
+    static constexpr int VIZ_RAVE       = 2;
+    static constexpr int VIZ_STROBE     = 3;
+    static constexpr int VIZ_CRT_SCAN   = 4;
+    static constexpr int VIZ_ACID_PULSE = 5;
+    static constexpr int NUM_VIZ_MODES  = 6;
     inline int& vizMode() { static int m = VIZ_SUBTLE; return m; }
     inline const char* vizModeName(int m)
     {
-        return (m == VIZ_RAVE) ? "VIZ RAVE" : (m == VIZ_SUBTLE ? "VIZ SUB" : "VIZ OFF");
+        static const char* kVizNames[NUM_VIZ_MODES] = {
+            "OFF", "SUBTLE", "RAVE", "STROBE", "CRT SCAN", "ACID PULSE"
+        };
+        return kVizNames[std::clamp(m, 0, NUM_VIZ_MODES - 1)];
     }
 
     // Compatibility base constants (Obsidian defaults)
