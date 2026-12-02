@@ -8,6 +8,7 @@
 #include "core/GlueCompressor.h"
 #include "core/MasterDrive.h"
 #include "core/MasterLimiter.h"
+#include "core/Chaosillator.h"
 
 namespace
 {
@@ -223,6 +224,66 @@ int main()
             recovered = recovered && std::isfinite(L) && std::isfinite(R);
         }
         ok &= check(recovered, "master chain recovers cleanly from NaN/Inf");
+    }
+
+    // 5. Chaosillator XY FX studio quality: center-cross click-free filter, bounded resonance, dub tail, continuous crush
+    {
+        Chaosillator xy;
+        xy.prepare(sampleRate);
+        xy.engaged.store(true);
+        xy.mode.store(Chaosillator::ModeFilter);
+        xy.padY.store(1.0f); // max resonance!
+
+        constexpr int kN = 128;
+        float bufL[kN], bufR[kN];
+        float maxFiltPeak = 0.0f;
+        float maxStepDiff = 0.0f;
+        float prevS = 0.0f;
+        bool allFinite = true;
+        double ph = 0.0;
+
+        // Sweep X across center 0.45 -> 0.55 at max resonance (must not pop or explode!)
+        for (int b = 0; b < 40; ++b)
+        {
+            xy.padX.store(0.42f + static_cast<float>(b) * 0.004f);
+            for (int i = 0; i < kN; ++i)
+            {
+                ph += 2.0 * M_PI * 180.0 / sampleRate;
+                bufL[i] = 0.45f * static_cast<float>(std::sin(ph));
+                bufR[i] = bufL[i];
+            }
+            xy.processBlock(bufL, bufR, kN, 150.0f, 0.0);
+            for (int i = 0; i < kN; ++i)
+            {
+                allFinite = allFinite && std::isfinite(bufL[i]) && std::isfinite(bufR[i]);
+                maxFiltPeak = std::max(maxFiltPeak, std::abs(bufL[i]));
+                if (b > 2) maxStepDiff = std::max(maxStepDiff, std::abs(bufL[i] - prevS));
+                prevS = bufL[i];
+            }
+        }
+        std::printf("chaosillator filter sweep: peak=%.3f maxStep=%.4f\n", maxFiltPeak, maxStepDiff);
+        ok &= check(allFinite && maxFiltPeak < 1.5f && maxStepDiff < 0.08f, "chaosillator filter sweep click-free & bounded");
+
+        // Dub mode: release finger and verify natural tail continues decaying
+        xy.mode.store(Chaosillator::ModeDub);
+        xy.padX.store(0.35f);
+        xy.padY.store(0.75f);
+        xy.engaged.store(true);
+        for (int b = 0; b < 60; ++b)
+        {
+            for (int i = 0; i < kN; ++i)
+            {
+                ph += 2.0 * M_PI * 620.0 / sampleRate;
+                bufL[i] = (b < 20) ? (0.5f * static_cast<float>(std::sin(ph))) : 0.0f;
+                bufR[i] = bufL[i];
+            }
+            if (b == 22) xy.engaged.store(false);
+            xy.processBlock(bufL, bufR, kN, 150.0f, 0.0);
+        }
+        float tailPeak = 0.0f;
+        for (int i = 0; i < kN; ++i) tailPeak = std::max(tailPeak, std::abs(bufL[i]));
+        std::printf("chaosillator dub tail after release=%.4f\n", tailPeak);
+        ok &= check(tailPeak > 0.005f, "chaosillator dub preserves natural tail on release");
     }
 
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
