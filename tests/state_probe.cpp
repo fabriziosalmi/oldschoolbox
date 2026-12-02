@@ -219,18 +219,22 @@ static void testFactoryPresetsAndVersionedScenes()
     auto procAOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
     auto& procA = *procAOwner;
     const auto& presets = FactoryPresets::all();
-    CHECK(presets.size() == 5);
+    CHECK(presets.size() == 12);
 
-    // Apply Acid House preset (index 1) and verify both pattern AND synth params change
-    FactoryPresets::applyParams(presets[1], procA.apvts);
-    Scenes::apply(presets[1].snapshot, procA.sequencer);
+    // Apply SP23 Tribe 170 (index 0) and verify Free Tekno rumble + drive
+    FactoryPresets::applyParams(presets[0], procA.apvts);
+    CHECK(std::abs(procA.apvts.getRawParameterValue(ParamId::KICK_RUMBLE)->load() - 0.36f) < 0.02f);
+
+    // Apply Acid House preset (index 8) and verify both pattern AND synth params change
+    FactoryPresets::applyParams(presets[8], procA.apvts);
+    Scenes::apply(presets[8].snapshot, procA.sequencer);
     const float acidReso = procA.apvts.getRawParameterValue(ParamId::BASS2_RESO)->load();
     const float acidSwing = procA.apvts.getRawParameterValue(ParamId::SWING)->load();
     CHECK(std::abs(acidReso - 0.86f) < 0.02f);
     CHECK(std::abs(acidSwing - 0.20f) < 0.02f);
 
-    // Apply UK Garage preset (index 2) and verify swing + drive reset cleanly
-    FactoryPresets::applyParams(presets[2], procA.apvts);
+    // Apply UK Garage preset (index 9) and verify swing + drive reset cleanly
+    FactoryPresets::applyParams(presets[9], procA.apvts);
     const float ukgSwing = procA.apvts.getRawParameterValue(ParamId::SWING)->load();
     const float ukgDrive = procA.apvts.getRawParameterValue(ParamId::MASTER_DRIVE)->load();
     CHECK(std::abs(ukgSwing - 0.55f) < 0.02f);
@@ -873,10 +877,18 @@ int main(int argc, char** argv)
             const auto tmpPrefs = juce::File::getSpecialLocation(juce::File::tempDirectory)
                                       .getChildFile("osb_prefs_probe.settings");
             tmpPrefs.deleteFile();
-            UserPrefs::save({ 5, 2, 1.25 }, tmpPrefs, 13);
-            const auto loadedPrefs = UserPrefs::load(tmpPrefs, 13);
+            // Photosensitivity gate: unaccepted disclaimer forces vizMode=0 (OFF)
+            UserPrefs::save({ 5, 2, 1.25, 1, false }, tmpPrefs, 18);
+            const auto gatedPrefs = UserPrefs::load(tmpPrefs, 18);
+            CHECK(!gatedPrefs.vizDisclaimerAccepted);
+            CHECK(gatedPrefs.vizMode == 0);
+            // Accepted disclaimer allows non-OFF vizMode persistence
+            UserPrefs::save({ 5, 2, 1.25, 1, true }, tmpPrefs, 18);
+            const auto loadedPrefs = UserPrefs::load(tmpPrefs, 18);
             CHECK(loadedPrefs.themeIdx == 5);
             CHECK(loadedPrefs.vizMode  == 2);
+            CHECK(loadedPrefs.knobStyle == 1);
+            CHECK(loadedPrefs.vizDisclaimerAccepted);
             CHECK(std::abs(loadedPrefs.zoom - 1.25) < 1e-4);
             tmpPrefs.deleteFile();
             std::printf("PASS: 1:1 Master WAV export + 10-stem Sampler A/B export + UserPrefs round-trip\n");
@@ -1009,6 +1021,150 @@ int main(int argc, char** argv)
                         CHECK(lastSize <= firstSize + 512);
                         std::printf("PASS: State XML zero-bloat (10 cycles: %zu B -> %zu B, no nested SEQ)\n",
                                     firstSize, lastSize);
+                    }
+
+                    // 24. 8x2 ChannelInsertFx + 4x16 Pad Sequencer (audio + XML persistence)
+                    {
+                        auto pFx = std::make_unique<OldSchoolBoxProcessor>();
+                        pFx->prepareToPlay(44100.0, 256);
+                        pFx->channelFx.setEnabled(0, 0, true); // Kick Over-Clip
+                        pFx->channelFx.setEnabled(4, 0, true); // Perc1 Flanger
+                        pFx->channelFx.setEnabled(4, 1, true); // Perc1 2/3 Delay
+                        pFx->channelFx.setEnabled(6, 0, true); // Bass1 RAT Drive
+                        pFx->channelFx.setEnabled(6, 1, true); // Bass1 HPF 135 Hz
+                        pFx->chaosBus.applyEuclideanToPad(0, 4, 0);
+                        pFx->chaosBusB.setPadStep(2, 8, true);
+
+                        // Process audio with all selected insert FX + pad sequencer active (AUTO OFF!)
+                        pFx->internalPlay.store(true);
+                        juce::AudioBuffer<float> buf(2, 256);
+                        juce::MidiBuffer midi;
+                        float fxPeak = 0.0f;
+                        bool allFin = true;
+                        for (int b = 0; b < 40; ++b)
+                        {
+                            buf.clear(); midi.clear();
+                            pFx->processBlock(buf, midi);
+                            for (int i = 0; i < 256; ++i)
+                            {
+                                const float l = buf.getSample(0, i);
+                                const float r = buf.getSample(1, i);
+                                allFin = allFin && std::isfinite(l) && std::isfinite(r);
+                                fxPeak = std::max(fxPeak, std::max(std::abs(l), std::abs(r)));
+                            }
+                        }
+                        CHECK(allFin && fxPeak > 0.05f);
+
+                        // XML round-trip for chFx1/chFx2 + pad seqPatterns
+                        juce::MemoryBlock fxBlob;
+                        pFx->getStateInformation(fxBlob);
+                        auto pFx2 = std::make_unique<OldSchoolBoxProcessor>();
+                        pFx2->prepareToPlay(44100.0, 256);
+                        pFx2->setStateInformation(fxBlob.getData(), static_cast<int>(fxBlob.getSize()));
+                        CHECK(pFx2->channelFx.isEnabled(0, 0));
+                        CHECK(pFx2->channelFx.isEnabled(4, 0));
+                        CHECK(pFx2->channelFx.isEnabled(4, 1));
+                        CHECK(pFx2->channelFx.isEnabled(6, 0));
+                        CHECK(pFx2->channelFx.isEnabled(6, 1));
+                        CHECK(!pFx2->channelFx.isEnabled(1, 0));
+                        CHECK(pFx2->chaosBus.getPadPattern(0) == pFx->chaosBus.getPadPattern(0));
+                        CHECK(pFx2->chaosBusB.getPadStep(2, 8));
+                        std::printf("PASS: 8x2 ChannelInsertFx + 4x16 Pad Sequencer (peak=%.3f, XML round-trip)\n", fxPeak);
+
+                        // 25. Theme System (#30 Semantic Tokens, #31 Per-Instance + XML, #32 .osbtheme JSON) & 3 Knob Styles
+                        {
+                            // #30: Semantic tokens work purely via ScopedContext (zero index branches)
+                            SpaceColours::InstanceContext ctxCrt;
+                            ctxCrt.palette = SpaceColours::builtinTheme(3); // CRT-98
+                            ctxCrt.themeIdx = 3;
+                            CHECK(ctxCrt.palette.phosphorFilter);
+                            {
+                                SpaceColours::ScopedContext g(&ctxCrt);
+                                const auto c = SpaceColours::themed(SpaceColours::neonRed);
+                                CHECK(c.getGreen() > c.getRed()); // monochrome green phosphor harmony
+                            }
+
+                            // #32: .osbtheme JSON round-trip + safe fallback for partial JSON
+                            const auto jsonExport = SpaceColours::paletteToJson(SpaceColours::builtinTheme(13)); // TEKNIVAL 23
+                            SpaceColours::ThemePalette parsed;
+                            CHECK(SpaceColours::paletteFromJson(jsonExport, parsed));
+                            CHECK(parsed.name == "TEKNIVAL 23");
+                            CHECK(parsed.masterAccent == SpaceColours::builtinTheme(13).masterAccent);
+                            CHECK(parsed.ch[0] == SpaceColours::builtinTheme(13).ch[0]);
+
+                            SpaceColours::ThemePalette partial;
+                            CHECK(SpaceColours::paletteFromJson("{\"name\":\"BUNKER LAB\",\"bg\":\"#112233\",\"isLight\":true}", partial));
+                            CHECK(partial.name == "BUNKER LAB");
+                            CHECK(partial.bg == juce::Colour(0xff112233));
+                            CHECK(partial.isLight);
+                            CHECK(partial.masterAccent == SpaceColours::builtinTheme(0).masterAccent); // fallback preserved
+
+                            // #31: Two simultaneous processor instances keep independent themes & knob styles + XML round-trip
+                            auto pA = std::make_unique<OldSchoolBoxProcessor>();
+                            auto pB = std::make_unique<OldSchoolBoxProcessor>();
+                            pA->setBuiltinTheme(13); // TEKNIVAL 23
+                            pA->setKnobStyle(SpaceColours::KNOB_MOOG);
+                            pB->setCustomTheme("BUNKER LAB", "{\"name\":\"BUNKER LAB\",\"bg\":\"#112233\",\"masterAccent\":\"#ff00aa\"}");
+                            pB->setKnobStyle(SpaceColours::KNOB_METALLIC);
+
+                            CHECK(pA->instanceThemeIdx.load() == 13);
+                            CHECK(pA->instanceKnobStyle.load() == SpaceColours::KNOB_MOOG);
+                            CHECK(pB->instanceThemeIdx.load() == -1);
+                            CHECK(pB->instanceKnobStyle.load() == SpaceColours::KNOB_METALLIC);
+
+                            juce::MemoryBlock stateA, stateB;
+                            pA->getStateInformation(stateA);
+                            pB->getStateInformation(stateB);
+
+                            auto pA2 = std::make_unique<OldSchoolBoxProcessor>();
+                            auto pB2 = std::make_unique<OldSchoolBoxProcessor>();
+                            pA2->setStateInformation(stateA.getData(), static_cast<int>(stateA.getSize()));
+                            pB2->setStateInformation(stateB.getData(), static_cast<int>(stateB.getSize()));
+                            CHECK(pA2->instanceThemeIdx.load() == 13);
+                            CHECK(pA2->instanceKnobStyle.load() == SpaceColours::KNOB_MOOG);
+                            CHECK(pB2->instanceThemeIdx.load() == -1);
+                            CHECK(pB2->instanceKnobStyle.load() == SpaceColours::KNOB_METALLIC);
+                            juce::String ctName, ctJson;
+                            pB2->getCustomTheme(ctName, ctJson);
+                            CHECK(ctName == "BUNKER LAB");
+                            CHECK(ctJson.contains("#ff00aa"));
+
+                            // Offscreen paint check for all 3 Knob Styles (Classic, Metallic Dot, Vintage Moog)
+                            SpaceLookAndFeel lnf;
+                            juce::Slider testKnob(juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox);
+                            testKnob.setRange(0.0, 1.0, 0.01);
+                            testKnob.setValue(0.65);
+                            for (int ks = 0; ks < SpaceColours::NUM_KNOB_STYLES; ++ks)
+                            {
+                                SpaceColours::InstanceContext kCtx;
+                                kCtx.palette = SpaceColours::builtinTheme(ks == 1 ? 6 : 13); // Porcelain & Teknival
+                                kCtx.knobStyle = ks;
+                                lnf.setInstanceContext(&kCtx);
+                                juce::Image img(juce::Image::ARGB, 64, 64, true);
+                                juce::Graphics g(img);
+                                lnf.drawRotarySlider(g, 4, 4, 56, 56, 0.65f, -2.35f, 2.35f, testKnob);
+                            }
+                            // Verify 5-Level Visual FX & NegativeInvertEffect pixel inversion
+                            CHECK(SpaceColours::NUM_VIZ_MODES == 5);
+                            {
+                                juce::Image srcImg(juce::Image::ARGB, 16, 16, true);
+                                {
+                                    juce::Graphics sg(srcImg);
+                                    sg.fillAll(juce::Colour(0xff204080));
+                                }
+                                juce::Image dstImg(juce::Image::ARGB, 16, 16, true);
+                                {
+                                    juce::Graphics dg(dstImg);
+                                    SpaceColours::NegativeInvertEffect negFx;
+                                    negFx.strength = 1.0f;
+                                    negFx.applyEffect(srcImg, dg, 1.0f, 1.0f);
+                                }
+                                const auto invPx = dstImg.getPixelAt(8, 8);
+                                CHECK(invPx.getRed() > 200);
+                                CHECK(invPx.getBlue() < 150);
+                            }
+                            std::printf("PASS: Theme System (#30/#31/#32) + 3 Knob Styles + 5 Visual FX (per-instance XML + .osbtheme JSON + Negative FX + Safety Gate)\n");
+                        }
                     }
                 }
             }

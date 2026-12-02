@@ -53,6 +53,8 @@ public:
     static int baseWidth()  { return StepGrid::preferredWidth(); }
     static int baseHeight() { return TITLE_H + StepGrid::preferredHeight() + MASTER_H; }
     void skipBootAnimation() { bootDone = true; }
+    const SpaceColours::InstanceContext& getInstanceContext() const noexcept { return uiCtx; }
+    void syncInstanceThemeFromProcessor(bool force = false);
 
 private:
     static std::size_t idx(int i) { return static_cast<std::size_t>(i); }
@@ -63,6 +65,8 @@ private:
     static constexpr int CK_SZ      = 46;  // Big Chaos Sampler knobs inside Center Screen
 
     OldSchoolBoxProcessor& processorRef;
+    SpaceColours::InstanceContext uiCtx;
+    uint32_t lastSyncedThemeGen = 0;
     SpaceLookAndFeel spaceLnf;
     StepGrid stepGrid;
     ProHudOverlay proHudOverlay;
@@ -70,6 +74,7 @@ private:
     juce::Image spaceLogo;
     juce::Image noiseTile;
     std::unique_ptr<juce::FileChooser> wavChooser;
+    std::unique_ptr<juce::FileChooser> themeChooser;
 
     // Master FX knobs (0=DRIVE, 1=SIZE, 2=VERB, 3=COMP, 4=TIME, 5=FDBK, 6=MIX, 7=WASH)
     struct MasterKnob {
@@ -156,6 +161,8 @@ private:
     int   masterPeakTicksL = 0, masterPeakTicksR = 0;
     double bootStartMs = 0.0;
     bool   bootDone    = false;
+    SpaceColours::NegativeInvertEffect negativeFx;
+    bool   negativeEffectAttached = false;
     std::array<double, 4> tapTimesMs {};
     int    tapCount    = 0;
 

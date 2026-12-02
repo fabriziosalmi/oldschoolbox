@@ -18,8 +18,34 @@ struct MidiControllerPresets
         Generic16 = 1,
         LaunchControlXL = 2,
         AkaiMidiMix = 3,
-        CompactLive303 = 4
+        CompactLive303 = 4,
+        KorgNanoKontrol2 = 5,
+        AkaiApc40Mk2 = 6,
+        BehringerBcr2000 = 7,
+        AllenHeathXoneK2 = 8,
+        ArturiaBeatStep = 9,
+        FaderfoxEc4 = 10
     };
+
+    static constexpr int NUM_PRESETS = 10;
+
+    static const char* presetName(int id) noexcept
+    {
+        static const char* kNames[NUM_PRESETS] = {
+            "Standard / Generic 16-Knob",
+            "Novation LaunchControl XL",
+            "Akai MidiMix",
+            "Live 303 + Master (Compact 16)",
+            "Korg nanoKONTROL2",
+            "Akai APC40 MKII",
+            "Behringer BCR2000 (32-Rot Tekno)",
+            "Allen & Heath Xone:K2",
+            "Arturia BeatStep (16 Encoders)",
+            "Faderfox EC4 / PC12"
+        };
+        if (id < 1 || id > NUM_PRESETS) return kNames[0];
+        return kNames[id - 1];
+    }
 
     static void apply(MidiLearnManager& mgr, PresetId preset)
     {
@@ -123,6 +149,115 @@ struct MidiControllerPresets
                     { 80, ParamId::MASTER_DRIVE }, { 81, ParamId::COMP_AMOUNT },
                     { 82, ParamId::DJ_FILTER },    { 83, ParamId::DELAY_MIX },
                     { 84, ParamId::REVERB_MIX },   { 85, ParamId::MASTER_VOL }
+                };
+                addEntries(kEntries, std::size(kEntries));
+                break;
+            }
+            case PresetId::KorgNanoKontrol2:
+            {
+                static constexpr Entry kEntries[] = {
+                    // 8 Faders (CC 0..7)
+                    { 0, "vol_0" }, { 1, "vol_1" }, { 2, "vol_2" }, { 3, "vol_3" },
+                    { 4, "vol_4" }, { 5, "vol_5" }, { 6, "vol_6" }, { 7, "vol_7" },
+                    // 8 Knobs (CC 16..23): Kick Drive/Rumble, Bass1/2 Cutoff & Reso, Master Drive, DJ Wash
+                    { 16, ParamId::KICK_DRIVE },   { 17, ParamId::KICK_RUMBLE },
+                    { 18, ParamId::BASS1_CUTOFF }, { 19, ParamId::BASS1_RESO },
+                    { 20, ParamId::BASS2_CUTOFF }, { 21, ParamId::BASS2_RESO },
+                    { 22, ParamId::MASTER_DRIVE }, { 23, ParamId::DJ_FILTER }
+                };
+                addEntries(kEntries, std::size(kEntries));
+                break;
+            }
+            case PresetId::AkaiApc40Mk2:
+            {
+                static constexpr Entry kEntries[] = {
+                    // Device Knobs (CC 16..23): Dual 303 live control
+                    { 16, ParamId::BASS1_CUTOFF }, { 17, ParamId::BASS1_RESO },
+                    { 18, ParamId::BASS1_ENVMOD }, { 19, ParamId::BASS1_DECAY },
+                    { 20, ParamId::BASS2_CUTOFF }, { 21, ParamId::BASS2_RESO },
+                    { 22, ParamId::BASS2_ENVMOD }, { 23, ParamId::BASS2_DECAY },
+                    // Track Control Knobs (CC 48..55): Kick + Master FX
+                    { 48, ParamId::KICK_TUNE },    { 49, ParamId::KICK_DRIVE },
+                    { 50, ParamId::KICK_RUMBLE },  { 51, ParamId::MASTER_DRIVE },
+                    { 52, ParamId::COMP_AMOUNT },  { 53, ParamId::DJ_FILTER },
+                    { 54, ParamId::DELAY_MIX },    { 55, ParamId::REVERB_MIX },
+                    // Crossfader / Master (CC 14..15)
+                    { 14, ParamId::MASTER_VOL },   { 15, ParamId::DELAY_FB }
+                };
+                addEntries(kEntries, std::size(kEntries));
+                break;
+            }
+            case PresetId::BehringerBcr2000:
+            {
+                static constexpr Entry kEntries[] = {
+                    // Row 1 Top Push-Encoders (CC 81..88): Volumes ch 1..8
+                    { 81, "vol_0" }, { 82, "vol_1" }, { 83, "vol_2" }, { 84, "vol_3" },
+                    { 85, "vol_4" }, { 86, "vol_5" }, { 87, "vol_6" }, { 88, "vol_7" },
+                    // Row 2 (CC 89..96): Kick & Drums
+                    { 89, ParamId::KICK_TUNE },    { 90, ParamId::KICK_DECAY },
+                    { 91, ParamId::KICK_PUNCH },   { 92, ParamId::KICK_DRIVE },
+                    { 93, ParamId::KICK_RUMBLE },  { 94, ParamId::SNARE_SNAP },
+                    { 95, ParamId::HATS_DECAY },   { 96, ParamId::PERC1_DRIVE },
+                    // Row 3 (CC 97..104): Dual 303 Acid
+                    { 97,  ParamId::BASS1_CUTOFF }, { 98,  ParamId::BASS1_RESO },
+                    { 99,  ParamId::BASS1_ENVMOD }, { 100, ParamId::BASS1_DECAY },
+                    { 101, ParamId::BASS2_CUTOFF }, { 102, ParamId::BASS2_RESO },
+                    { 103, ParamId::BASS2_ENVMOD }, { 104, ParamId::BASS2_DECAY },
+                    // Row 4 (CC 105..112): Master & Samplers
+                    { 105, ParamId::MASTER_DRIVE }, { 106, ParamId::COMP_AMOUNT },
+                    { 107, ParamId::DJ_FILTER },    { 108, ParamId::DELAY_MIX },
+                    { 109, ParamId::DELAY_FB },     { 110, ParamId::REVERB_MIX },
+                    { 111, ParamId::CHAOS_VOL },    { 112, ParamId::MASTER_VOL }
+                };
+                addEntries(kEntries, std::size(kEntries));
+                break;
+            }
+            case PresetId::AllenHeathXoneK2:
+            {
+                static constexpr Entry kEntries[] = {
+                    // 4 Faders (CC 16..19): Kick, Snare/Drums, Bass1, Bass2
+                    { 16, "vol_0" }, { 17, "vol_1" }, { 18, "vol_6" }, { 19, "vol_7" },
+                    // Top 4 Pots (CC 4..7): Kick Drive/Rumble, Master Drive, Wash
+                    { 4, ParamId::KICK_DRIVE },    { 5, ParamId::KICK_RUMBLE },
+                    { 6, ParamId::MASTER_DRIVE },  { 7, ParamId::DJ_FILTER },
+                    // Mid 4 Pots (CC 8..11): Bass 1 & 2 Cutoff/Reso
+                    { 8,  ParamId::BASS1_CUTOFF }, { 9,  ParamId::BASS1_RESO },
+                    { 10, ParamId::BASS2_CUTOFF }, { 11, ParamId::BASS2_RESO },
+                    // Bottom 4 Pots (CC 12..15): Delay, Reverb, Comp, Master Vol
+                    { 12, ParamId::DELAY_MIX },    { 13, ParamId::DELAY_FB },
+                    { 14, ParamId::REVERB_MIX },   { 15, ParamId::MASTER_VOL }
+                };
+                addEntries(kEntries, std::size(kEntries));
+                break;
+            }
+            case PresetId::ArturiaBeatStep:
+            {
+                static constexpr Entry kEntries[] = {
+                    // Factory default BeatStep 16 encoder CCs
+                    { 10, ParamId::KICK_TUNE },    { 74, ParamId::KICK_DRIVE },
+                    { 71, ParamId::KICK_RUMBLE },  { 76, ParamId::SNARE_SNAP },
+                    { 77, ParamId::HATS_DECAY },   { 93, ParamId::PERC1_DRIVE },
+                    { 73, ParamId::BASS1_CUTOFF }, { 75, ParamId::BASS1_RESO },
+                    { 114, ParamId::BASS1_ENVMOD },{ 18, ParamId::BASS2_CUTOFF },
+                    { 19, ParamId::BASS2_RESO },   { 16, ParamId::BASS2_ENVMOD },
+                    { 17, ParamId::MASTER_DRIVE }, { 91, ParamId::DJ_FILTER },
+                    { 79, ParamId::DELAY_MIX },    { 72, ParamId::REVERB_MIX }
+                };
+                addEntries(kEntries, std::size(kEntries));
+                break;
+            }
+            case PresetId::FaderfoxEc4:
+            {
+                static constexpr Entry kEntries[] = {
+                    // Group 1 (CC 0..15): Drums + Dual 303 + Master
+                    { 0,  ParamId::KICK_TUNE },    { 1,  ParamId::KICK_DECAY },
+                    { 2,  ParamId::KICK_DRIVE },   { 3,  ParamId::KICK_RUMBLE },
+                    { 4,  ParamId::BASS1_CUTOFF }, { 5,  ParamId::BASS1_RESO },
+                    { 6,  ParamId::BASS1_ENVMOD }, { 7,  ParamId::BASS1_DECAY },
+                    { 8,  ParamId::BASS2_CUTOFF }, { 9,  ParamId::BASS2_RESO },
+                    { 10, ParamId::BASS2_ENVMOD }, { 11, ParamId::BASS2_DECAY },
+                    { 12, ParamId::MASTER_DRIVE }, { 13, ParamId::DJ_FILTER },
+                    { 14, ParamId::DELAY_MIX },    { 15, ParamId::REVERB_MIX }
                 };
                 addEntries(kEntries, std::size(kEntries));
                 break;

@@ -173,9 +173,226 @@ namespace FactoryPresets
         return makeSnapshot(pat, sld, acc, oUp, oDn);
     }
 
-    inline const std::array<Preset, 5>& all()
+    // ── Free Tekno / Teknival Culture Presets (NO club / NO commercial EDM) ──
+    inline Scenes::Snapshot makeTeknoSnapshot(
+        const uint64_t patterns[8],
+        const uint64_t bassSlide[2],
+        const uint64_t bassAccent[2],
+        const uint64_t bassOctUp[2],
+        const uint64_t bassOctDown[2],
+        const int8_t   bass1Notes[16],
+        const int8_t   bass2Notes[16])
     {
-        static const std::array<Preset, 5> presets = {
+        auto s = makeSnapshot(patterns, bassSlide, bassAccent, bassOctUp, bassOctDown);
+        for (int st = 0; st < Sequencer::MAX_STEPS; ++st)
+        {
+            s.bassNoteOffsets[0][st] = bass1Notes[st % 16];
+            s.bassNoteOffsets[1][st] = bass2Notes[st % 16];
+        }
+        return s;
+    }
+
+    inline Scenes::Snapshot sp23Tribe()
+    {
+        const uint64_t pat[8] = { 0x1111, 0x0000, 0xAAAA, 0x2492, 0x4248, 0x0804, 0x4444, 0x9529 };
+        const uint64_t sld[2] = { 0x0000, 0x0420 };
+        const uint64_t acc[2] = { 0x0000, 0x1001 };
+        const uint64_t oUp[2] = { 0x0000, 0x0108 };
+        const uint64_t oDn[2] = { 0x0000, 0x0000 };
+        static constexpr int8_t b1[16] = { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,3,0 };
+        static constexpr int8_t b2[16] = { 0,0,3,0, 7,0,0,10, 0,3,0,7, 0,10,3,0 };
+        return makeTeknoSnapshot(pat, sld, acc, oUp, oDn, b1, b2);
+    }
+
+    inline Scenes::Snapshot mentalTekno()
+    {
+        const uint64_t pat[8] = { 0x1111, 0x1010, 0xEEEE, 0x0408, 0x9249, 0x2084, 0x2222, 0xB56A };
+        const uint64_t sld[2] = { 0x0000, 0x2492 };
+        const uint64_t acc[2] = { 0x0000, 0x8042 };
+        const uint64_t oUp[2] = { 0x0000, 0x0410 };
+        const uint64_t oDn[2] = { 0x0000, 0x0002 };
+        static constexpr int8_t b1[16] = { 0,0,0,0, 0,0,1,0, 0,0,0,0, 0,0,3,0 };
+        static constexpr int8_t b2[16] = { 0,1,0,3, 6,0,1,12, 0,3,6,0, 1,0,10,6 };
+        return makeTeknoSnapshot(pat, sld, acc, oUp, oDn, b1, b2);
+    }
+
+    inline Scenes::Snapshot acidcoreWall()
+    {
+        const uint64_t pat[8] = { 0x1111, 0x1010, 0xAAAA, 0x0000, 0x4444, 0x0800, 0x6B5A, 0xDB6D };
+        const uint64_t sld[2] = { 0x2208, 0x4924 };
+        const uint64_t acc[2] = { 0x4010, 0x9041 };
+        const uint64_t oUp[2] = { 0x0040, 0x0820 };
+        const uint64_t oDn[2] = { 0x0002, 0x0004 };
+        static constexpr int8_t b1[16] = { 0,0,12,0, 3,0,7,0, 0,10,0,3, 7,0,1,0 };
+        static constexpr int8_t b2[16] = { 0,12,7,3, 0,10,12,0, 3,7,0,12, 10,3,1,0 };
+        return makeTeknoSnapshot(pat, sld, acc, oUp, oDn, b1, b2);
+    }
+
+    inline Scenes::Snapshot hardtekPumping()
+    {
+        const uint64_t pat[8] = { 0x1111, 0x1010, 0xAAAA, 0x0080, 0x2828, 0x4444, 0x4444, 0x1494 };
+        const uint64_t sld[2] = { 0x0000, 0x0404 };
+        const uint64_t acc[2] = { 0x4444, 0x1010 };
+        const uint64_t oUp[2] = { 0x0000, 0x0080 };
+        const uint64_t oDn[2] = { 0x0000, 0x0000 };
+        static constexpr int8_t b1[16] = { 0,0,0,0, 0,0,3,0, 0,0,5,0, 0,0,3,0 };
+        static constexpr int8_t b2[16] = { 0,0,7,0, 10,0,7,0, 0,0,12,0, 10,0,7,0 };
+        return makeTeknoSnapshot(pat, sld, acc, oUp, oDn, b1, b2);
+    }
+
+    inline Scenes::Snapshot tribecoreWall()
+    {
+        const uint64_t pat[8] = { 0x1111, 0x1010, 0xFFFF, 0x8040, 0x5555, 0x0A0A, 0x4444, 0xA5A5 };
+        const uint64_t sld[2] = { 0x0000, 0x2020 };
+        const uint64_t acc[2] = { 0x4444, 0x8484 };
+        const uint64_t oUp[2] = { 0x0000, 0x0101 };
+        const uint64_t oDn[2] = { 0x0000, 0x0000 };
+        static constexpr int8_t b1[16] = { 0,0,0,0, 0,0,1,0, 0,0,0,0, 0,0,1,0 };
+        static constexpr int8_t b2[16] = { 0,1,0,6, 0,1,7,0, 0,1,0,6, 0,12,7,1 };
+        return makeTeknoSnapshot(pat, sld, acc, oUp, oDn, b1, b2);
+    }
+
+    inline Scenes::Snapshot jungletekBreak()
+    {
+        const uint64_t pat[8] = { 0x1511, 0x5090, 0xEFEF, 0x0020, 0x2042, 0x0410, 0x1149, 0x0404 };
+        const uint64_t sld[2] = { 0x0040, 0x0000 };
+        const uint64_t acc[2] = { 0x0001, 0x0404 };
+        const uint64_t oUp[2] = { 0x0000, 0x0400 };
+        const uint64_t oDn[2] = { 0x0001, 0x0000 };
+        static constexpr int8_t b1[16] = { 0,0,0,0, 3,0,0,0, 5,0,3,0, 0,0,0,0 };
+        static constexpr int8_t b2[16] = { 0,0,7,0, 0,0,7,0, 0,0,10,0, 0,0,7,0 };
+        return makeTeknoSnapshot(pat, sld, acc, oUp, oDn, b1, b2);
+    }
+
+    inline Scenes::Snapshot teknivalDubWall()
+    {
+        const uint64_t pat[8] = { 0x1111, 0x0010, 0x8888, 0x0200, 0x0820, 0x4002, 0x0101, 0x2408 };
+        const uint64_t sld[2] = { 0x0000, 0x0408 };
+        const uint64_t acc[2] = { 0x0000, 0x2000 };
+        const uint64_t oUp[2] = { 0x0000, 0x0008 };
+        const uint64_t oDn[2] = { 0x0000, 0x0000 };
+        static constexpr int8_t b1[16] = { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0 };
+        static constexpr int8_t b2[16] = { 0,0,0,7, 0,3,0,0, 0,0,10,0, 0,7,0,0 };
+        return makeTeknoSnapshot(pat, sld, acc, oUp, oDn, b1, b2);
+    }
+
+    inline const std::array<Preset, 12>& all()
+    {
+        static const std::array<Preset, 12> presets = {
+            Preset{
+                "SP23 Tribe 170",
+                sp23Tribe(),
+                {
+                    { ParamId::KICK_TUNE,     54.0f }, { ParamId::KICK_DECAY,    0.42f },
+                    { ParamId::KICK_PUNCH,    0.68f }, { ParamId::KICK_DRIVE,    0.62f },
+                    { ParamId::KICK_SUB,      0.65f }, { ParamId::KICK_RUMBLE,   0.36f },
+                    { ParamId::HATS_DECAY,    0.07f }, { ParamId::TOM_TUNE,      86.0f },
+                    { ParamId::PERC1_DRIVE,   0.55f }, { ParamId::BASS1_CUTOFF,  260.0f },
+                    { ParamId::BASS1_RESO,    0.32f }, { ParamId::BASS2_CUTOFF,  480.0f },
+                    { ParamId::BASS2_RESO,    0.78f }, { ParamId::BASS2_ENVMOD,  0.66f },
+                    { ParamId::BASS2_ACCENT,  0.72f }, { ParamId::MASTER_DRIVE,  0.42f },
+                    { ParamId::COMP_AMOUNT,   0.46f }, { ParamId::DELAY_SYNC,    3.0f  },
+                    { ParamId::DELAY_FB,      0.54f }, { ParamId::DELAY_MIX,     0.24f },
+                    { ParamId::TIGHT,         1.0f  },
+                }
+            },
+            Preset{
+                "Mental Tekno 175",
+                mentalTekno(),
+                {
+                    { ParamId::KICK_TUNE,     50.0f }, { ParamId::KICK_DECAY,    0.50f },
+                    { ParamId::KICK_PUNCH,    0.72f }, { ParamId::KICK_DRIVE,    0.68f },
+                    { ParamId::KICK_SUB,      0.72f }, { ParamId::KICK_RUMBLE,   0.58f },
+                    { ParamId::SNARE_SNAP,    0.68f }, { ParamId::PERC1_TUNE,    740.0f },
+                    { ParamId::PERC1_DRIVE,   0.70f }, { ParamId::BASS1_CUTOFF,  220.0f },
+                    { ParamId::BASS1_RESO,    0.40f }, { ParamId::BASS2_CUTOFF,  390.0f },
+                    { ParamId::BASS2_RESO,    0.88f }, { ParamId::BASS2_ENVMOD,  0.76f },
+                    { ParamId::BASS2_ACCENT,  0.84f }, { ParamId::MASTER_DRIVE,  0.48f },
+                    { ParamId::COMP_AMOUNT,   0.52f }, { ParamId::REVERB_SIZE,   0.74f },
+                    { ParamId::REVERB_MIX,    0.22f }, { ParamId::DELAY_SYNC,    3.0f  },
+                    { ParamId::DELAY_FB,      0.58f }, { ParamId::DELAY_MIX,     0.22f },
+                    { ParamId::TIGHT,         1.0f  },
+                }
+            },
+            Preset{
+                "Acidcore 180",
+                acidcoreWall(),
+                {
+                    { ParamId::KICK_TUNE,     52.0f }, { ParamId::KICK_DECAY,    0.46f },
+                    { ParamId::KICK_PUNCH,    0.80f }, { ParamId::KICK_DRIVE,    0.82f },
+                    { ParamId::KICK_SUB,      0.66f }, { ParamId::KICK_RUMBLE,   0.32f },
+                    { ParamId::SNARE_SNAP,    0.78f }, { ParamId::BASS1_DECAY,   0.24f },
+                    { ParamId::BASS1_CUTOFF,  440.0f }, { ParamId::BASS1_RESO,   0.84f },
+                    { ParamId::BASS1_ENVMOD,  0.72f }, { ParamId::BASS1_ACCENT,  0.85f },
+                    { ParamId::BASS2_CUTOFF,  560.0f }, { ParamId::BASS2_RESO,   0.92f },
+                    { ParamId::BASS2_ENVMOD,  0.84f }, { ParamId::BASS2_ACCENT,  0.92f },
+                    { ParamId::MASTER_DRIVE,  0.58f }, { ParamId::COMP_AMOUNT,   0.56f },
+                    { ParamId::DELAY_SYNC,    4.0f  }, { ParamId::DELAY_FB,      0.46f },
+                    { ParamId::DELAY_MIX,     0.18f }, { ParamId::TIGHT,         1.0f  },
+                }
+            },
+            Preset{
+                "Hardtek 185",
+                hardtekPumping(),
+                {
+                    { ParamId::KICK_TUNE,     58.0f }, { ParamId::KICK_DECAY,    0.34f },
+                    { ParamId::KICK_PUNCH,    0.86f }, { ParamId::KICK_PITCHENV, 0.92f },
+                    { ParamId::KICK_DRIVE,    0.78f }, { ParamId::KICK_SUB,      0.58f },
+                    { ParamId::KICK_RUMBLE,   0.18f }, { ParamId::SNARE_TUNE,    220.0f },
+                    { ParamId::SNARE_SNAP,    0.82f }, { ParamId::PERC2_TUNE,    560.0f },
+                    { ParamId::BASS1_CUTOFF,  320.0f }, { ParamId::BASS1_RESO,   0.42f },
+                    { ParamId::BASS1_DECAY,   0.22f }, { ParamId::BASS2_CUTOFF,  720.0f },
+                    { ParamId::BASS2_RESO,    0.74f }, { ParamId::MASTER_DRIVE,  0.52f },
+                    { ParamId::COMP_AMOUNT,   0.58f }, { ParamId::TIGHT,         1.0f  },
+                }
+            },
+            Preset{
+                "Tribecore 190",
+                tribecoreWall(),
+                {
+                    { ParamId::KICK_TUNE,     50.0f }, { ParamId::KICK_DECAY,    0.44f },
+                    { ParamId::KICK_PUNCH,    0.88f }, { ParamId::KICK_DRIVE,    0.92f },
+                    { ParamId::KICK_SUB,      0.70f }, { ParamId::KICK_RUMBLE,   0.42f },
+                    { ParamId::SNARE_NOISE,   0.85f }, { ParamId::HATS_DECAY,    0.055f },
+                    { ParamId::PERC1_DRIVE,   0.85f }, { ParamId::BASS1_CUTOFF,  340.0f },
+                    { ParamId::BASS1_RESO,    0.55f }, { ParamId::BASS2_CUTOFF,  680.0f },
+                    { ParamId::BASS2_RESO,    0.86f }, { ParamId::BASS2_ACCENT,  0.90f },
+                    { ParamId::MASTER_DRIVE,  0.65f }, { ParamId::COMP_AMOUNT,   0.62f },
+                    { ParamId::TIGHT,         1.0f  },
+                }
+            },
+            Preset{
+                "Jungletek / Raggatek",
+                jungletekBreak(),
+                {
+                    { ParamId::KICK_TUNE,     56.0f }, { ParamId::KICK_DECAY,    0.32f },
+                    { ParamId::KICK_PUNCH,    0.78f }, { ParamId::KICK_DRIVE,    0.52f },
+                    { ParamId::SNARE_TUNE,    235.0f }, { ParamId::SNARE_SNAP,   0.85f },
+                    { ParamId::SNARE_NOISE,   0.78f }, { ParamId::HATS_DECAY,    0.05f },
+                    { ParamId::BASS1_CUTOFF,  220.0f }, { ParamId::BASS1_RESO,   0.25f },
+                    { ParamId::BASS1_DECAY,   0.45f }, { ParamId::BASS2_CUTOFF,  920.0f },
+                    { ParamId::BASS2_RESO,    0.52f }, { ParamId::SWING,         0.22f },
+                    { ParamId::MASTER_DRIVE,  0.34f }, { ParamId::DELAY_SYNC,    3.0f  },
+                    { ParamId::DELAY_FB,      0.56f }, { ParamId::DELAY_MIX,     0.24f },
+                    { ParamId::COMP_AMOUNT,   0.45f }, { ParamId::TIGHT,         1.0f  },
+                }
+            },
+            Preset{
+                "Teknival Dub Wall",
+                teknivalDubWall(),
+                {
+                    { ParamId::KICK_TUNE,     46.0f }, { ParamId::KICK_DECAY,    0.62f },
+                    { ParamId::KICK_PUNCH,    0.55f }, { ParamId::KICK_DRIVE,    0.48f },
+                    { ParamId::KICK_SUB,      0.82f }, { ParamId::KICK_RUMBLE,   0.68f },
+                    { ParamId::HATS_DECAY,    0.11f }, { ParamId::BASS1_CUTOFF,  190.0f },
+                    { ParamId::BASS1_DECAY,   0.52f }, { ParamId::BASS2_CUTOFF,  340.0f },
+                    { ParamId::BASS2_RESO,    0.80f }, { ParamId::BASS2_ENVMOD,  0.62f },
+                    { ParamId::MASTER_DRIVE,  0.36f }, { ParamId::COMP_AMOUNT,   0.42f },
+                    { ParamId::DELAY_SYNC,    3.0f  }, { ParamId::DELAY_FB,      0.68f },
+                    { ParamId::DELAY_MIX,     0.34f }, { ParamId::REVERB_SIZE,   0.78f },
+                    { ParamId::REVERB_MIX,    0.28f }, { ParamId::TIGHT,         1.0f  },
+                }
+            },
             Preset{
                 "Detroit Techno",
                 detroitTechno(),

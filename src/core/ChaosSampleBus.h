@@ -45,6 +45,7 @@ public:
         std::atomic<float> pitchSemis   { 0.0f };  // -12..+12 semitones
         std::atomic<float> pan          { 0.5f };  // 0=L, 0.5=C, 1=R
         std::atomic<float> sliceStart   { 0.0f };  // 0..0.95
+        std::atomic<uint16_t> seqPattern { 0u };   // 16-step per-pad sequencer bitmask
         std::atomic<bool>  triggerReq   { false }; // UI -> Audio immediate fire
         std::atomic<bool>  stopReq      { false }; // UI -> Audio immediate stop (declicked)
         std::atomic<bool>  queuedTrigger { false }; // UI -> Audio quantized QNT play/stop
@@ -279,6 +280,86 @@ public:
                     triggerPadAudio(pad);
                 }
             }
+        }
+    }
+
+    // 16-Step Pad Sequencer API (UI + Audio + XML)
+    uint16_t getPadPattern(int padIdx) const noexcept
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return 0u;
+        return pads[static_cast<size_t>(padIdx)].seqPattern.load(std::memory_order_relaxed);
+    }
+
+    void setPadPattern(int padIdx, uint16_t mask) noexcept
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        pads[static_cast<size_t>(padIdx)].seqPattern.store(mask, std::memory_order_release);
+    }
+
+    bool getPadStep(int padIdx, int step) const noexcept
+    {
+        return ((getPadPattern(padIdx) >> (step & 15)) & 1u) != 0u;
+    }
+
+    void setPadStep(int padIdx, int step, bool on) noexcept
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        const uint16_t bit = static_cast<uint16_t>(1u << (step & 15));
+        auto& atom = pads[static_cast<size_t>(padIdx)].seqPattern;
+        uint16_t cur = atom.load(std::memory_order_relaxed);
+        const uint16_t next = on ? static_cast<uint16_t>(cur | bit) : static_cast<uint16_t>(cur & ~bit);
+        atom.store(next, std::memory_order_release);
+    }
+
+    void togglePadStep(int padIdx, int step) noexcept
+    {
+        setPadStep(padIdx, step, !getPadStep(padIdx, step));
+    }
+
+    void clearPadPattern(int padIdx) noexcept
+    {
+        setPadPattern(padIdx, 0u);
+    }
+
+    void applyEuclideanToPad(int padIdx, int hits, int rot = 0) noexcept
+    {
+        const uint64_t m = Euclidean::generate(std::clamp(hits, 0, 16), 16, rot);
+        setPadPattern(padIdx, static_cast<uint16_t>(m & 0xFFFFu));
+    }
+
+    // Audio thread: sample-accurate 16th-note trigger for the 4-pad sequencer + live GATE & STUT (runs even when AUTO is OFF!)
+    void onPadSeqStep(int stepInBar, int64_t currentBar = 0, float gateAmt = 0.0f, uint32_t* rngPtr = nullptr) noexcept
+    {
+        const int s = stepInBar & 15;
+        lastStepIdx.store(s, std::memory_order_relaxed);
+
+        // Keep Euclidean rhythmic gate alive for pads even when AUTO is OFF
+        if (s == 0 && (currentBar % 4 == 0) && rngPtr != nullptr)
+        {
+            *rngPtr = nextRng(*rngPtr);
+            const int hits = 5 + static_cast<int>((*rngPtr) % 9u);
+            const int rot  = static_cast<int>(((*rngPtr) >> 8) % 16u);
+            eucMask = Euclidean::generate(hits, 16, rot);
+        }
+        const bool gateOpen = (gateAmt < 0.05f) || (((eucMask >> s) & 1ULL) != 0);
+        gateTarget = gateOpen ? 1.0f : (1.0f - gateAmt * 0.92f);
+        lastGateOpen.store(gateOpen, std::memory_order_relaxed);
+
+        // Momentary 1/16 STUT works directly on the selected pad even when AUTO is OFF!
+        if (stutterHeld.load(std::memory_order_relaxed))
+        {
+            const int sel = std::clamp(selectedPad.load(std::memory_order_relaxed), 0, NUM_PADS - 1);
+            triggerPadAudio(pads[static_cast<size_t>(sel)]);
+            return;
+        }
+
+        for (int p = 0; p < NUM_PADS; ++p)
+        {
+            auto& pad = pads[static_cast<size_t>(p)];
+            if (pad.muted.load(std::memory_order_relaxed)) continue;
+            const uint16_t pat = pad.seqPattern.load(std::memory_order_relaxed);
+            if (((pat >> s) & 1u) != 0u)
+                triggerPadAudio(pad);
         }
     }
 
@@ -616,10 +697,15 @@ public:
         }
     }
 
-    // Audio thread: render one stereo sample (pre-ducking; caller passes kick duck gain)
-    void process(float& outL, float& outR, float grit, float vol, float kickDuckGain)
+    // Audio thread: render one stereo sample (pre-ducking; caller passes kick duck gain + live deck pitch)
+    void process(float& outL, float& outR, float grit, float vol, float kickDuckGain,
+                 float deckPitchNorm = 0.35f, bool autoChaosOn = false)
     {
         outL = outR = 0.0f;
+        // When AUTO is OFF, the PTCH knob acts as real-time deck pitch transpose (0.35 default = 0 st)
+        const double deckPitchMul = autoChaosOn
+            ? 1.0
+            : std::pow(2.0, static_cast<double>(std::clamp(deckPitchNorm, 0.0f, 1.0f) - 0.35f) * 18.0 / 12.0);
 
         float mainRaw = 0.0f;
         bool mainOn = false;
@@ -718,7 +804,8 @@ public:
                         pad.cachedPitchSemis = pSemis;
                         pad.cachedPlayRate   = std::pow(2.0, static_cast<double>(pSemis) / 12.0);
                     }
-                    pad.playPos += pad.revPlay ? -pad.cachedPlayRate : pad.cachedPlayRate;
+                    const double effRate = pad.cachedPlayRate * deckPitchMul;
+                    pad.playPos += pad.revPlay ? -effRate : effRate;
                     pad.playheadNorm.store(std::clamp(static_cast<float>(pad.playPos) / static_cast<float>(len), 0.0f, 1.0f),
                                            std::memory_order_relaxed);
                     if (!pad.muted.load(std::memory_order_relaxed))

@@ -8,11 +8,11 @@
 namespace
 {
 static const char* kChannelTitles[8] = {
-    "KICK 909", "SNARE", "HATS", "TOM",
-    "PERC 1", "PERC 2", "BASS 1 303", "BASS 2 303"
+    "KICK", "SNARE", "HATS", "TOM",
+    "PERC 1", "PERC 2", "BASS", "ACID"
 };
 static const char* kChannelShort[8] = {
-    "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS1", "BASS2"
+    "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS", "ACID"
 };
 static const char* kChannelBadge[8] = {
     "[909 kick]", "[909 snare]", "[909 hat]", "[909 tom]",
@@ -81,12 +81,14 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
                    BeatLfoBank& lfoBank,
                    QuickSlotBank& quickSlotsRef,
                    std::array<int, Sequencer::NUM_CHANNELS>& activeQuickSlotRef,
-                   MidiLearnManager* midiLearn)
+                   MidiLearnManager* midiLearn,
+                   ChannelInsertFx* channelFx)
     : sequencer(seq), voiceBank(voices), apvtsRef(apvts), bpmRef(bpm),
       internalPlayRef(internalPlay), hostPlayingRef(hostPlaying),
       visualState(visState), analyzerRef(analyzer), undoRef(undo),
       chaosBusRef(chaosBus), chaosBusBRef(chaosBusB), chaosillatorRef(xy), lfoBankRef(lfoBank), midiLearnRef(midiLearn),
-      quickSlots(quickSlotsRef), activeQuickSlot(activeQuickSlotRef)
+      quickSlots(quickSlotsRef), activeQuickSlot(activeQuickSlotRef),
+      channelFxPtr(channelFx)
 {
     noiseTile = SpaceArt::makeNoiseTile(128);
 
@@ -164,6 +166,22 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
         addAndMakeVisible(lenButtons[idx(ch)]);
         updateLenButton(ch);
 
+        // 2x Per-Channel Insert FX icon square toggles before LFO (icon-only, zero text)
+        auto wireChFx = [&](juce::TextButton& btn, int slot) {
+            btn.setButtonText("");
+            btn.setComponentID("chFx_" + juce::String(ch) + "_" + juce::String(slot));
+            btn.setTooltip(ChannelInsertFx::fxTooltip(ch, slot));
+            btn.setClickingTogglesState(true);
+            btn.onClick = [this, ch, slot, &btn] {
+                if (channelFxPtr != nullptr)
+                    channelFxPtr->setEnabled(ch, slot, btn.getToggleState());
+                repaint();
+            };
+            addAndMakeVisible(btn);
+        };
+        wireChFx(fx1Buttons[idx(ch)], 0);
+        wireChFx(fx2Buttons[idx(ch)], 1);
+
         // Quick 1-click LFO toggle in taller 30px channel header
         lfoButtons[idx(ch)].setButtonText("LFO");
         lfoButtons[idx(ch)].setComponentID("chLfo");
@@ -232,7 +250,7 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
             ParamId::BASS2_ACCENT,  ParamId::SC_BASS2
         };
         static const char* kSecNames[7] = {
-            "KICK P-ENV", "KICK SUB", "KICK RMBL", "BASS1 ACCENT", "BASS1 SC", "BASS2 ACCENT", "BASS2 SC"
+            "KICK P-ENV", "KICK SUB", "KICK RMBL", "BASS ACCENT", "BASS SC", "ACID ACCENT", "ACID SC"
         };
         static const int kSecCh[7] = { 0, 0, 0, 6, 6, 7, 7 };
         for (int i = 0; i < 7; ++i)
@@ -278,19 +296,19 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     channelParams[5].add(apvts, ParamId::PERC2_NOISE, "NOISE", *this, SpaceColours::channelColor(5), midiLearnRef, "PERC2");
     channelParams[5].add(apvts, ParamId::PERC2_PITCH, "PITCH", *this, SpaceColours::channelColor(5), midiLearnRef, "PERC2");
 
-    channelParams[6].add(apvts, ParamId::BASS1_CUTOFF, "CUTOFF", *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
-    channelParams[6].add(apvts, ParamId::BASS1_RESO,   "RES",    *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
-    channelParams[6].add(apvts, ParamId::BASS1_ENVMOD, "ENV",    *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
-    channelParams[6].add(apvts, ParamId::BASS1_DECAY,  "DECAY",  *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
-    channelParams[6].add(apvts, ParamId::BASS1_ACCENT, "ACCENT", *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
-    channelParams[6].add(apvts, ParamId::SC_BASS1,     "SC",     *this, SpaceColours::channelColor(6), midiLearnRef, "BASS1");
+    channelParams[6].add(apvts, ParamId::BASS1_CUTOFF, "CUTOFF", *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
+    channelParams[6].add(apvts, ParamId::BASS1_RESO,   "RES",    *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
+    channelParams[6].add(apvts, ParamId::BASS1_ENVMOD, "ENV",    *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
+    channelParams[6].add(apvts, ParamId::BASS1_DECAY,  "DECAY",  *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
+    channelParams[6].add(apvts, ParamId::BASS1_ACCENT, "ACCENT", *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
+    channelParams[6].add(apvts, ParamId::SC_BASS1,     "SC",     *this, SpaceColours::channelColor(6), midiLearnRef, "BASS");
 
-    channelParams[7].add(apvts, ParamId::BASS2_CUTOFF, "CUTOFF", *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
-    channelParams[7].add(apvts, ParamId::BASS2_RESO,   "RES",    *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
-    channelParams[7].add(apvts, ParamId::BASS2_ENVMOD, "ENV",    *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
-    channelParams[7].add(apvts, ParamId::BASS2_DECAY,  "DECAY",  *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
-    channelParams[7].add(apvts, ParamId::BASS2_ACCENT, "ACCENT", *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
-    channelParams[7].add(apvts, ParamId::SC_BASS2,     "SC",     *this, SpaceColours::channelColor(7), midiLearnRef, "BASS2");
+    channelParams[7].add(apvts, ParamId::BASS2_CUTOFF, "CUTOFF", *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
+    channelParams[7].add(apvts, ParamId::BASS2_RESO,   "RES",    *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
+    channelParams[7].add(apvts, ParamId::BASS2_ENVMOD, "ENV",    *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
+    channelParams[7].add(apvts, ParamId::BASS2_DECAY,  "DECAY",  *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
+    channelParams[7].add(apvts, ParamId::BASS2_ACCENT, "ACCENT", *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
+    channelParams[7].add(apvts, ParamId::SC_BASS2,     "SC",     *this, SpaceColours::channelColor(7), midiLearnRef, "ACID");
 
     // Assign per-section physical knob hardware styles (909 Drums | Elektron Percs | Silver TB-303)
     for (int ch = 0; ch < NUM_CH; ++ch)
@@ -689,6 +707,7 @@ void StepGrid::syncGhosts(juce::AudioProcessorValueTreeState& apvts, const juce:
 
 void StepGrid::refreshThemeColors()
 {
+    SpaceColours::ScopedContext ctxGuard(uiCtx);
     for (int ch = 0; ch < NUM_CH; ++ch)
     {
         const auto col = SpaceColours::channelColor(ch);
@@ -813,6 +832,13 @@ void StepGrid::syncFromSequencer()
             lfoButtons[idx(ch)].setToggleState(lfoOn, juce::dontSendNotification);
             changed = true;
         }
+        if (channelFxPtr != nullptr)
+        {
+            const bool f1 = channelFxPtr->isEnabled(ch, 0);
+            const bool f2 = channelFxPtr->isEnabled(ch, 1);
+            if (fx1Buttons[idx(ch)].getToggleState() != f1) { fx1Buttons[idx(ch)].setToggleState(f1, juce::dontSendNotification); changed = true; }
+            if (fx2Buttons[idx(ch)].getToggleState() != f2) { fx2Buttons[idx(ch)].setToggleState(f2, juce::dontSendNotification); changed = true; }
+        }
 
         const int len = sequencer.getPatternLength(ch);
         const juce::String expectedLen = (len % 16 == 0) ? (juce::String(len / 16) + "B")
@@ -834,9 +860,10 @@ void StepGrid::syncFromSequencer()
 
 void StepGrid::rebuildStaticBackdrop()
 {
+    SpaceColours::ScopedContext ctxGuard(uiCtx);
     const int w = getWidth(), h = getHeight();
     if (w <= 0 || h <= 0) return;
-    lastBackdropTheme = SpaceColours::activeTheme();
+    lastBackdropGen = SpaceColours::currentThemeGeneration();
     staticBackdrop = juce::Image(juce::Image::RGB, w, h, true);
     juce::Graphics g(staticBackdrop);
     const auto& th = SpaceColours::theme();
@@ -922,6 +949,8 @@ void StepGrid::resized()
         humButtons[idx(ch)].setBounds   (sr.getRight() - 99,  hdrY, 17, 18);
         varButtons[idx(ch)].setBounds   (sr.getRight() - 128, hdrY, 27, 18);
         lfoButtons[idx(ch)].setBounds   (sr.getRight() - 158, hdrY, 28, 18);
+        fx2Buttons[idx(ch)].setBounds   (sr.getRight() - 179, hdrY, 18, 18);
+        fx1Buttons[idx(ch)].setBounds   (sr.getRight() - 200, hdrY, 18, 18);
 
         // Uniform Meter + Vertical VOL Fader + M/S on left, Knobs + FLIP on right
         const int bodyY = sr.getY() + 34;
@@ -1169,7 +1198,8 @@ void StepGrid::timerCallback()
 
 void StepGrid::paint(juce::Graphics& g)
 {
-    if (lastBackdropTheme != SpaceColours::activeTheme()
+    SpaceColours::ScopedContext ctxGuard(uiCtx);
+    if (lastBackdropGen != SpaceColours::currentThemeGeneration()
         || staticBackdrop.getWidth() != getWidth()
         || staticBackdrop.getHeight() != getHeight())
         rebuildStaticBackdrop();
@@ -1177,7 +1207,7 @@ void StepGrid::paint(juce::Graphics& g)
     if (staticBackdrop.isValid())
         g.drawImageAt(staticBackdrop, 0, 0);
     else
-        g.fillAll(SpaceColours::bg);
+        g.fillAll(SpaceColours::theme().bg);
 
     paintChannelStrips(g);
     paintCoreFrameAndStatus(g);
@@ -1614,37 +1644,41 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
     const float kickPulse = visualState.kickPulse.load(std::memory_order_relaxed);
     const int   animFrame = visualState.kickCount.load(std::memory_order_relaxed) & 1;
 
-    // RAVE mode: subtle 2px Chassis Edge LED Bars flanking the center core (driven by 60+125 Hz sub energy!)
-    if (vizM == SpaceColours::VIZ_RAVE)
+    // RAVE+: Chassis Edge LED Bars flanking the center core
+    if (vizM >= SpaceColours::VIZ_RAVE)
     {
         const float subE = std::clamp((analyzerRef.getBand(0) + analyzerRef.getBand(1)) * 1.45f, 0.0f, 1.0f);
         const bool isFill = sequencer.fillStartBar.load(std::memory_order_relaxed) >= 0;
         const bool isDrop = ((sequencer.currentBar.load(std::memory_order_relaxed) % 16) == 15);
-        const auto edgeCol = isFill ? SpaceColours::themed(SpaceColours::neonCyan)
-                           : isDrop ? SpaceColours::themed(SpaceColours::neonMagenta)
-                                    : greenCol;
-        if (subE > 0.03f)
+        juce::Colour edgeCol = isFill ? SpaceColours::themed(SpaceColours::neonCyan)
+                             : isDrop ? SpaceColours::themed(SpaceColours::neonMagenta)
+                                      : greenCol;
+        if (vizM == SpaceColours::VIZ_STROBE)
+            edgeCol = juce::Colours::white;
+
+        const float drive = (vizM == SpaceColours::VIZ_STROBE) ? (kickPulse > 0.55f ? kickPulse : 0.0f) : subE;
+        if (drive > 0.03f)
         {
-            const float barH = (coreRect.getHeight() - 20.0f) * (0.20f + 0.80f * subE);
+            const float barH = (coreRect.getHeight() - 20.0f) * (0.20f + 0.80f * drive);
             const float barY = coreRect.getCentreY() - barH * 0.5f;
-            g.setColour(edgeCol.withAlpha(0.18f + subE * 0.55f));
-            g.fillRoundedRectangle(coreRect.getX() + 1.5f, barY, 2.0f, barH, 1.0f);
-            g.fillRoundedRectangle(coreRect.getRight() - 3.5f, barY, 2.0f, barH, 1.0f);
+            g.setColour(edgeCol.withAlpha(0.18f + drive * 0.60f));
+            g.fillRoundedRectangle(coreRect.getX() + 1.5f, barY, 2.5f, barH, 1.0f);
+            g.fillRoundedRectangle(coreRect.getRight() - 4.0f, barY, 2.5f, barH, 1.0f);
         }
     }
 
     SpaceArt::drawCrtBezel(g, crt, greenCol, true, 7.0f, th.crtCenter, th.crtScanAlpha);
 
-    // SUBTLE / RAVE: Kick Sub-Breath on top CRT rim
+    // SUBTLE / RAVE+: Kick Sub-Breath on top CRT rim
     if (vizM >= SpaceColours::VIZ_SUBTLE && kickPulse > 0.03f)
     {
-        const float breathA = kickPulse * (vizM == SpaceColours::VIZ_RAVE ? 0.34f : 0.16f);
+        const float breathA = kickPulse * (vizM >= SpaceColours::VIZ_RAVE ? 0.34f : 0.16f);
         g.setColour(greenCol.withAlpha(breathA));
         g.drawRoundedRectangle(crt.reduced(1.0f), 6.0f, 1.4f);
     }
 
-    // RAVE mode: gentle 1/4-beat CRT phosphor scan wave across top HUD
-    if (vizM == SpaceColours::VIZ_RAVE && sequencer.isPlaying.load(std::memory_order_relaxed))
+    // RAVE+ modes: gentle 1/4-beat CRT phosphor scan wave across top HUD
+    if (vizM >= SpaceColours::VIZ_RAVE && sequencer.isPlaying.load(std::memory_order_relaxed))
     {
         const int st = sequencer.currentSteps[0].load(std::memory_order_relaxed);
         const float phase = static_cast<float>(st % 4) / 4.0f;
@@ -2066,9 +2100,16 @@ void StepGrid::paintMainScreen(juce::Graphics& g)
     if (vizM >= SpaceColours::VIZ_SUBTLE)
     {
         const float kp = visualState.kickPulse.load(std::memory_order_relaxed);
-        if (kp > 0.03f)
+        if (vizM == SpaceColours::VIZ_STROBE && kp > 0.62f)
         {
-            g.setColour(accent.withAlpha(kp * (vizM == SpaceColours::VIZ_RAVE ? 0.28f : 0.12f)));
+            g.setColour(juce::Colours::white.withAlpha((kp - 0.55f) * 0.35f));
+            g.fillRoundedRectangle(oled.reduced(1.5f), 5.0f);
+            g.setColour(juce::Colours::white.withAlpha(0.65f));
+            g.drawRoundedRectangle(oled.reduced(1.0f), 5.0f, 1.6f);
+        }
+        else if (kp > 0.03f)
+        {
+            g.setColour(accent.withAlpha(kp * (vizM >= SpaceColours::VIZ_RAVE ? 0.28f : 0.12f)));
             g.drawRoundedRectangle(oled.reduced(1.0f), 5.0f, 1.3f);
         }
     }
@@ -2155,7 +2196,7 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         const int absStep = pageOff + s;
         const bool isPlay = playing && (curStep == absStep);
         const bool beatHead = (s % 4 == 0);
-        g.setColour(isPlay ? juce::Colours::white : (beatHead ? chCol.withAlpha(0.90f) : SpaceColours::textDim));
+        g.setColour(isPlay ? juce::Colours::white : (beatHead ? chCol.withAlpha(0.90f) : SpaceColours::txtDim()));
         g.drawText(juce::String(s + 1), static_cast<int>(gridX + static_cast<float>(s) * colW),
                    static_cast<int>(oled.getY() + 31), static_cast<int>(colW), 12, juce::Justification::centred);
     }
@@ -2229,7 +2270,7 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
             const bool acc = sequencer.getBassAccent(ch - 6, absStep);
 
             g.setFont(SpaceArt::monoFont(7.0f, true));
-            g.setColour(on ? SpaceColours::textBright : SpaceColours::textDim);
+            g.setColour(on ? SpaceColours::textBright : SpaceColours::txtDim());
             g.drawText(noteNameFromOffset(sequencer.getBassNoteOffset(ch - 6, absStep)),
                        static_cast<int>(cx), static_cast<int>(midY + 2), static_cast<int>(colW), 14, juce::Justification::centred);
 
@@ -2274,7 +2315,7 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
                 g.drawLine(cx, centerY, cx, centerY + dy, 1.6f);
             }
             g.setColour(on ? (nudged ? SpaceColours::themed(SpaceColours::neonCyan).brighter(0.25f) : SpaceColours::themed(SpaceColours::neonCyan).withAlpha(0.85f))
-                           : SpaceColours::textDim.withAlpha(0.40f));
+                           : SpaceColours::txtDim().withAlpha(0.40f));
             g.fillEllipse(cx - 2.8f, centerY + dy - 2.8f, 5.6f, 5.6f);
         }
     }
@@ -2351,7 +2392,7 @@ void StepGrid::paintMatrixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         }
         else
         {
-            g.setColour(SpaceColours::textDim.withAlpha(0.55f));
+            g.setColour(SpaceColours::txtDim().withAlpha(0.55f));
             g.drawText(juce::String(s + 1), static_cast<int>(stepX(s)), static_cast<int>(oled.getY() + 24),
                        static_cast<int>(colW), 12, juce::Justification::centred);
         }
@@ -2428,7 +2469,7 @@ void StepGrid::paintMixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
                static_cast<int>(oled.getWidth() - 16), 15, juce::Justification::centred);
 
     g.setFont(SpaceArt::monoFont(8.5f, true));
-    g.setColour(SpaceColours::textMid);
+    g.setColour(SpaceColours::txtMid());
     g.drawText("KICK & BASS 303 SECONDARY", static_cast<int>(oled.getX() + 14), static_cast<int>(oled.getY() + 26), 220, 14, juce::Justification::centredLeft);
 
     static const char* secLabels[7] = { "K-PENV", "K-SUB", "K-RMBL", "B1-ACC", "B1-SC", "B2-ACC", "B2-SC" };
@@ -2447,7 +2488,7 @@ void StepGrid::paintMixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     g.drawHorizontalLine(static_cast<int>(oled.getY() + 104.0f), oled.getX() + 12.0f, oled.getRight() - 12.0f);
 
     g.setFont(SpaceArt::monoFont(8.5f, true));
-    g.setColour(SpaceColours::textMid);
+    g.setColour(SpaceColours::txtMid());
     g.drawText("STEREO PAN CONSOLE", static_cast<int>(oled.getX() + 14), static_cast<int>(oled.getY() + 110), 240, 14, juce::Justification::centredLeft);
 
     // Complete 4x2 Pan grid (all 8 channels) with flanking L / R micro-labels
@@ -2459,7 +2500,7 @@ void StepGrid::paintMixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 
         // Micro L / R markers on either side of each bipolar Pan knob
         g.setFont(SpaceArt::silkFont(7.0f, true));
-        g.setColour(SpaceColours::textDim);
+        g.setColour(SpaceColours::txtDim());
         g.drawText("L", kb.getX() - 12, kb.getBottom() - 15, 11, 12, juce::Justification::centredRight);
         g.drawText("R", kb.getRight() + 1, kb.getBottom() - 15, 11, 12, juce::Justification::centredLeft);
 
@@ -2488,7 +2529,7 @@ void StepGrid::paintLfoScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     // Column headers (high contrast studio legibility)
     const float topY = oled.getY() + 30.0f;
     g.setFont(SpaceArt::silkFont(7.4f, true));
-    g.setColour(SpaceColours::textMid.brighter(0.15f));
+    g.setColour(SpaceColours::txtMid().brighter(0.15f));
     g.drawText("CH",     static_cast<int>(oled.getX() + 10),  static_cast<int>(topY), 48, 12, juce::Justification::centredLeft);
     g.drawText("ON",     static_cast<int>(oled.getX() + 62),  static_cast<int>(topY), 30, 12, juce::Justification::centred);
     g.drawText("TARGET", static_cast<int>(oled.getX() + 98),  static_cast<int>(topY), 58, 12, juce::Justification::centred);
@@ -2593,7 +2634,7 @@ void StepGrid::paintLfoScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     }
 
     g.setFont(SpaceArt::silkFont(7.2f, false));
-    g.setColour(SpaceColours::textMid);
+    g.setColour(SpaceColours::txtMid());
     g.drawText("CLICK CELLS TO TOGGLE / CYCLE   |   CLICK DEPTH BAR TO SET 0-50%",
                static_cast<int>(oled.getX() + 8), static_cast<int>(oled.getBottom() - 20),
                static_cast<int>(oled.getWidth() - 16), 14, juce::Justification::centred);
@@ -2662,19 +2703,22 @@ void StepGrid::paintChaosXyScreen(juce::Graphics& g, juce::Rectangle<float> oled
 
 void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 {
-    const auto magCol = SpaceColours::themed(SpaceColours::neonMagenta);
-    const auto& bus = activeChaosBus();
-    const bool chaosOn = apvtsRef.getRawParameterValue(
+    const auto magCol    = SpaceColours::themed(SpaceColours::neonMagenta);
+    const auto cyanCol   = SpaceColours::themed(SpaceColours::neonCyan);
+    const auto yellowCol = SpaceColours::themed(SpaceColours::neonYellow);
+    const auto greenCol  = SpaceColours::themed(SpaceColours::neonGreen);
+    const auto& bus      = activeChaosBus();
+    const bool chaosOn   = apvtsRef.getRawParameterValue(
         activeSamplerIdx == 1 ? ParamId::CHAOS_B_ENABLE : ParamId::CHAOS_ENABLE)->load() > 0.5f;
 
     g.setFont(SpaceArt::monoFont(10.5f, true));
     g.setColour(magCol);
-    g.drawText(activeSamplerIdx == 1 ? "SAMPLER B // 4-PAD MINI-SAMPLER" : "SAMPLER A // 4-PAD MINI-SAMPLER",
+    g.drawText(activeSamplerIdx == 1 ? "SAMPLER B // 4x16 SEQUENCER" : "SAMPLER A // 4x16 SEQUENCER",
                static_cast<int>(oled.getX() + 72), static_cast<int>(oled.getY() + 8),
                static_cast<int>(oled.getWidth() - 80), 16, juce::Justification::centred);
 
-    // Compact vertical-bar waveform display (94px) + dedicated Sampler Meter!
-    const auto waveR = juce::Rectangle<float>(oled.getX() + 14.0f, oled.getY() + 58.0f, oled.getWidth() - 50.0f, 94.0f);
+    // 1. Compact waveform preview (48 px) for selected pad + live meter on right
+    const auto waveR = juce::Rectangle<float>(oled.getX() + 14.0f, oled.getY() + 56.0f, oled.getWidth() - 48.0f, 48.0f);
     g.setColour(SpaceColours::oledBg());
     g.fillRoundedRectangle(waveR, 4.0f);
     g.setColour(magCol.withAlpha(0.32f));
@@ -2685,44 +2729,31 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     const int selPad = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
     const bool anyPadLit = bus.anyPadPlaying();
 
-    // High-density vertical bar waveform (inspired by mixi!)
     constexpr int NP = ChaosSampleBus::PREVIEW_POINTS;
     const float midY = waveR.getCentreY();
-    const float ampH = waveR.getHeight() * 0.44f;
+    const float ampH = waveR.getHeight() * 0.42f;
     const float barStep = (waveR.getWidth() - 10.0f) / static_cast<float>(NP);
     for (int i = 0; i < NP; ++i)
     {
         const float s = std::abs(bus.getPreviewSample(i));
         const float bh = std::max(2.0f, s * ampH * 2.0f);
         const float bx = waveR.getX() + 5.0f + static_cast<float>(i) * barStep;
-        const auto barCol = (i % 4 == 0) ? SpaceColours::themed(SpaceColours::neonCyan) : magCol;
-        g.setColour(barCol.withAlpha((chaosOn || anyPadLit) ? 0.88f : 0.42f));
+        const auto barCol = (i % 4 == 0) ? cyanCol : magCol;
+        g.setColour(barCol.withAlpha((chaosOn || anyPadLit) ? 0.88f : 0.45f));
         g.fillRoundedRectangle(bx, midY - bh * 0.5f, std::max(1.8f, barStep - 1.0f), bh, 1.0f);
     }
 
-    // START & END Slice Markers (luminous vertical lines + flags on waveform!)
+    // START marker + playhead on compact waveform
     {
         const float slNorm = bus.pads[static_cast<size_t>(selPad)].sliceStart.load(std::memory_order_relaxed);
         const float slX = waveR.getX() + 5.0f + slNorm * (waveR.getWidth() - 10.0f);
-        const auto cCol = SpaceColours::themed(SpaceColours::neonCyan);
-        g.setColour(cCol.withAlpha(0.24f));
-        g.fillRect(slX - 1.5f, waveR.getY() + 2.0f, 3.0f, waveR.getHeight() - 4.0f);
-        g.setColour(cCol.withAlpha(0.92f));
+        g.setColour(cyanCol.withAlpha(0.88f));
         g.drawVerticalLine(static_cast<int>(slX), waveR.getY() + 2.0f, waveR.getBottom() - 2.0f);
-        g.fillRoundedRectangle(slX, waveR.getY() + 2.0f, 16.0f, 9.0f, 1.5f);
-        g.setFont(SpaceArt::monoFont(6.2f, true));
+        g.fillRoundedRectangle(slX, waveR.getY() + 2.0f, 15.0f, 8.0f, 1.5f);
+        g.setFont(SpaceArt::monoFont(6.0f, true));
         g.setColour(SpaceColours::oledBg());
-        g.drawText("ST", static_cast<int>(slX), static_cast<int>(waveR.getY() + 2), 16, 9, juce::Justification::centred);
-
-        const float endX = waveR.getRight() - 6.0f;
-        g.setColour(magCol.withAlpha(0.75f));
-        g.drawVerticalLine(static_cast<int>(endX), waveR.getY() + 2.0f, waveR.getBottom() - 2.0f);
-        g.fillRoundedRectangle(endX - 18.0f, waveR.getY() + 2.0f, 18.0f, 9.0f, 1.5f);
-        g.setColour(SpaceColours::oledBg());
-        g.drawText("END", static_cast<int>(endX - 18.0f), static_cast<int>(waveR.getY() + 2), 18, 9, juce::Justification::centred);
+        g.drawText("ST", static_cast<int>(slX), static_cast<int>(waveR.getY() + 2), 15, 8, juce::Justification::centred);
     }
-
-    // Playhead slice line (prefer selected pad playhead if playing, else bus playhead)
     const float padPh = bus.pads[static_cast<size_t>(selPad)].playheadNorm.load(std::memory_order_relaxed);
     const float ph = (padPh >= 0.0f) ? padPh : bus.getPlayheadNorm();
     if (ph >= 0.0f)
@@ -2732,118 +2763,118 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         g.fillRect(sx - 1.0f, waveR.getY() + 2.0f, 2.0f, waveR.getHeight() - 4.0f);
     }
 
-    // Dedicated small Sampler Meter (real post-process Sampler A/B audio peak!)
-    const auto smpMeterR = juce::Rectangle<float>(waveR.getRight() + 10.0f, waveR.getY() + 4.0f, 12.0f, waveR.getHeight() - 8.0f);
+    const auto smpMeterR = juce::Rectangle<float>(waveR.getRight() + 8.0f, waveR.getY() + 2.0f, 12.0f, waveR.getHeight() - 4.0f);
     const float rawPeak = (activeSamplerIdx == 1) ? analyzerRef.getChaosBPeak() : analyzerRef.getChaosPeak();
-    const float smpActivity = std::clamp(rawPeak * 1.35f, 0.0f, 1.0f);
-    drawChannelPillMeter(g, smpMeterR, smpActivity, 10, magCol, true);
+    drawChannelPillMeter(g, smpMeterR, std::clamp(rawPeak * 1.35f, 0.0f, 1.0f), 8, magCol, true);
 
-    // ── 4-Pad Polyphonic Mini-Sampler Bank (P1 | P2 | P3 | P4) ──
+    // 2. 4-Track x 16-Step Sample Sequencer Grid (P1..P4, swipe-to-paint, synced to master clock!)
     {
-        const float padsY = oled.getY() + 158.0f;
-        const float padsH = 76.0f;
-        const float padGap = 6.0f;
-        const float totalW = oled.getWidth() - 28.0f;
-        const float padW = (totalW - padGap * 3.0f) / 4.0f;
-        const auto cyanCol   = SpaceColours::themed(SpaceColours::neonCyan);
-        const auto yellowCol = SpaceColours::themed(SpaceColours::neonYellow);
-        const auto greenCol  = SpaceColours::themed(SpaceColours::neonGreen);
+        const float gridTop = oled.getY() + 110.0f;
+        const float lblX    = oled.getX() + 14.0f;
+        const float lblW    = 80.0f;
+        const float gridX   = lblX + lblW + 4.0f;
+        const float gridW   = oled.getRight() - 14.0f - gridX;
+        const float cellW   = gridW / 16.0f;
+        const float rowH    = 26.0f;
+        const float rowGap  = 3.0f;
+
+        const bool isPlayClock = sequencer.isPlaying.load(std::memory_order_relaxed);
+        const int curStep = isPlayClock ? (bus.getLastStep() & 15) : -1;
+
+        // Step numbers 1..16
+        g.setFont(SpaceArt::monoFont(7.0f, true));
+        for (int s = 0; s < 16; ++s)
+        {
+            const float sx = gridX + static_cast<float>(s) * cellW;
+            const bool isBeat = (s % 4 == 0);
+            g.setColour(s == curStep ? juce::Colours::white
+                                     : (isBeat ? magCol.withAlpha(0.85f) : SpaceColours::txtDim()));
+            g.drawText(juce::String(s + 1), static_cast<int>(sx), static_cast<int>(gridTop),
+                       static_cast<int>(cellW), 11, juce::Justification::centred);
+        }
+
+        const juce::Colour padCols[4] = { magCol, cyanCol, yellowCol, greenCol };
 
         for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
         {
-            const auto& pad = bus.pads[static_cast<size_t>(p)];
-            const bool isSel    = (p == selPad);
-            const bool isPlay   = pad.playing.load(std::memory_order_relaxed);
-            const bool isQueued = pad.queuedTrigger.load(std::memory_order_relaxed);
-            const bool isLoop   = pad.loopEnabled.load(std::memory_order_relaxed);
-            const bool isRev    = pad.reverse.load(std::memory_order_relaxed);
-            const float pPh     = pad.playheadNorm.load(std::memory_order_relaxed);
-            const float pPk     = std::clamp(pad.peakOut.load(std::memory_order_relaxed) * 1.4f, 0.0f, 1.0f);
-            const int pVolPct   = static_cast<int>(std::round(pad.gain.load(std::memory_order_relaxed) * 100.0f));
-            const int pSemis    = static_cast<int>(std::round(pad.pitchSemis.load(std::memory_order_relaxed)));
-            const auto pr = juce::Rectangle<float>(oled.getX() + 14.0f + static_cast<float>(p) * (padW + padGap),
-                                                   padsY, padW, padsH);
+            const auto& pad   = bus.pads[static_cast<size_t>(p)];
+            const bool isSel  = (p == selPad);
+            const bool isPlay = pad.playing.load(std::memory_order_relaxed);
+            const bool isMute = pad.muted.load(std::memory_order_relaxed);
+            const bool isLoop = pad.loopEnabled.load(std::memory_order_relaxed);
+            const bool isRev  = pad.reverse.load(std::memory_order_relaxed);
+            const uint16_t pat = bus.getPadPattern(p);
+            const auto pCol   = padCols[p];
+            const float ry    = gridTop + 13.0f + static_cast<float>(p) * (rowH + rowGap);
 
-            // Pad card chassis
-            g.setColour(isPlay ? magCol.withAlpha(0.18f) : SpaceColours::oledBg());
-            g.fillRoundedRectangle(pr, 4.0f);
-            g.setColour(isQueued ? yellowCol : (isPlay ? greenCol : (isSel ? magCol.withAlpha(0.88f) : magCol.withAlpha(0.28f))));
-            g.drawRoundedRectangle(pr, 4.0f, (isSel || isPlay || isQueued) ? 1.3f : 0.8f);
+            // Pad row selector label (Left-click: select + audition | Right-click: Load WAV / Bank / LP / RV / Mute / Euc / Clear)
+            const auto lr = juce::Rectangle<float>(lblX, ry, lblW, rowH);
+            g.setColour(isSel ? pCol.withAlpha(0.22f) : SpaceColours::oledBg());
+            g.fillRoundedRectangle(lr, 3.0f);
+            g.setColour(isSel ? pCol.withAlpha(0.88f) : pCol.withAlpha(0.28f));
+            g.drawRoundedRectangle(lr, 3.0f, isSel ? 1.1f : 0.7f);
 
-            // Header row: P1..P4 + sample name + live LED
-            const auto hdrR = pr.withHeight(17.0f);
-            g.setColour(isSel ? magCol.withAlpha(0.22f) : juce::Colours::white.withAlpha(0.04f));
-            g.fillRoundedRectangle(hdrR, 3.0f);
             g.setFont(SpaceArt::monoFont(7.6f, true));
-            g.setColour(isSel ? juce::Colours::white : magCol);
-            g.drawText("P" + juce::String(p + 1), static_cast<int>(hdrR.getX() + 4), static_cast<int>(hdrR.getY() + 1),
-                       18, 15, juce::Justification::centredLeft);
+            g.setColour(isMute ? SpaceColours::txtDim() : (isSel ? juce::Colours::white : pCol));
+            g.drawText("P" + juce::String(p + 1), static_cast<int>(lr.getX() + 4), static_cast<int>(lr.getY() + 2),
+                       16, 12, juce::Justification::centredLeft);
 
             g.setFont(SpaceArt::monoFont(6.6f, true));
-            g.setColour(SpaceColours::txtMid());
-            g.drawText(bus.getPadDisplayName(p).substring(0, 9),
-                       static_cast<int>(hdrR.getX() + 20), static_cast<int>(hdrR.getY() + 1),
-                       static_cast<int>(hdrR.getWidth() - 32), 15, juce::Justification::centredLeft);
+            g.setColour(isMute ? SpaceColours::txtDim().withAlpha(0.55f) : SpaceColours::txtMid());
+            g.drawText(bus.getPadDisplayName(p).substring(0, 8),
+                       static_cast<int>(lr.getX() + 20), static_cast<int>(lr.getY() + 2),
+                       static_cast<int>(lr.getWidth() - 30), 12, juce::Justification::centredLeft);
 
-            // Activity / Queued LED
-            g.setColour(isQueued ? yellowCol : (isPlay ? greenCol : SpaceColours::txtDim().withAlpha(0.30f)));
-            g.fillEllipse(hdrR.getRight() - 10.0f, hdrR.getCentreY() - 3.0f, 6.0f, 6.0f);
-
-            // Center trigger / status zone + clean horizontal meter/playhead + legible VOL/PITCH
-            const auto bodyR = juce::Rectangle<float>(pr.getX() + 4.0f, hdrR.getBottom() + 3.0f,
-                                                      pr.getWidth() - 8.0f, 34.0f);
-            g.setColour(isPlay ? greenCol.withAlpha(0.16f) : juce::Colours::white.withAlpha(0.03f));
-            g.fillRoundedRectangle(bodyR, 3.0f);
-            g.setFont(SpaceArt::monoFont(8.2f, true));
-            g.setColour(isQueued ? yellowCol : (isPlay ? greenCol : (isLoop ? yellowCol : SpaceColours::txtBright())));
-            g.drawText(isQueued ? "QUEUED" : (isPlay ? (isLoop ? "LOOPING" : "PLAY") : (isLoop ? "LOOP" : "TRIG")),
-                       static_cast<int>(bodyR.getX() + 2), static_cast<int>(bodyR.getY() + 1),
-                       static_cast<int>(bodyR.getWidth() - 4), 14, juce::Justification::centred);
-
-            // Legible VOL / PITCH readout (scroll = VOL, Shift+scroll = PITCH)
-            const juce::String pStr = juce::String(pVolPct) + "%  " + (pSemis >= 0 ? "+" : "") + juce::String(pSemis) + "st";
-            g.setFont(SpaceArt::monoFont(7.2f, true));
-            g.setColour(SpaceColours::txtMid());
-            g.drawText(pStr, static_cast<int>(bodyR.getX() + 2), static_cast<int>(bodyR.getY() + 15),
-                       static_cast<int>(bodyR.getWidth() - 4), 12, juce::Justification::centred);
-
-            // Clean horizontal level / playhead bar at bottom of pad body
-            const float barW = bodyR.getWidth() - 6.0f;
-            const float barFill = (isPlay && pPh >= 0.0f) ? std::clamp(pPh, 0.0f, 1.0f) : pPk;
-            if (barFill > 0.02f)
+            // Micro status flags bottom of label (M / LP / RV)
+            juce::String flags;
+            if (isMute) flags += "M ";
+            if (isLoop) flags += "LP ";
+            if (isRev)  flags += "RV";
+            if (flags.isNotEmpty())
             {
-                g.setColour((pPk > 0.85f ? yellowCol : greenCol).withAlpha(0.88f));
-                g.fillRoundedRectangle(bodyR.getX() + 3.0f, bodyR.getBottom() - 4.0f,
-                                       barW * barFill, 2.5f, 1.0f);
+                g.setFont(SpaceArt::monoFont(6.0f, true));
+                g.setColour(isMute ? SpaceColours::neonRed : yellowCol);
+                g.drawText(flags.trim(), static_cast<int>(lr.getX() + 4), static_cast<int>(lr.getBottom() - 10),
+                           static_cast<int>(lr.getWidth() - 14), 9, juce::Justification::centredLeft);
             }
 
-            // Footer micro-buttons: [STOP] [LP] [RV]
-            const auto footR = juce::Rectangle<float>(pr.getX() + 4.0f, pr.getBottom() - 20.0f,
-                                                      pr.getWidth() - 8.0f, 16.0f);
-            const float bw = (footR.getWidth() - 4.0f) / 3.0f;
-            auto drawPadBtn = [&](int idxBtn, const char* lbl, bool lit, juce::Colour col) {
-                const auto br = juce::Rectangle<float>(footR.getX() + static_cast<float>(idxBtn) * (bw + 2.0f),
-                                                       footR.getY(), bw, footR.getHeight());
-                g.setColour(lit ? col.withAlpha(0.32f) : SpaceColours::keyOffBg());
-                g.fillRoundedRectangle(br, 2.0f);
-                g.setColour(lit ? col : col.withAlpha(0.35f));
-                g.drawRoundedRectangle(br, 2.0f, 0.7f);
-                g.setFont(SpaceArt::monoFont(6.8f, true));
-                g.setColour(lit ? juce::Colours::white : SpaceColours::txtMid());
-                g.drawText(lbl, br.toNearestInt(), juce::Justification::centred);
-            };
-            drawPadBtn(0, "OFF", isPlay, SpaceColours::neonRed);
-            drawPadBtn(1, "LP",  isLoop, yellowCol);
-            drawPadBtn(2, "RV",  isRev,  cyanCol);
+            // Live trigger LED
+            g.setColour(isPlay ? greenCol : SpaceColours::txtDim().withAlpha(0.25f));
+            g.fillEllipse(lr.getRight() - 9.0f, lr.getCentreY() - 2.5f, 5.0f, 5.0f);
+
+            // 16 step cells
+            for (int s = 0; s < 16; ++s)
+            {
+                const bool on = ((pat >> s) & 1u) != 0u;
+                const bool isHead = (s == curStep);
+                const auto cr = juce::Rectangle<float>(gridX + static_cast<float>(s) * cellW + 1.0f,
+                                                       ry + 1.0f, cellW - 2.0f, rowH - 2.0f);
+                const float muteDim = isMute ? 0.28f : 1.0f;
+
+                if (on)
+                {
+                    g.setColour(pCol.withAlpha((isHead ? 0.96f : 0.72f) * muteDim));
+                    g.fillRoundedRectangle(cr, 2.5f);
+                }
+                else
+                {
+                    const bool beatBg = ((s / 4) & 1) == 0;
+                    g.setColour(isHead ? juce::Colours::white.withAlpha(0.14f)
+                                       : (beatBg ? SpaceColours::keyOffBg() : SpaceColours::oledBg()));
+                    g.fillRoundedRectangle(cr, 2.5f);
+                }
+                g.setColour(isHead ? juce::Colours::white.withAlpha(0.85f)
+                                   : (on ? pCol.withAlpha(0.95f * muteDim) : SpaceColours::borderSubtle()));
+                g.drawRoundedRectangle(cr, 2.5f, isHead ? 1.1f : 0.6f);
+            }
         }
     }
 
-    // Hint below waveform (the 5 Chaos knobs & buttons are overlaid cleanly by OldSchoolBoxView!)
-    g.setFont(SpaceArt::monoFont(8.0f, false));
-    g.setColour(SpaceColours::textDim);
-    g.drawText("DRAG & DROP WAV / AIFF (MAX 8S) ANYWHERE ON WINDOW",
-               static_cast<int>(oled.getX() + 12), static_cast<int>(oled.getBottom() - 22),
-               static_cast<int>(oled.getWidth() - 24), 14, juce::Justification::centred);
+    g.setFont(SpaceArt::monoFont(7.5f, false));
+    g.setColour(SpaceColours::txtDim());
+    g.drawText("SWIPE STEPS TO PAINT  |  R-CLICK P1-P4: WAV / BANK / EUC / LOOP / REV / CLEAR",
+               static_cast<int>(oled.getX() + 10), static_cast<int>(oled.getBottom() - 20),
+               static_cast<int>(oled.getWidth() - 20), 13, juce::Justification::centred);
 }
 
 void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
@@ -3007,7 +3038,7 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
                               bx + colW * 0.5f - 10.0f, specR.getBottom() - 34.0f - bh, 2, col, 0.16f);
 
         g.setFont(SpaceArt::monoFont(7.5f, true));
-        g.setColour(SpaceColours::textMid);
+        g.setColour(SpaceColours::txtMid());
         g.drawText(bandLbls[b], static_cast<int>(bx), static_cast<int>(specR.getBottom() - 14), static_cast<int>(colW), 12, juce::Justification::centred);
     }
 }
@@ -3367,8 +3398,8 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
     else if (coreScreen == CoreScreen::Sampler)
     {
         auto& bus = activeChaosBus();
-        // 1. Click-to-Slice anywhere on the 94px OLED waveform (slices selected pad + triggers!)
-        const auto waveR = juce::Rectangle<float>(oled.getX() + 14.0f, oled.getY() + 58.0f, oled.getWidth() - 50.0f, 94.0f);
+        // 1. Click-to-Slice anywhere on the compact 48px OLED waveform (slices selected pad + triggers!)
+        const auto waveR = juce::Rectangle<float>(oled.getX() + 14.0f, oled.getY() + 56.0f, oled.getWidth() - 48.0f, 48.0f);
         if (waveR.contains(ex, ey))
         {
             const float normX = std::clamp((ex - (waveR.getX() + 5.0f)) / std::max(1.0f, waveR.getWidth() - 10.0f), 0.0f, 0.95f);
@@ -3380,77 +3411,91 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
             return;
         }
 
-        // 2. 4-Pad Polyphonic Mini-Sampler Bank (P1 | P2 | P3 | P4)
-        const float padsY  = oled.getY() + 158.0f;
-        const float padsH  = 76.0f;
-        const float padGap = 6.0f;
-        const float totalW = oled.getWidth() - 28.0f;
-        const float padW   = (totalW - padGap * 3.0f) / 4.0f;
+        // 2. 4x16 Sample Sequencer Grid (Left label: select/audition/menu | Right 16 cells: swipe-to-paint!)
+        const float gridTop = oled.getY() + 110.0f;
+        const float lblX    = oled.getX() + 14.0f;
+        const float lblW    = 80.0f;
+        const float gridX   = lblX + lblW + 4.0f;
+        const float gridW   = oled.getRight() - 14.0f - gridX;
+        const float cellW   = gridW / 16.0f;
+        const float rowH    = 26.0f;
+        const float rowGap  = 3.0f;
+
         for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
         {
-            const auto pr = juce::Rectangle<float>(oled.getX() + 14.0f + static_cast<float>(p) * (padW + padGap),
-                                                   padsY, padW, padsH);
-            if (!pr.contains(ex, ey)) continue;
+            const float ry = gridTop + 13.0f + static_cast<float>(p) * (rowH + rowGap);
+            const auto lr  = juce::Rectangle<float>(lblX, ry, lblW, rowH);
+            const auto gr  = juce::Rectangle<float>(gridX, ry, gridW, rowH);
 
-            bus.selectedPad.store(p, std::memory_order_release);
-            bus.syncPreviewFromPad(p);
-
-            if (e.mods.isRightButtonDown())
+            if (lr.contains(ex, ey))
             {
-                juce::PopupMenu menu;
-                menu.addSectionHeader("SAMPLER " + juce::String(activeSamplerIdx == 1 ? "B" : "A") + " // PAD " + juce::String(p + 1));
-                menu.addItem(100, "Load WAV / AIFF into Pad " + juce::String(p + 1) + "...");
-                menu.addItem(101, "Stop Pad " + juce::String(p + 1));
-                menu.addItem(102, "Stop All Pads on Deck");
-                if (bus.pads[static_cast<size_t>(p)].hasCustom.load(std::memory_order_acquire))
-                    menu.addItem(103, "Clear Custom WAV");
-                menu.addSeparator();
-                juce::PopupMenu bankSub;
-                const int curB = bus.pads[static_cast<size_t>(p)].bankIdx.load(std::memory_order_relaxed);
-                for (int b = 0; b < ChaosSampleBus::NUM_FACTORY_BANKS; ++b)
-                    bankSub.addItem(200 + b, ChaosSampleBus::bankName(b), true, curB == b);
-                menu.addSubMenu("Factory Sample", bankSub);
+                bus.selectedPad.store(p, std::memory_order_release);
+                bus.syncPreviewFromPad(p);
 
-                menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(pr.toNearestInt())),
-                    [this, p](int r) {
-                        auto& bRef = activeChaosBus();
-                        if (r == 100 && onRequestPadLoadWav) onRequestPadLoadWav(p);
-                        else if (r == 101) bRef.stopPad(p);
-                        else if (r == 102) bRef.stopAllPads();
-                        else if (r == 103) bRef.clearPadCustomFile(p, (activeSamplerIdx == 1 ? 4 : 0) + p);
-                        else if (r >= 200 && r < 200 + ChaosSampleBus::NUM_FACTORY_BANKS)
-                            bRef.setPadBank(p, r - 200);
-                        repaint();
-                    });
+                if (e.mods.isRightButtonDown())
+                {
+                    const auto& pad = bus.pads[static_cast<size_t>(p)];
+                    juce::PopupMenu menu;
+                    menu.addSectionHeader("SAMPLER " + juce::String(activeSamplerIdx == 1 ? "B" : "A") + " // PAD " + juce::String(p + 1));
+                    menu.addItem(100, "Load WAV / AIFF...");
+                    menu.addItem(104, "Toggle Loop",    true, pad.loopEnabled.load(std::memory_order_relaxed));
+                    menu.addItem(105, "Toggle Reverse", true, pad.reverse.load(std::memory_order_relaxed));
+                    menu.addItem(106, "Mute Pad",       true, pad.muted.load(std::memory_order_relaxed));
+                    menu.addSeparator();
+                    menu.addItem(110, "Euclidean 4/16");
+                    menu.addItem(111, "Euclidean 5/16");
+                    menu.addItem(112, "Euclidean 8/16");
+                    menu.addItem(113, "Clear Pad Pattern");
+                    menu.addSeparator();
+                    juce::PopupMenu bankSub;
+                    const int curB = pad.bankIdx.load(std::memory_order_relaxed);
+                    for (int b = 0; b < ChaosSampleBus::NUM_FACTORY_BANKS; ++b)
+                        bankSub.addItem(200 + b, ChaosSampleBus::bankName(b), true, curB == b);
+                    menu.addSubMenu("Factory Sample", bankSub);
+
+                    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(lr.toNearestInt())),
+                        [this, p](int r) {
+                            auto& bRef = activeChaosBus();
+                            if (r == 100 && onRequestPadLoadWav) onRequestPadLoadWav(p);
+                            else if (r == 104) bRef.togglePadLoop(p);
+                            else if (r == 105) bRef.togglePadReverse(p);
+                            else if (r == 106) bRef.pads[static_cast<size_t>(p)].muted.store(
+                                !bRef.pads[static_cast<size_t>(p)].muted.load(std::memory_order_relaxed), std::memory_order_release);
+                            else if (r == 110) bRef.applyEuclideanToPad(p, 4, 0);
+                            else if (r == 111) bRef.applyEuclideanToPad(p, 5, 0);
+                            else if (r == 112) bRef.applyEuclideanToPad(p, 8, 0);
+                            else if (r == 113) bRef.clearPadPattern(p);
+                            else if (r >= 200 && r < 200 + ChaosSampleBus::NUM_FACTORY_BANKS)
+                                bRef.setPadBank(p, r - 200);
+                            repaint();
+                        });
+                    repaint();
+                    return;
+                }
+
+                // Left-click on pad label: select + immediate audition
+                bus.triggerPad(p);
+                MusicalUnits::hud().text = juce::String(activeSamplerIdx == 1 ? "SMP B  P" : "SMP A  P")
+                    + juce::String(p + 1) + "  " + bus.getPadDisplayName(p);
+                MusicalUnits::hud().activeParamId.clear();
+                MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
                 repaint();
                 return;
             }
 
-            // Footer micro-buttons: [OFF] [LP] [RV]
-            const auto footR = juce::Rectangle<float>(pr.getX() + 4.0f, pr.getBottom() - 20.0f,
-                                                      pr.getWidth() - 8.0f, 16.0f);
-            if (footR.contains(ex, ey))
+            if (gr.contains(ex, ey))
             {
-                const int subIdx = std::clamp(static_cast<int>((ex - footR.getX()) * 3.0f / std::max(1.0f, footR.getWidth())), 0, 2);
-                if (subIdx == 0)      bus.stopPad(p);
-                else if (subIdx == 1) bus.togglePadLoop(p);
-                else                  bus.togglePadReverse(p);
+                const int step = std::clamp(static_cast<int>((ex - gridX) / std::max(1.0f, cellW)), 0, 15);
+                bus.selectedPad.store(p, std::memory_order_release);
+                bus.syncPreviewFromPad(p);
+                const bool nextState = !bus.getPadStep(p, step);
+                bus.setPadStep(p, step, nextState);
+                dragMode = nextState ? DragMode::SmplPaintOn : DragMode::SmplPaintOff;
+                dragCh   = p;
+                dragStep = step;
+                repaint();
+                return;
             }
-            else
-            {
-                // Click pad body/header: QNT-quantized launch/stop (Shift+Click = immediate)
-                if (e.mods.isShiftDown())
-                    bus.togglePadPlay(p);
-                else
-                    bus.queueOrTogglePad(p, sequencer.isPlaying.load(std::memory_order_relaxed),
-                                         sequencer.quantizeMode.load(std::memory_order_relaxed));
-            }
-            MusicalUnits::hud().text = juce::String(activeSamplerIdx == 1 ? "SMP B  P" : "SMP A  P")
-                + juce::String(p + 1) + "  " + bus.getPadDisplayName(p);
-            MusicalUnits::hud().activeParamId.clear();
-            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
-            repaint();
-            return;
         }
     }
     else if (coreScreen == CoreScreen::ChaosXy)
@@ -3571,6 +3616,17 @@ void StepGrid::mouseDrag(const juce::MouseEvent& e)
         const float probY = oled.getY() + 236.0f;
         const float norm = std::clamp((oled.getBottom() - 36.0f - static_cast<float>(e.y)) / std::max(1.0f, oled.getBottom() - 36.0f - probY), 0.0f, 1.0f);
         sequencer.setProbability(dragCh, dragStep, static_cast<uint8_t>(std::round(norm * 100.0f)));
+        repaint();
+        return;
+    }
+    if ((dragMode == DragMode::SmplPaintOn || dragMode == DragMode::SmplPaintOff) && coreScreen == CoreScreen::Sampler && dragCh >= 0)
+    {
+        const auto oled = mainScreenRect().toFloat();
+        const float gridX = oled.getX() + 98.0f;
+        const float gridW = oled.getRight() - 14.0f - gridX;
+        const float cellW = gridW / 16.0f;
+        const int step = std::clamp(static_cast<int>((static_cast<float>(e.x) - gridX) / std::max(1.0f, cellW)), 0, 15);
+        activeChaosBus().setPadStep(dragCh, step, dragMode == DragMode::SmplPaintOn);
         repaint();
         return;
     }

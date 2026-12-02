@@ -7,7 +7,7 @@
 namespace
 {
 const char* kChNames[Sequencer::NUM_CHANNELS] = {
-    "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS1", "BASS2"
+    "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS", "ACID"
 };
 } // namespace
 
@@ -487,6 +487,7 @@ juce::String ProHudOverlay::noteNameFromOffset(int semis)
 
 void ProHudOverlay::paint(juce::Graphics& g)
 {
+    SpaceColours::ScopedContext ctxGuard(uiCtx);
     const auto& th = SpaceColours::theme();
     g.fillAll(th.bg.darker(0.18f));
     if (activeTab == Tab::Seq)

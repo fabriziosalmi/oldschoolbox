@@ -19,6 +19,7 @@
 #include "core/BeatLfo.h"
 #include "core/BandIsolator.h"
 #include "core/Chaosillator.h"
+#include "core/ChannelInsertFx.h"
 #include "core/MidiLearn.h"
 #include "core/ChannelPatternPresets.h"
 #include "Sequencer.h"
@@ -72,6 +73,9 @@ public:
 
     // 1-click MIDI CC Learn manager
     MidiLearnManager midiLearn;
+
+    // Per-channel 8x2 toggleable insert FX (header icon buttons before LFO)
+    ChannelInsertFx  channelFx;
 
     // Live Standalone DJ BPM pitch-bend nudge (-6.0% .. +6.0%, momentary spring-back to 0)
     std::atomic<float> bpmNudgePercent { 0.0f };
@@ -162,6 +166,49 @@ public:
             }
             snap.valid.store(true, std::memory_order_release);
         }
+    }
+
+    // Per-instance UI theme & knob style state (#31 & #32 — independent per DAW instance, persisted in XML/.osb)
+    std::atomic<int>      instanceThemeIdx  { 0 };   // 0..17 built-in, or -1 for custom .osbtheme JSON
+    std::atomic<int>      instanceKnobStyle { 0 };   // 0=Classic, 1=Metallic Dot, 2=Vintage Moog
+    std::atomic<uint32_t> instanceThemeGen  { 1 };
+    mutable juce::SpinLock themeStateLock;
+    juce::String customThemeName;
+    juce::String customThemeJson;
+
+    void setBuiltinTheme(int idx)
+    {
+        {
+            const juce::SpinLock::ScopedLockType sl(themeStateLock);
+            customThemeName.clear();
+            customThemeJson.clear();
+        }
+        instanceThemeIdx.store(std::clamp(idx, 0, 17), std::memory_order_release);
+        instanceThemeGen.fetch_add(1, std::memory_order_release);
+    }
+
+    void setCustomTheme(const juce::String& name, const juce::String& json)
+    {
+        {
+            const juce::SpinLock::ScopedLockType sl(themeStateLock);
+            customThemeName = name;
+            customThemeJson = json;
+        }
+        instanceThemeIdx.store(-1, std::memory_order_release);
+        instanceThemeGen.fetch_add(1, std::memory_order_release);
+    }
+
+    void setKnobStyle(int style)
+    {
+        instanceKnobStyle.store(std::clamp(style, 0, 2), std::memory_order_release);
+        instanceThemeGen.fetch_add(1, std::memory_order_release);
+    }
+
+    void getCustomTheme(juce::String& nameOut, juce::String& jsonOut) const
+    {
+        const juce::SpinLock::ScopedLockType sl(themeStateLock);
+        nameOut = customThemeName;
+        jsonOut = customThemeJson;
     }
 
     double getSampleRateSafe() const { return currentSampleRate > 1000.0 ? currentSampleRate : 44100.0; }

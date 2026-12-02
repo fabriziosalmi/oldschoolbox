@@ -42,8 +42,8 @@ public:
     static const char* targetName(int t)
     {
         static const char* kNames[TargetCount] = {
-            "MASTER", "DRUMS", "BASS", "CHAOS",
-            "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS1", "BASS2"
+            "MASTER", "DRUMS", "303 GRP", "CHAOS",
+            "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS", "ACID"
         };
         return kNames[std::clamp(t, 0, TargetCount - 1)];
     }

@@ -3,6 +3,7 @@
 #include "core/MidiRouter.h"
 #include "core/TransportSync.h"
 #include "core/ParamIds.h"
+#include "core/UserPrefs.h"
 #include "voices/DspConstants.h"
 
 static constexpr uint64_t kDefaultPatterns[8] = {
@@ -49,6 +50,9 @@ OldSchoolBoxProcessor::OldSchoolBoxProcessor()
         Scenes::capture(scenes[idx(s)], sequencer);
         captureSceneParams(s);
     }
+    const auto prefs = UserPrefs::load(UserPrefs::defaultSettingsFile(), 18);
+    instanceThemeIdx.store(prefs.themeIdx, std::memory_order_release);
+    instanceKnobStyle.store(prefs.knobStyle, std::memory_order_release);
 }
 
 bool OldSchoolBoxProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -136,6 +140,7 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     voiceBank.prepare(sampleRate);
     chaosBus.prepare(sampleRate);
     chaosBusB.prepare(sampleRate);
+    channelFx.prepare(sampleRate);
     spiralFx.prepare(sampleRate);
     plateReverb.prepare(sampleRate);
     bandIsolator.prepare(sampleRate);
@@ -358,6 +363,9 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         const auto& ev = subBlockEvents.events[static_cast<size_t>(nextEventIdx)];
         if (ev.type == TransportSync::ScheduledEvent::Type::ChaosStep)
         {
+            // 4x16 per-pad sequencer + live GATE/STUT always run on master clock (independent of AUTO)
+            chaosBus.onPadSeqStep(ev.note, chaosBar, chaosGate, &audioRng);
+            chaosBusB.onPadSeqStep(ev.note, chaosBar, chaosBGate, &audioRng);
             if (chaosOn)
                 chaosBus.onStep(ev.note, chaosBar, chaosInFill, chaosBank, chaosDens, chaosGate, chaosPitch, audioRng, autoDubThrow);
             if (chaosBOn)
@@ -383,6 +391,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         std::memset(xyBusR, 0, static_cast<size_t>(blockSize) * sizeof(float));
     }
 
+    const double chunkPpq = activePpq + (static_cast<double>(offset) * static_cast<double>(activeBpm)) / (60.0 * std::max(8000.0, currentSampleRate));
     for (int voice = 0; voice < OsbBus::COUNT; ++voice)
     {
         const bool active = voiceBank.isActive(voice);
@@ -452,6 +461,13 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
         // ── Write to individual aux stereo bus if enabled by DAW ──
         const int auxIdx = voice + 1;
+        // ── Per-Channel Insert FX (8x2 header icon toggles: Over-Clip, HPF, Room, Crunch, Pan, Phaser, Flanger, 2/3 Delay, RAT) ──
+        {
+            const double ppqPerSmp = static_cast<double>(activeBpm) / (60.0 * std::max(8000.0, currentSampleRate));
+            for (int i = 0; i < blockSize; ++i)
+                channelFx.processSample(voice, tmpL[i], tmpR[i], activeBpm, chunkPpq + static_cast<double>(i) * ppqPerSmp);
+        }
+
         if (auxIdx < getBusCount(false))
         {
             if (auto* bus = getBus(false, auxIdx); bus != nullptr && bus->isEnabled())
@@ -501,7 +517,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         for (int i = 0; i < blockSize; ++i)
         {
             float cL = 0.0f, cR = 0.0f;
-            chaosBus.process(cL, cR, chaosGrit, chaosVol, fxDuckBuf[i]);
+            chaosBus.process(cL, cR, chaosGrit, chaosVol, fxDuckBuf[i], chaosPitch, chaosOn);
             analyzer.feedChaosSample(cL, cR);
             dstL[i] += cL;
             dstR[i] += cR;
@@ -517,7 +533,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         for (int i = 0; i < blockSize; ++i)
         {
             float cL = 0.0f, cR = 0.0f;
-            chaosBusB.process(cL, cR, chaosBGrit, chaosBVol, fxDuckBuf[i]);
+            chaosBusB.process(cL, cR, chaosBGrit, chaosBVol, fxDuckBuf[i], chaosBPitch, chaosBOn);
             analyzer.feedChaosBSample(cL, cR);
             dstL[i] += cL;
             dstR[i] += cR;
@@ -525,8 +541,6 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             spiralInR[i] += cR;
         }
     }
-
-    const double chunkPpq = activePpq + (static_cast<double>(offset) * static_cast<double>(activeBpm)) / (60.0 * currentSampleRate);
 
     // ── Exclusive non-master Chaosillator routing (single channel / DRUMS / BASS / CHAOS) ──
     if (xyTarget != Chaosillator::TargetMaster)
@@ -638,7 +652,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             dl.throwTailActive = false;
     }
 
-    // ── Master Reverb (Freeverb plate, wet HPF @ 250 Hz + kick ducked #27/#28) ──
+    // ── Master Reverb (Dattorro 1997 plate tank, wet HPF @ 250 Hz + kick ducked) ──
     if (reverbMix > 0.001f || smReverbMix > 0.001f)
     {
         for (int i = 0; i < blockSize; ++i)
@@ -1000,6 +1014,7 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
             node.setProperty("pt" + ps, static_cast<double>(pad.pitchSemis.load(std::memory_order_relaxed)), nullptr);
             node.setProperty("pn" + ps, static_cast<double>(pad.pan.load(std::memory_order_relaxed)), nullptr);
             node.setProperty("sl" + ps, static_cast<double>(pad.sliceStart.load(std::memory_order_relaxed)), nullptr);
+            node.setProperty("sq" + ps, static_cast<int>(pad.seqPattern.load(std::memory_order_relaxed)), nullptr);
             if (pad.customFilePath.isNotEmpty())
                 node.setProperty("wav" + ps, pad.customFilePath, nullptr);
         }
@@ -1043,6 +1058,21 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
             juce::MemoryBlock nb(sl.notes.data(), sl.notes.size());
             qsNode.setProperty("bno",  nb.toBase64Encoding(), nullptr);
             seqNode.addChild(qsNode, -1, nullptr);
+        }
+    }
+
+    seqNode.setProperty("chFx1", static_cast<int>(channelFx.getMask(0)), nullptr);
+    seqNode.setProperty("chFx2", static_cast<int>(channelFx.getMask(1)), nullptr);
+
+    seqNode.setProperty("themeIdx",  instanceThemeIdx.load(std::memory_order_acquire), nullptr);
+    seqNode.setProperty("knobStyle", instanceKnobStyle.load(std::memory_order_acquire), nullptr);
+    {
+        juce::String ctName, ctJson;
+        getCustomTheme(ctName, ctJson);
+        if (ctJson.isNotEmpty())
+        {
+            seqNode.setProperty("customThemeName", ctName, nullptr);
+            seqNode.setProperty("customThemeJson", ctJson, nullptr);
         }
     }
 
@@ -1355,6 +1385,8 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
                               std::memory_order_release);
                 pad.sliceStart.store(std::clamp(static_cast<float>(static_cast<double>(node.getProperty("sl" + ps, 0.0))), 0.0f, 0.95f),
                                      std::memory_order_release);
+                pad.seqPattern.store(static_cast<uint16_t>(static_cast<int>(node.getProperty("sq" + ps, 0)) & 0xFFFF),
+                                     std::memory_order_release);
                 if (const auto wav = node.getProperty("wav" + ps).toString(); wav.isNotEmpty())
                 {
                     juce::File f(wav);
@@ -1365,6 +1397,20 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
         loadPadBank(chaosBus,  "PADS_A");
         loadPadBank(chaosBusB, "PADS_B");
 
+        channelFx.setMask(0, static_cast<uint8_t>(static_cast<int>(seq.getProperty("chFx1", 0)) & 0xFF));
+        channelFx.setMask(1, static_cast<uint8_t>(static_cast<int>(seq.getProperty("chFx2", 0)) & 0xFF));
+        if (seq.hasProperty("knobStyle"))
+            setKnobStyle(static_cast<int>(seq.getProperty("knobStyle", 0)));
+        if (seq.hasProperty("themeIdx"))
+        {
+            const int loadedTheme = static_cast<int>(seq.getProperty("themeIdx", 0));
+            const auto ctName = seq.getProperty("customThemeName", "").toString();
+            const auto ctJson = seq.getProperty("customThemeJson", "").toString();
+            if (loadedTheme < 0 && ctJson.isNotEmpty())
+                setCustomTheme(ctName, ctJson);
+            else
+                setBuiltinTheme(loadedTheme);
+        }
         sequencer.queuedScene.store(-1, std::memory_order_release);
         sequencer.fillStartBar.store(-1, std::memory_order_release);
         midiLearn.deserializeMappings(seq.getProperty("midiMappings", "").toString());
