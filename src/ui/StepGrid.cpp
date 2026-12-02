@@ -1487,9 +1487,86 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
         g.drawRoundedRectangle(cardR, 4.0f, 0.7f);
     };
 
-    drawCoreCard(statusCard, "O", "STATUS // CRT", greenCol);
-    drawCoreCard(mainCard,   "H", "CORE // SEQUENCER", greenCol);
+    drawCoreCard(statusCard, "O", "LIVE", greenCol);
+    drawCoreCard(mainCard,   "H", "CORE", greenCol);
     const auto coreRect = mainCard;
+
+    // ── Header 1 Live DJ Telemetry: 4×4 Phrase Bar (16 beats) + Short-Term LUFS + Peak dBTP ──
+    {
+        const int64_t curBar = std::max<int64_t>(0, sequencer.currentBar.load(std::memory_order_relaxed));
+        const int curStep0   = std::max(0, sequencer.currentSteps[0].load(std::memory_order_relaxed));
+        const bool isPlay    = sequencer.isPlaying.load(std::memory_order_relaxed);
+        const int phraseBar  = static_cast<int>(curBar & 3);
+        const int curBeat    = (curStep0 / 4) & 3;
+        const int phraseBeat = phraseBar * 4 + curBeat; // 0..15
+
+        // 4 groups × 4 beat LEDs centered in statusCard header
+        const float ledX0 = statusCard.getX() + 72.0f;
+        const float ledY  = statusCard.getY() + 10.0f;
+        for (int b = 0; b < 16; ++b)
+        {
+            const int grp = b / 4;
+            const float x = ledX0 + static_cast<float>(b) * 8.0f + static_cast<float>(grp) * 5.0f;
+            const bool isNow  = isPlay && (b == phraseBeat);
+            const bool isPast = isPlay && (b < phraseBeat);
+            const bool isBarStart = ((b & 3) == 0);
+            const auto col = isNow ? SpaceColours::themed(SpaceColours::neonYellow)
+                           : (isPast ? greenCol.withAlpha(0.75f)
+                           : (isBarStart ? SpaceColours::txtMid().withAlpha(0.45f) : SpaceColours::txtDim().withAlpha(0.25f)));
+            g.setColour(col);
+            g.fillRoundedRectangle(x, ledY, isBarStart ? 6.0f : 5.0f, 10.0f, 1.5f);
+        }
+
+        // Right-aligned live LUFS + dBTP Peak headroom
+        const float lufs = analyzerRef.getShortTermLufs();
+        const float pk   = std::max(analyzerRef.getPeakL(), analyzerRef.getPeakR());
+        const juce::String lufsTxt = (lufs > -55.0f) ? (juce::String(lufs, 1) + " LU") : "-inf LU";
+        const juce::String pkTxt   = (pk > 0.0005f)  ? (juce::String(20.0f * std::log10(pk), 1) + " dB") : "-inf dB";
+        g.setFont(SpaceArt::monoFont(8.2f, true));
+        g.setColour(lufs > -6.5f ? SpaceColours::themed(SpaceColours::neonOrange) : SpaceColours::themed(SpaceColours::neonCyan));
+        g.drawText(lufsTxt, static_cast<int>(statusCard.getRight() - 156), static_cast<int>(statusCard.getY() + 7),
+                   72, 16, juce::Justification::centredRight);
+        g.setColour(pk > 0.92f ? SpaceColours::neonRed : SpaceColours::txtMid());
+        g.drawText(pkTxt, static_cast<int>(statusCard.getRight() - 80), static_cast<int>(statusCard.getY() + 7),
+                   72, 16, juce::Justification::centredRight);
+    }
+
+    // ── Header 2 Active FX Badges (XY / ROLL / FILL / TIGHT / MONO / AUTO) ──
+    {
+        struct FxBadge { juce::String txt; juce::Colour col; };
+        std::vector<FxBadge> badges;
+        if (chaosillatorRef.engaged.load(std::memory_order_relaxed))
+            badges.push_back({ "XY:" + juce::String(Chaosillator::targetName(chaosillatorRef.target.load(std::memory_order_relaxed))), SpaceColours::themed(SpaceColours::neonMagenta) });
+        if (sequencer.fillHeld.load(std::memory_order_relaxed))
+            badges.push_back({ "ROLL", SpaceColours::themed(SpaceColours::neonCyan) });
+        else if (sequencer.fillStartBar.load(std::memory_order_relaxed) >= 0)
+            badges.push_back({ "FILL", SpaceColours::themed(SpaceColours::neonYellow) });
+        if (apvtsRef.getRawParameterValue(ParamId::TIGHT)->load() > 0.5f)
+            badges.push_back({ "TIGHT", SpaceColours::themed(SpaceColours::neonOrange) });
+        if (apvtsRef.getRawParameterValue(ParamId::MONO_SUB)->load() > 0.5f)
+            badges.push_back({ "MONO", greenCol });
+        if (apvtsRef.getRawParameterValue(ParamId::AUTO_ENABLE)->load() > 0.5f)
+            badges.push_back({ "AUTO", SpaceColours::themed(SpaceColours::neonPurple) });
+
+        float rx = mainCard.getRight() - 8.0f;
+        const float by = mainCard.getY() + 7.0f;
+        g.setFont(SpaceArt::monoFont(7.6f, true));
+        for (int i = static_cast<int>(badges.size()) - 1; i >= 0; --i)
+        {
+            const auto& b = badges[static_cast<size_t>(i)];
+            const float bw = std::max(34.0f, static_cast<float>(b.txt.length()) * 5.6f + 10.0f);
+            rx -= bw;
+            if (rx < mainCard.getX() + 92.0f) break;
+            const auto br = juce::Rectangle<float>(rx, by, bw, 16.0f);
+            g.setColour(b.col.withAlpha(th.isLight ? 0.20f : 0.24f));
+            g.fillRoundedRectangle(br, 3.0f);
+            g.setColour(b.col.withAlpha(0.85f));
+            g.drawRoundedRectangle(br, 3.0f, 0.8f);
+            g.setColour(th.isLight ? b.col.darker(0.35f) : b.col.brighter(0.25f));
+            g.drawText(b.txt, br.toNearestInt(), juce::Justification::centred);
+            rx -= 4.0f;
+        }
+    }
 
     // ── Compact Top CRT Status Monitor (tap to cycle screens!) ──
     const auto crt = statusCrtRect().toFloat();
@@ -1840,19 +1917,66 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
         g.drawHorizontalLine(static_cast<int>(crt.getBottom() - 20.0f), crt.getX() + 8.0f, crt.getRight() - 8.0f);
 
         juce::String idleTelemetry;
+        bool queueUrgent = false;
         if (!hudLive)
         {
             static const char* kSceneName[4] = { "A", "B", "C", "D" };
             static const char* kScrName[6]   = { "SEQ", "MATRIX", "MIX", "LFO", "CHAOS", "SCOPE" };
-            const int scIdx  = std::clamp(sequencer.activeScene.load(std::memory_order_relaxed), 0, 3);
-            const int scrIdx = std::clamp(static_cast<int>(coreScreen), 0, 5);
-            const int patLen = sequencer.getPatternLength(selectedChannel);
-            idleTelemetry = "CH " + juce::String(selectedChannel + 1) + " " + kChannelTitles[selectedChannel]
-                          + "  |  " + juce::String(patLen) + "S  |  SCENE " + kSceneName[scIdx]
-                          + "  |  " + kScrName[scrIdx];
+            const int qntMode = sequencer.quantizeMode.load(std::memory_order_relaxed);
+            const int step0   = std::max(0, sequencer.currentSteps[0].load(std::memory_order_relaxed));
+            const int beatsLeft = (qntMode == 1) ? 1 : (4 - ((step0 / 4) & 3));
+            const juce::String inStr = " IN " + juce::String(beatsLeft) + (beatsLeft == 1 ? " BEAT" : " BEATS");
+
+            const int qSc = sequencer.queuedScene.load(std::memory_order_relaxed);
+            const bool qRev = sequencer.revertQueued.load(std::memory_order_relaxed);
+            const bool qGrp = sequencer.hasQueuedMuteState.load(std::memory_order_relaxed);
+            const uint8_t qMute = sequencer.queuedMuteMask.load(std::memory_order_relaxed);
+            int qSlotCh = -1, qSlotIdx = -1;
+            for (int c = 0; c < NUM_CH; ++c)
+            {
+                const int qs = sequencer.queuedQuickSlot[idx(c)].load(std::memory_order_relaxed);
+                if (qs >= 0) { qSlotCh = c; qSlotIdx = qs; break; }
+            }
+
+            if (qSc >= 0 && qSc < 4)
+            {
+                idleTelemetry = "NEXT: SCENE " + juce::String(kSceneName[qSc]) + inStr;
+                queueUrgent = true;
+            }
+            else if (qRev)
+            {
+                idleTelemetry = "NEXT: REVERT SCENE" + inStr;
+                queueUrgent = true;
+            }
+            else if (qGrp)
+            {
+                idleTelemetry = "NEXT: MUTE GROUP" + inStr;
+                queueUrgent = true;
+            }
+            else if (qMute != 0)
+            {
+                idleTelemetry = "NEXT: MUTE QUEUED" + inStr;
+                queueUrgent = true;
+            }
+            else if (qSlotCh >= 0)
+            {
+                idleTelemetry = "NEXT: " + juce::String(kChannelTitles[qSlotCh]) + " P" + juce::String(qSlotIdx + 1) + inStr;
+                queueUrgent = true;
+            }
+            else
+            {
+                const int scIdx  = std::clamp(sequencer.activeScene.load(std::memory_order_relaxed), 0, 3);
+                const int scrIdx = std::clamp(static_cast<int>(coreScreen), 0, 5);
+                const int patLen = sequencer.getPatternLength(selectedChannel);
+                const int actQ   = activeQuickSlot[idx(selectedChannel)];
+                const juce::String qStr = (actQ >= 0) ? ("  |  P" + juce::String(actQ + 1)) : "";
+                idleTelemetry = "CH " + juce::String(selectedChannel + 1) + " " + kChannelTitles[selectedChannel]
+                              + "  |  " + juce::String(patLen) + "S" + qStr + "  |  SCENE " + kSceneName[scIdx]
+                              + "  |  " + kScrName[scrIdx];
+            }
         }
-        g.setFont(SpaceArt::monoFont(hudLive ? 9.5f : 8.8f, true));
-        g.setColour(hudLive ? juce::Colours::white : greenCol.withAlpha(0.86f));
+        g.setFont(SpaceArt::monoFont((hudLive || queueUrgent) ? 9.5f : 8.8f, true));
+        g.setColour(hudLive ? juce::Colours::white : (queueUrgent ? yellowCol : greenCol.withAlpha(0.86f)));
         g.drawText(hudLive ? hudState.text : idleTelemetry,
                    static_cast<int>(crt.getX() + 8), static_cast<int>(crt.getBottom() - 18),
                    static_cast<int>(crt.getWidth() - 16), 14, juce::Justification::centred);
@@ -1943,10 +2067,43 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         const auto hdrR = juce::Rectangle<float>(oled.getX() + 6.0f, oled.getY() + 6.0f, oled.getWidth() - 12.0f, 22.0f);
         g.setColour(chCol.withAlpha(0.10f));
         g.fillRoundedRectangle(hdrR, 3.0f);
+
+        // Left: 4-bar phrase locator (1 2 3 4)
+        const int phraseBar = static_cast<int>(std::max<int64_t>(0, sequencer.currentBar.load(std::memory_order_relaxed)) & 3);
+        g.setFont(SpaceArt::monoFont(7.6f, true));
+        for (int b = 0; b < 4; ++b)
+        {
+            const auto br = juce::Rectangle<float>(hdrR.getX() + 6.0f + static_cast<float>(b) * 16.0f, hdrR.getY() + 4.0f, 13.0f, 14.0f);
+            const bool activeB = playing && (b == phraseBar);
+            g.setColour(activeB ? chCol.withAlpha(0.85f) : SpaceColours::txtDim().withAlpha(0.22f));
+            g.fillRoundedRectangle(br, 2.0f);
+            g.setColour(activeB ? SpaceColours::oledBg() : SpaceColours::txtMid());
+            g.drawText(juce::String(b + 1), br.toNearestInt(), juce::Justification::centred);
+        }
+
+        // Center: Channel title
         g.setFont(SpaceArt::monoFont(11.5f, true));
         g.setColour(chCol);
         g.drawText("<   " + juce::String(ch + 1) + "  " + juce::String(kChannelTitles[ch]) + "   >",
                    hdrR.toNearestInt(), juce::Justification::centred);
+
+        // Right: Active / Queued Quick-Slot badge (P1..P4)
+        const int qPending = sequencer.queuedQuickSlot[idx(ch)].load(std::memory_order_relaxed);
+        const int qAct     = activeQuickSlot[idx(ch)];
+        if (qPending >= 0 || qAct >= 0)
+        {
+            const bool isQ = (qPending >= 0);
+            const int showIdx = isQ ? qPending : qAct;
+            const auto qCol = isQ ? SpaceColours::themed(SpaceColours::neonYellow) : chCol;
+            const juce::String badgeStr = "Q" + juce::String(showIdx + 1) + (isQ ? "*" : "");
+            const auto qr = juce::Rectangle<float>(hdrR.getRight() - 42.0f, hdrR.getY() + 4.0f, 36.0f, 14.0f);
+            g.setColour(qCol.withAlpha(0.24f));
+            g.fillRoundedRectangle(qr, 2.5f);
+            g.setColour(qCol);
+            g.drawRoundedRectangle(qr, 2.5f, 0.8f);
+            g.setFont(SpaceArt::monoFont(8.0f, true));
+            g.drawText(badgeStr, qr.toNearestInt(), juce::Justification::centred);
+        }
     }
 
     const float labelW = 42.0f;
@@ -2546,16 +2703,26 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     const auto yellowCol = SpaceColours::themed(SpaceColours::neonYellow);
     const int animFrame = visualState.kickCount.load(std::memory_order_relaxed) & 1;
 
-    // Clean studio-instrument header: OSCILLOSCOPE on left | live peak dBFS on right (no marketing slop)
-    const float pk = std::max(analyzerRef.getPeakL(), analyzerRef.getPeakR());
+    // Clean studio-instrument header: OSCILLOSCOPE | Short-Term LUFS | Crest Factor (DR) | Peak dBFS
+    const float pk   = std::max(analyzerRef.getPeakL(), analyzerRef.getPeakR());
+    const float rms  = std::max(analyzerRef.getRmsL(),  analyzerRef.getRmsR());
+    const float lufs = analyzerRef.getShortTermLufs();
+    const float crestDb = (pk > 0.001f && rms > 0.0005f)
+        ? std::clamp(20.0f * std::log10(pk / rms), 0.0f, 30.0f) : 0.0f;
     const juce::String dbStr = (pk > 0.0005f)
-        ? ("OUT " + juce::String(20.0f * std::log10(pk), 1) + " dBFS")
-        : "OUT -inf dBFS";
-    g.setFont(SpaceArt::monoFont(8.5f, true));
+        ? ("OUT " + juce::String(20.0f * std::log10(pk), 1) + " dB")
+        : "OUT -inf dB";
+    const juce::String drStr = (lufs > -55.0f)
+        ? ("LUFS " + juce::String(lufs, 1) + "  DR " + juce::String(crestDb, 1) + " dB")
+        : "LUFS -inf  DR --";
+
+    g.setFont(SpaceArt::monoFont(8.2f, true));
     g.setColour(greenCol.withAlpha(0.75f));
-    g.drawText("OSCILLOSCOPE", static_cast<int>(oled.getX() + 12), static_cast<int>(oled.getY() + 8), 140, 14, juce::Justification::centredLeft);
-    g.setColour(pk > 0.92f ? SpaceColours::neonRed : SpaceColours::textMid);
-    g.drawText(dbStr, static_cast<int>(oled.getRight() - 152), static_cast<int>(oled.getY() + 8), 140, 14, juce::Justification::centredRight);
+    g.drawText("OSCILLOSCOPE", static_cast<int>(oled.getX() + 12), static_cast<int>(oled.getY() + 8), 96, 14, juce::Justification::centredLeft);
+    g.setColour(SpaceColours::themed(SpaceColours::neonCyan).withAlpha(0.88f));
+    g.drawText(drStr, static_cast<int>(oled.getX() + 108), static_cast<int>(oled.getY() + 8), 165, 14, juce::Justification::centred);
+    g.setColour(pk > 0.92f ? SpaceColours::neonRed : SpaceColours::txtMid());
+    g.drawText(dbStr, static_cast<int>(oled.getRight() - 108), static_cast<int>(oled.getY() + 8), 96, 14, juce::Justification::centredRight);
 
     const auto scopeR = juce::Rectangle<float>(oled.getX() + 12.0f, oled.getY() + 26.0f, oled.getWidth() - 24.0f, 130.0f);
     // Whisper-subtle Tektronix graticule (7% grid so the phosphor trace pops with maximum contrast #27!)
@@ -2629,7 +2796,49 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
                    static_cast<int>(phR.getRight() - 38), static_cast<int>(phR.getY() + 4), 34, 14, juce::Justification::centredRight);
     }
 
-    const auto specR = juce::Rectangle<float>(oled.getX() + 12.0f, phR.getBottom() + 8.0f, oled.getWidth() - 24.0f, oled.getBottom() - phR.getBottom() - 20.0f);
+    // Sub / Mid / High Sound-System Balance Bar (60-250 Hz / 500-2k Hz / 4k-8k Hz)
+    const auto balR = juce::Rectangle<float>(oled.getX() + 12.0f, phR.getBottom() + 5.0f, oled.getWidth() - 24.0f, 16.0f);
+    {
+        const float subE  = analyzerRef.getBand(0) + analyzerRef.getBand(1) + analyzerRef.getBand(2);
+        const float midE  = analyzerRef.getBand(3) + analyzerRef.getBand(4) + analyzerRef.getBand(5);
+        const float highE = analyzerRef.getBand(6) + analyzerRef.getBand(7);
+        const float totE  = subE + midE + highE;
+        const float fSub  = (totE > 1.0e-5f) ? (subE  / totE) : 0.34f;
+        const float fMid  = (totE > 1.0e-5f) ? (midE  / totE) : 0.33f;
+        const float fHigh = (totE > 1.0e-5f) ? (highE / totE) : 0.33f;
+
+        g.setColour(SpaceColours::oledBg());
+        g.fillRoundedRectangle(balR, 3.0f);
+        const float barX = balR.getX() + 4.0f;
+        const float barW = balR.getWidth() - 8.0f;
+        const float barY = balR.getY() + 2.0f;
+        const float barH = balR.getHeight() - 4.0f;
+        const float wSub = barW * fSub;
+        const float wMid = barW * fMid;
+        const float wHi  = std::max(0.0f, barW - wSub - wMid);
+
+        g.setColour(yellowCol.withAlpha(0.32f));
+        g.fillRect(barX, barY, wSub, barH);
+        g.setColour(greenCol.withAlpha(0.30f));
+        g.fillRect(barX + wSub, barY, wMid, barH);
+        g.setColour(SpaceColours::themed(SpaceColours::neonCyan).withAlpha(0.30f));
+        g.fillRect(barX + wSub + wMid, barY, wHi, barH);
+
+        g.setColour(greenCol.withAlpha(0.16f));
+        g.drawRoundedRectangle(balR, 3.0f, 0.7f);
+        g.setFont(SpaceArt::monoFont(7.2f, true));
+        g.setColour(yellowCol);
+        g.drawText("SUB " + juce::String(static_cast<int>(std::round(fSub * 100.0f))) + "%",
+                   static_cast<int>(balR.getX() + 8), static_cast<int>(balR.getY()), 90, 16, juce::Justification::centredLeft);
+        g.setColour(greenCol);
+        g.drawText("MID " + juce::String(static_cast<int>(std::round(fMid * 100.0f))) + "%",
+                   balR.toNearestInt(), juce::Justification::centred);
+        g.setColour(SpaceColours::themed(SpaceColours::neonCyan));
+        g.drawText("HI " + juce::String(static_cast<int>(std::round(fHigh * 100.0f))) + "%",
+                   static_cast<int>(balR.getRight() - 98), static_cast<int>(balR.getY()), 90, 16, juce::Justification::centredRight);
+    }
+
+    const auto specR = juce::Rectangle<float>(oled.getX() + 12.0f, balR.getBottom() + 5.0f, oled.getWidth() - 24.0f, oled.getBottom() - balR.getBottom() - 14.0f);
     g.setColour(greenCol.withAlpha(0.16f));
     g.drawRect(specR, 0.8f);
 
