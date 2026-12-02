@@ -505,7 +505,11 @@ namespace SpaceColours
         parseHexColour(obj->getProperty("textMid"),      out.textMid);
         parseHexColour(obj->getProperty("textDim"),      out.textDim);
         if (obj->hasProperty("crtScanAlpha"))
-            out.crtScanAlpha = std::clamp(static_cast<float>(obj->getProperty("crtScanAlpha")), 0.0f, 0.25f);
+        {
+            const float v = static_cast<float>(obj->getProperty("crtScanAlpha"));
+            if (std::isfinite(v))
+                out.crtScanAlpha = std::clamp(v, 0.0f, 0.25f);
+        }
         if (obj->hasProperty("isLight"))        out.isLight        = static_cast<bool>(obj->getProperty("isLight"));
         if (obj->hasProperty("isGlossy"))       out.isGlossy       = static_cast<bool>(obj->getProperty("isGlossy"));
         if (obj->hasProperty("phosphorFilter")) out.phosphorFilter = static_cast<bool>(obj->getProperty("phosphorFilter"));

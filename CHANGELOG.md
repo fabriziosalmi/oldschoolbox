@@ -2,6 +2,21 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
+## [0.9.2] - 2026-12-02
+
+### Added
+- **8x2 Per-Channel Header Insert FX (`ChannelInsertFx`):** Two icon-only toggleable RT-safe Insert FX before `LFO` on every channel strip (`KICK`: Over-Clip / 180 Hz HPF; `SNARE`: Dub Room / SP-1200 Crunch; `HATS`: Beat Auto-Pan / Metallic Phaser; `TOM`: 3/16 Dub Delay / Tape Drive; `PERC 1` & `PERC 2`: Jet Flanger / 2/3-Beat Dub Delay; `BASS` & `ACID`: RAT Acid Overdrive / 135 Hz Bass HPF), with 5 ms anti-click ramps, natural delay/reverb tails, and XML persistence (`chFx1`, `chFx2`).
+- **Dual 4x16 Pad-Sequenced Sampler A & B (`SMPL`):** Redesigned sampler cockpit with swipe-to-paint 4x16 pad sequencer lanes (`P1..P4`) synced to the master clock, compact 48 px waveform preview, right-click pad menu, and `sq0..sq3` XML persistence.
+- **12 Factory Presets (7 Free Tekno / Teknival + 5 Classic):** Added `SP23 Tribe 170`, `Mental Tekno 175`, `Acidcore 180`, `Hardtek 185`, `Tribecore 190`, `Jungletek / Raggatek`, and `Teknival Dub Wall`.
+- **Theme System (#30, #31, #32) & 18 Hardware Skins:** Added 5 underground themes (`TEKNIVAL 23`, `ELECTRIBE EMX`, `MACKIE 1202`, `ACID PHOSPHOR`, `RUST BUNKER`), completed semantic `ThemePalette` tokens with zero index special-casing, per-instance DAW/preset XML theme persistence, and custom JSON user themes (`.osbtheme`) with import, export, and `~/Documents/OldSchoolBox/Themes/` discovery.
+- **3 Independent Knob Styles:** `CLASSIC (NOTCH)`, `METALLIC (DOT)`, and `VINTAGE (FLUTED)` selectable independently of the active theme and persisted per instance.
+- **5 Visual FX Modes with Photosensitivity Safety Gate:** `0. OFF` (default), `1. SUBTLE`, `2. RAVE`, `3. STROBE`, and `4. NEGATIVE KICK [CTRL]` (full-console photographic negative inversion on kick hits), gated behind a mandatory photosensitivity & visual comfort confirmation dialog with explicit consent checkbox.
+- **10 Hardware MIDI Controller CC Presets:** Added `Korg nanoKONTROL2`, `Akai APC40 MKII`, `Behringer BCR2000`, `Allen & Heath Xone:K2`, `Arturia BeatStep`, and `Faderfox EC4 / PC12`.
+
+### Fixed
+- **Live Sampler & Kick Controls:** Wired `STUT`, `GATE`, and `PTCH` on Sampler A/B to respond live even when `AUTO` is OFF, and refreshed `KICK` parameters (`DRIVE`, `SUB`, `RUMBLE`) per-buffer for continuous tweaking.
+- **Channel Naming & Website i18n:** Renamed channel labels to `KICK`, `BASS`, and `ACID`; updated `docs/index.html` to show only the auto-detected / active language's manual links in the footer while preserving the `EN | IT` selector.
+
 ## [0.8.6] - 2026-12-01
 
 ### Added

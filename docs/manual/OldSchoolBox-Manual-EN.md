@@ -3,7 +3,7 @@ title: "OldSchoolBox MKII"
 subtitle: "8-Channel Procedural Acid & Free Tekno Groovebox - Reference Manual"
 version: "0.9.2"
 author: "Fabrizio Salmi (fabrizio.salmi@gmail.com)"
-date: "2026-12-01"
+date: "2026-12-02"
 lang: en
 toc_title: "Table of Contents"
 cover_image: "screenshot.png"

@@ -3,7 +3,7 @@ title: "OldSchoolBox MKII"
 subtitle: "Groovebox Procedurale Acid & Free Tekno a 8 Canali - Manuale di Riferimento"
 version: "0.9.2"
 author: "Fabrizio Salmi (fabrizio.salmi@gmail.com)"
-date: "2026-12-01"
+date: "2026-12-02"
 lang: it
 toc_title: "Indice"
 cover_image: "screenshot.png"
