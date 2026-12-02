@@ -1653,7 +1653,7 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
         juce::Colour edgeCol = isFill ? SpaceColours::themed(SpaceColours::neonCyan)
                              : isDrop ? SpaceColours::themed(SpaceColours::neonMagenta)
                                       : greenCol;
-        if (vizM == SpaceColours::VIZ_STROBE || vizM == SpaceColours::VIZ_OVERDRIVE)
+        if (vizM == SpaceColours::VIZ_STROBE)
             edgeCol = juce::Colours::white;
 
         const float drive = (vizM == SpaceColours::VIZ_STROBE) ? (kickPulse > 0.55f ? kickPulse : 0.0f) : subE;

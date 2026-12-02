@@ -567,16 +567,14 @@ namespace SpaceColours
         return theme().isLight ? juce::Colours::black.withAlpha(0.10f) : juce::Colours::white.withAlpha(0.04f);
     }
 
-    // Incremental 7-Level Beat-Synced Visual FX ladder (100% UI-thread, zero audio-thread overhead)
-    static constexpr int VIZ_OFF          = 0;
-    static constexpr int VIZ_SUBTLE       = 1;
-    static constexpr int VIZ_RAVE         = 2;
-    static constexpr int VIZ_STROBE       = 3;
-    static constexpr int VIZ_HYPNO_SPIRAL = 4;
-    static constexpr int VIZ_NEG_KICK     = 5;
-    static constexpr int VIZ_OVERDRIVE    = 6;
-    static constexpr int NUM_VIZ_MODES    = 7;
-    inline int& vizMode() { static int m = VIZ_SUBTLE; return m; }
+    // Incremental 5-Level Beat-Synced Visual FX ladder (100% UI-thread, zero audio-thread overhead, OFF by default)
+    static constexpr int VIZ_OFF      = 0;
+    static constexpr int VIZ_SUBTLE   = 1;
+    static constexpr int VIZ_RAVE     = 2;
+    static constexpr int VIZ_STROBE   = 3;
+    static constexpr int VIZ_NEG_KICK = 4;
+    static constexpr int NUM_VIZ_MODES = 5;
+    inline int& vizMode() { static int m = VIZ_OFF; return m; }
     inline const char* vizModeName(int m)
     {
         static const char* kVizNames[NUM_VIZ_MODES] = {
@@ -584,9 +582,7 @@ namespace SpaceColours
             "1. SUBTLE",
             "2. RAVE",
             "3. STROBE",
-            "4. HYPNO SPIRAL",
-            "5. NEGATIVE KICK [CTRL]",
-            "6. TEKNIVAL OVERDRIVE [CTRL]"
+            "4. NEGATIVE KICK [CTRL]"
         };
         return kVizNames[std::clamp(m, 0, NUM_VIZ_MODES - 1)];
     }

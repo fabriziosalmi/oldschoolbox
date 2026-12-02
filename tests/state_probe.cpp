@@ -877,10 +877,18 @@ int main(int argc, char** argv)
             const auto tmpPrefs = juce::File::getSpecialLocation(juce::File::tempDirectory)
                                       .getChildFile("osb_prefs_probe.settings");
             tmpPrefs.deleteFile();
-            UserPrefs::save({ 5, 2, 1.25 }, tmpPrefs, 13);
-            const auto loadedPrefs = UserPrefs::load(tmpPrefs, 13);
+            // Photosensitivity gate: unaccepted disclaimer forces vizMode=0 (OFF)
+            UserPrefs::save({ 5, 2, 1.25, 1, false }, tmpPrefs, 18);
+            const auto gatedPrefs = UserPrefs::load(tmpPrefs, 18);
+            CHECK(!gatedPrefs.vizDisclaimerAccepted);
+            CHECK(gatedPrefs.vizMode == 0);
+            // Accepted disclaimer allows non-OFF vizMode persistence
+            UserPrefs::save({ 5, 2, 1.25, 1, true }, tmpPrefs, 18);
+            const auto loadedPrefs = UserPrefs::load(tmpPrefs, 18);
             CHECK(loadedPrefs.themeIdx == 5);
             CHECK(loadedPrefs.vizMode  == 2);
+            CHECK(loadedPrefs.knobStyle == 1);
+            CHECK(loadedPrefs.vizDisclaimerAccepted);
             CHECK(std::abs(loadedPrefs.zoom - 1.25) < 1e-4);
             tmpPrefs.deleteFile();
             std::printf("PASS: 1:1 Master WAV export + 10-stem Sampler A/B export + UserPrefs round-trip\n");
@@ -1136,8 +1144,8 @@ int main(int argc, char** argv)
                                 juce::Graphics g(img);
                                 lnf.drawRotarySlider(g, 4, 4, 56, 56, 0.65f, -2.35f, 2.35f, testKnob);
                             }
-                            // Verify 7-Level Visual FX & NegativeInvertEffect pixel inversion
-                            CHECK(SpaceColours::NUM_VIZ_MODES == 7);
+                            // Verify 5-Level Visual FX & NegativeInvertEffect pixel inversion
+                            CHECK(SpaceColours::NUM_VIZ_MODES == 5);
                             {
                                 juce::Image srcImg(juce::Image::ARGB, 16, 16, true);
                                 {
@@ -1155,7 +1163,7 @@ int main(int argc, char** argv)
                                 CHECK(invPx.getRed() > 200);
                                 CHECK(invPx.getBlue() < 150);
                             }
-                            std::printf("PASS: Theme System (#30/#31/#32) + 3 Knob Styles + 7 Visual FX (per-instance XML + .osbtheme JSON + Negative FX)\n");
+                            std::printf("PASS: Theme System (#30/#31/#32) + 3 Knob Styles + 5 Visual FX (per-instance XML + .osbtheme JSON + Negative FX + Safety Gate)\n");
                         }
                     }
                 }

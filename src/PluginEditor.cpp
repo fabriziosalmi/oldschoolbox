@@ -42,7 +42,7 @@ public:
             { "QWERTY T (Standalone)",    "Tap Tempo (4-tap rolling average)" },
             { "QWERTY [ / ]",             "Rotate selected channel pattern Left / Right" },
             { "Drag / Click EXPORT>",     "4-bar WAV loop, MIDI clip, or All Stems" },
-            { "Settings Gear [⚙]",        "Themes, .osbtheme, 3 Knobs, 7 Visual FX, MIDI" },
+            { "Settings Gear [⚙]",        "Themes, .osbtheme, 3 Knobs, 5 Visual FX, MIDI" },
             { "Cmd+Z / Shift+Cmd+Z",      "Undo / Redo sequencer edits" },
         };
 
@@ -59,6 +59,88 @@ public:
         }
     }
 };
+class VizDisclaimerDialog : public juce::Component
+{
+public:
+    explicit VizDisclaimerDialog(std::function<void()> onAccepted)
+        : acceptCb(std::move(onAccepted))
+    {
+        setSize(460, 224);
+        agreeBox.setButtonText("I understand and want to enable Visual FX");
+        agreeBox.setColour(juce::ToggleButton::textColourId, juce::Colour(0xffe6ebf5));
+        agreeBox.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xff46d98a));
+        agreeBox.setColour(juce::ToggleButton::tickDisabledColourId, juce::Colour(0xff5f6675));
+        agreeBox.onClick = [this] {
+            okBtn.setEnabled(agreeBox.getToggleState());
+        };
+        addAndMakeVisible(agreeBox);
+
+        cancelBtn.setButtonText("Cancel (Stay OFF)");
+        cancelBtn.onClick = [this] {
+            if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
+                dw->exitModalState(0);
+        };
+        addAndMakeVisible(cancelBtn);
+
+        okBtn.setButtonText("Enable Visual FX");
+        okBtn.setEnabled(false);
+        okBtn.onClick = [this] {
+            if (!agreeBox.getToggleState()) return;
+            if (acceptCb) acceptCb();
+            if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
+                dw->exitModalState(1);
+        };
+        addAndMakeVisible(okBtn);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(juce::Colour(0xff111318));
+        g.setColour(juce::Colour(0xffe64553));
+        g.drawRect(getLocalBounds().reduced(1), 1);
+
+        g.setFont(SpaceArt::monoFont(12.5f, true));
+        g.setColour(juce::Colour(0xffffb703));
+        g.drawText("PHOTOSENSITIVITY & VISUAL COMFORT WARNING", 16, 14, getWidth() - 32, 20,
+                   juce::Justification::centredLeft);
+
+        g.setFont(SpaceArt::monoFont(10.5f, false));
+        g.setColour(juce::Colour(0xffd4d8e2));
+        g.drawFittedText(
+            "Visual FX modes include beat-synced flashing lights, strobe pulses, and full-screen "
+            "high-contrast negative color inversion.\n\n"
+            "These effects may cause discomfort, eye strain, or trigger seizures in people with "
+            "photosensitive epilepsy, migraine sensitivity, or color-vision sensitivity. "
+            "Visual FX remain OFF by default until you confirm below.",
+            16, 42, getWidth() - 32, 92, juce::Justification::topLeft, 8);
+    }
+
+    void resized() override
+    {
+        agreeBox.setBounds(16, 140, getWidth() - 32, 26);
+        cancelBtn.setBounds(getWidth() - 278, 178, 126, 30);
+        okBtn.setBounds(getWidth() - 144, 178, 128, 30);
+    }
+
+private:
+    std::function<void()> acceptCb;
+    juce::ToggleButton agreeBox;
+    juce::TextButton cancelBtn, okBtn;
+};
+
+static void showVizDisclaimerAndApply(juce::Component* parent, std::function<void()> onAccept)
+{
+    juce::DialogWindow::LaunchOptions opts;
+    opts.dialogTitle = "Visual FX Safety Warning";
+    opts.dialogBackgroundColour = juce::Colour(0xff111318);
+    opts.escapeKeyTriggersCloseButton = true;
+    opts.useNativeTitleBar = true;
+    opts.resizable = false;
+    opts.componentToCentreAround = parent;
+    opts.content.setOwned(new VizDisclaimerDialog(std::move(onAccept)));
+    opts.launchAsync();
+}
+
 } // namespace
 
 OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
@@ -413,14 +495,32 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     vizButton.setComponentID("vizBtn");
     vizButton.setButtonText(SpaceColours::vizModeName(SpaceColours::vizMode()));
-    vizButton.setTooltip("Beat-Synced Visual FX: OFF / SUBTLE / RAVE (100% UI thread, zero audio cost)");
+    vizButton.setTooltip("Beat-Synced Visual FX (OFF by default — requires safety confirmation)");
     vizButton.onClick = [this] {
-        int& m = SpaceColours::vizMode();
-        m = (m + 1) % 3;
-        vizButton.setButtonText(SpaceColours::vizModeName(m));
-        UserPrefs::saveVizMode(m);
-        stepGrid.repaint();
-        repaint();
+        const int nextM = (SpaceColours::vizMode() + 1) % SpaceColours::NUM_VIZ_MODES;
+        if (nextM > SpaceColours::VIZ_OFF && !UserPrefs::load().vizDisclaimerAccepted)
+        {
+            juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
+            showVizDisclaimerAndApply(this, [safeThis, nextM] {
+                UserPrefs::saveVizDisclaimerAccepted(true);
+                if (safeThis != nullptr)
+                {
+                    SpaceColours::vizMode() = nextM;
+                    safeThis->vizButton.setButtonText(SpaceColours::vizModeName(nextM));
+                    UserPrefs::saveVizMode(nextM);
+                    safeThis->stepGrid.repaint();
+                    safeThis->repaint();
+                }
+            });
+        }
+        else
+        {
+            SpaceColours::vizMode() = nextM;
+            vizButton.setButtonText(SpaceColours::vizModeName(nextM));
+            UserPrefs::saveVizMode(nextM);
+            stepGrid.repaint();
+            repaint();
+        }
     };
     addChildComponent(vizButton);
 
@@ -570,7 +670,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     settingsButton.setComponentID("sysBtn");
     settingsButton.setButtonText("");
-    settingsButton.setTooltip("System & View: MIDI Out, 10 CC Presets, 18 Themes + Custom .osbtheme, 3 Knob Styles, 7 Visual FX");
+    settingsButton.setTooltip("System & View: MIDI Out, 10 CC Presets, 18 Themes + Custom .osbtheme, 3 Knob Styles, 5 Visual FX");
     settingsButton.onClick = [this] {
         juce::PopupMenu menu;
         const bool midiOn = processorRef.apvts.getRawParameterValue(ParamId::MIDI_OUT)->load() > 0.5f;
@@ -628,13 +728,9 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         for (int v = 0; v <= SpaceColours::VIZ_RAVE; ++v)
             vizMenu.addItem(300 + v, SpaceColours::vizModeName(v), true, curViz == v);
         vizMenu.addSeparator();
-        vizMenu.addSectionHeader("SOUND SYSTEM (INTENSE)");
-        for (int v = SpaceColours::VIZ_STROBE; v <= SpaceColours::VIZ_HYPNO_SPIRAL; ++v)
-            vizMenu.addItem(300 + v, SpaceColours::vizModeName(v), true, curViz == v);
-        vizMenu.addSeparator();
-        vizMenu.addSectionHeader("CONTROLLER-ONLY DELIRIUM");
-        for (int v = SpaceColours::VIZ_NEG_KICK; v < SpaceColours::NUM_VIZ_MODES; ++v)
-            vizMenu.addItem(300 + v, SpaceColours::vizModeName(v), true, curViz == v);
+        vizMenu.addSectionHeader("SOUND SYSTEM / CONTROLLER");
+        vizMenu.addItem(300 + SpaceColours::VIZ_STROBE, SpaceColours::vizModeName(SpaceColours::VIZ_STROBE), true, curViz == SpaceColours::VIZ_STROBE);
+        vizMenu.addItem(300 + SpaceColours::VIZ_NEG_KICK, SpaceColours::vizModeName(SpaceColours::VIZ_NEG_KICK), true, curViz == SpaceColours::VIZ_NEG_KICK);
         menu.addSubMenu("Visual FX (" + juce::String(SpaceColours::vizModeName(curViz)) + ")", vizMenu);
 
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&settingsButton),
@@ -725,9 +821,27 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                 }
                 else if (r >= 300 && r < 300 + SpaceColours::NUM_VIZ_MODES)
                 {
-                    SpaceColours::vizMode() = r - 300;
-                    UserPrefs::saveVizMode(SpaceColours::vizMode());
-                    stepGrid.repaint();
+                    const int targetViz = r - 300;
+                    if (targetViz > SpaceColours::VIZ_OFF && !UserPrefs::load().vizDisclaimerAccepted)
+                    {
+                        juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
+                        showVizDisclaimerAndApply(this, [safeThis, targetViz] {
+                            UserPrefs::saveVizDisclaimerAccepted(true);
+                            if (safeThis != nullptr)
+                            {
+                                SpaceColours::vizMode() = targetViz;
+                                UserPrefs::saveVizMode(targetViz);
+                                safeThis->stepGrid.repaint();
+                                safeThis->repaint();
+                            }
+                        });
+                    }
+                    else
+                    {
+                        SpaceColours::vizMode() = targetViz;
+                        UserPrefs::saveVizMode(targetViz);
+                        stepGrid.repaint();
+                    }
                 }
                 repaint();
             });
@@ -1098,22 +1212,15 @@ void OldSchoolBoxView::timerCallback()
     SpaceColours::ScopedContext ctxGuard(&uiCtx);
     auto& seq = processorRef.sequencer;
 
-    // ── 12-Level Visual FX: Negative/X-Ray Controller-Only component filter & 60 FPS phase ──
+    // ── 5-Level Visual FX: Negative/X-Ray Controller-Only component filter ──
     {
         const int vizM = SpaceColours::vizMode();
         const float kp = processorRef.visualState.kickPulse.load(std::memory_order_relaxed);
-        const float sust = processorRef.visualState.sustainedIntensity.load(std::memory_order_relaxed);
-        const int step0  = std::max(0, seq.currentSteps[0].load(std::memory_order_relaxed));
         const bool playing = seq.isPlaying.load(std::memory_order_relaxed);
-
-        if (vizM >= SpaceColours::VIZ_STROBE)
-            vizPhase = std::fmod(vizPhase + (playing ? (0.045f + kp * 0.08f) : 0.015f), 628.318f);
 
         float negStr = 0.0f;
         if (vizM == SpaceColours::VIZ_NEG_KICK)
             negStr = (kp > 0.35f) ? std::clamp((kp - 0.25f) * 1.65f, 0.0f, 1.0f) : 0.0f;
-        else if (vizM == SpaceColours::VIZ_OVERDRIVE)
-            negStr = (kp > 0.42f || (sust > 0.45f && (step0 & 3) == 2 && playing)) ? 1.0f : 0.0f;
 
         negativeFx.strength = negStr;
         const bool wantAttach = (negStr > 0.02f);
@@ -2101,70 +2208,32 @@ void OldSchoolBoxView::paintOverChildren(juce::Graphics& g)
     g.drawText("CH" + juce::String(selCh + 1) + ": " + juce::String(curLen) + "S",
                pBox.getRight() + 8, pBox.getY(), 110, pBox.getHeight(), juce::Justification::centredLeft);
 
-    // ── Full-Console Incremental Visual FX Post-Overlays (Modes 3..6, 100% UI thread) ──
+    // ── Full-Console Visual FX Post-Overlays (Modes 3..4, 100% UI thread) ──
     const int vizM = SpaceColours::vizMode();
     if (vizM < SpaceColours::VIZ_STROBE)
         return;
 
     const float w = static_cast<float>(getWidth());
     const float h = static_cast<float>(getHeight());
-    const float cx = w * 0.5f;
-    const float cy = h * 0.48f;
     const float kp = processorRef.visualState.kickPulse.load(std::memory_order_relaxed);
     const float sust = processorRef.visualState.sustainedIntensity.load(std::memory_order_relaxed);
-    const float subE = std::clamp((processorRef.analyzer.getBand(0) + processorRef.analyzer.getBand(1)) * 1.4f, 0.0f, 1.0f);
-    const float midE = std::clamp((processorRef.analyzer.getBand(3) + processorRef.analyzer.getBand(4)) * 1.3f, 0.0f, 1.0f);
-    const float hiE  = std::clamp((processorRef.analyzer.getBand(6) + processorRef.analyzer.getBand(7)) * 1.5f, 0.0f, 1.0f);
-    const int step0  = std::max(0, processorRef.sequencer.currentSteps[0].load(std::memory_order_relaxed));
+    const int step0 = std::max(0, processorRef.sequencer.currentSteps[0].load(std::memory_order_relaxed));
 
-    // Mode 3: STROBE (also layered in Mode 6 OVERDRIVE)
-    if (vizM == SpaceColours::VIZ_STROBE || vizM == SpaceColours::VIZ_OVERDRIVE)
+    // Mode 3: STROBE
+    if (vizM == SpaceColours::VIZ_STROBE && kp > 0.52f)
     {
-        if (kp > 0.52f)
-        {
-            const float flashA = std::clamp((kp - 0.45f) * (vizM == SpaceColours::VIZ_OVERDRIVE ? 0.65f : 0.48f), 0.0f, 0.42f);
-            const bool redHit = ((step0 & 4) != 0);
-            g.setColour((redHit ? juce::Colour(0xffff2442) : juce::Colours::white).withAlpha(flashA));
-            g.fillRect(0.0f, 0.0f, w, h);
-            g.setColour(juce::Colours::white.withAlpha(flashA * 1.4f));
-            g.drawRect(2.0f, 2.0f, w - 4.0f, h - 4.0f, 4.0f);
-        }
+        const float flashA = std::clamp((kp - 0.45f) * 0.48f, 0.0f, 0.42f);
+        const bool redHit = ((step0 & 4) != 0);
+        g.setColour((redHit ? juce::Colour(0xffff2442) : juce::Colours::white).withAlpha(flashA));
+        g.fillRect(0.0f, 0.0f, w, h);
+        g.setColour(juce::Colours::white.withAlpha(flashA * 1.4f));
+        g.drawRect(2.0f, 2.0f, w - 4.0f, h - 4.0f, 4.0f);
     }
 
-    // Mode 4: HYPNO SPIRAL (also layered in Mode 6 OVERDRIVE)
-    if (vizM == SpaceColours::VIZ_HYPNO_SPIRAL || vizM == SpaceColours::VIZ_OVERDRIVE)
+    // Mode 4: NEGATIVE KICK Perimeter Frame
+    if (vizM == SpaceColours::VIZ_NEG_KICK && (kp > 0.2f || sust > 0.2f))
     {
-        const int arms = 6;
-        const float spin = vizPhase * (1.2f + subE * 1.8f);
-        const float spAlpha = std::clamp(0.14f + subE * 0.24f + midE * 0.18f, 0.10f, 0.48f);
-        const auto colA = SpaceColours::themed(SpaceColours::neonMagenta);
-        const auto colB = SpaceColours::themed(SpaceColours::neonCyan);
-        for (int arm = 0; arm < arms; ++arm)
-        {
-            juce::Path spiral;
-            const float baseA = spin + static_cast<float>(arm) * (juce::MathConstants<float>::twoPi / static_cast<float>(arms));
-            for (int k = 0; k <= 28; ++k)
-            {
-                const float t = static_cast<float>(k) / 28.0f;
-                const float r = 18.0f + t * t * (w * 0.56f);
-                const float a = baseA + t * 5.2f;
-                const float px = cx + r * std::cos(a);
-                const float py = cy + r * std::sin(a) * 0.72f;
-                if (k == 0) spiral.startNewSubPath(px, py);
-                else        spiral.lineTo(px, py);
-            }
-            g.setColour(((arm & 1) ? colA : colB).withAlpha(spAlpha));
-            g.strokePath(spiral, juce::PathStrokeType(2.2f + kp * 2.4f));
-        }
-    }
-
-    // Mode 5/6 Perimeter Reactor Frame (controller-only delirium)
-    if (vizM >= SpaceColours::VIZ_NEG_KICK && (kp > 0.2f || sust > 0.2f))
-    {
-        const auto borderCol = (vizM == SpaceColours::VIZ_OVERDRIVE)
-            ? SpaceColours::themed(SpaceColours::neonRed).interpolatedWith(SpaceColours::themed(SpaceColours::neonCyan), hiE)
-            : SpaceColours::themed(SpaceColours::neonGreen);
-        g.setColour(borderCol.withAlpha(std::clamp(0.25f + kp * 0.55f, 0.0f, 0.85f)));
+        g.setColour(SpaceColours::themed(SpaceColours::neonGreen).withAlpha(std::clamp(0.25f + kp * 0.55f, 0.0f, 0.85f)));
         g.drawRect(1.5f, 1.5f, w - 3.0f, h - 3.0f, 3.0f + kp * 3.0f);
     }
 }
