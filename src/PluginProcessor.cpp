@@ -142,6 +142,7 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     masterLimiter.prepare(sampleRate);
     masterLimiter.setThreshold(0.90f);
     masterLimiter.setCeiling(0.966f); // -0.3 dBTP True-Peak ceiling (#30)
+    setLatencySamples(masterLimiter.getLatencySamples());
     outMidiBuffer.ensureSize(2048);
     masterLimiter.setHeadroomDb(-1.5f);
     analyzer.prepare(sampleRate);
@@ -662,10 +663,12 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     // ── Master Glue Compressor ──
     if (compAmt > 0.001f || smCompAmt > 0.001f)
     {
-        smCompAmt += paramSmoothAlpha * static_cast<float>(blockSize) * (compAmt - smCompAmt);
-        glueComp.setAmount(std::clamp(smCompAmt, 0.0f, 1.0f));
         for (int i = 0; i < blockSize; ++i)
+        {
+            smCompAmt += paramSmoothAlpha * (compAmt - smCompAmt);
+            glueComp.setAmount(std::clamp(smCompAmt, 0.0f, 1.0f));
             glueComp.process(mainL[offset + i], mainR[offset + i]);
+        }
         analyzer.setCompGrDb(glueComp.getGainReductionDb());
     }
     else

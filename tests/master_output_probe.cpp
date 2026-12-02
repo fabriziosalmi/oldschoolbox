@@ -139,5 +139,71 @@ int main()
     ok &= check(compressedPulse.peak < uncompressedPulse.peak * 0.95, "compressor controls peaks");
     ok &= check(compressedPulse.rms > uncompressedPulse.rms * 0.82, "compressor keeps body");
 
+    // 1. Half-band IIR oversampling HF preservation (14 kHz tone @ light drive must not droop like 2-tap boxcar)
+    {
+        MasterDrive drv;
+        drv.prepare(sampleRate);
+        double inSq = 0.0, outSq = 0.0;
+        const int n = 4096;
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = 0.20f * static_cast<float>(std::sin(2.0 * M_PI * 14000.0 * i / sampleRate));
+            float L = x, R = x;
+            drv.process(L, R, 0.05f);
+            if (i >= 512)
+            {
+                inSq  += static_cast<double>(x) * x;
+                outSq += static_cast<double>(L) * L;
+            }
+        }
+        const double hfRatio = std::sqrt(outSq / std::max(1.0e-12, inSq));
+        std::printf("drive 14kHz HF ratio=%.4f\n", hfRatio);
+        ok &= check(hfRatio > 0.88, "half-band drive preserves 14kHz air");
+    }
+
+    // 2. Lookahead limiter catches sudden 2.5x transient cleanly within ceiling and reports 1.5 ms latency
+    {
+        MasterLimiter lim;
+        lim.prepare(sampleRate);
+        lim.setThreshold(0.90f);
+        lim.setCeiling(0.966f);
+        lim.setHeadroomDb(0.0f);
+        const int lat = lim.getLatencySamples();
+        float maxOut = 0.0f;
+        float grAtTransient = 0.0f;
+        for (int i = 0; i < 400; ++i)
+        {
+            float L = (i >= 100 && i < 120) ? 2.5f : 0.0f;
+            float R = L;
+            lim.process(L, R);
+            maxOut = std::max(maxOut, std::abs(L));
+            if (i == 100 + lat)
+                grAtTransient = lim.getGainReductionDb();
+        }
+        std::printf("limiter lat=%d maxOut=%.5f grAtTransient=%.2f dB\n", lat, maxOut, grAtTransient);
+        ok &= check(lat == 66 && maxOut <= 0.9661f && grAtTransient > 6.0f, "lookahead limiter tames transient before exit");
+    }
+
+    // 3. GlueCompressor 90 Hz 2-pole SC HPF reduces GR on 45 Hz sub compared to 500 Hz mid
+    {
+        auto measureGr = [](double freqHz) -> float {
+            GlueCompressor c;
+            c.prepare(sampleRate);
+            c.setAmount(0.80f);
+            const int n = static_cast<int>(sampleRate * 0.4);
+            for (int i = 0; i < n; ++i)
+            {
+                float L = 0.65f * static_cast<float>(std::sin(2.0 * M_PI * freqHz * i / sampleRate));
+                float R = L;
+                c.process(L, R);
+            }
+            return c.getGainReductionDb();
+        };
+        const float gr45  = measureGr(45.0);
+        const float gr500 = measureGr(500.0);
+        std::printf("glue SC HPF GR: 45Hz=%.2f dB  500Hz=%.2f dB\n", gr45, gr500);
+        ok &= check(gr500 > gr45 + 1.5f, "glue 90Hz 2-pole SC HPF rejects sub pumping");
+    }
+
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

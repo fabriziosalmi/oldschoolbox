@@ -4,19 +4,33 @@
 
 // Stereo "glue" bus compressor.
 // Single AMOUNT knob maps to threshold/ratio/makeup with a soft knee.
-// The detector blends RMS body and peak events so kicks keep punch while the
-// bus gets denser and more coherent.
+// Uses a 2-pole Butterworth 100 Hz sidechain HPF (12 dB/oct, SSL/API thrust style)
+// so sub-50/60 Hz kick fundamentals never pump hats/303, plus parallel NY wet/dry blend
+// to preserve punchy micro-transients.
 class GlueCompressor
 {
 public:
     void prepare(double sr)
     {
-        sampleRate    = sr;
-        envelope      = 0.0f;
-        rmsState      = 0.0f;
+        sampleRate      = std::max(8000.0, sr);
+        envelope        = 0.0f;
+        rmsState        = 0.0f;
         lastReductionDb = 0.0f;
-        scHpAlpha     = static_cast<float>(std::exp(-6.283185307179586 * 65.0 / std::max(8000.0, sr)));
-        scHpL = scHpPrevL = scHpR = scHpPrevR = 0.0f;
+
+        // 2-pole Butterworth HPF @ 90 Hz (Q = 0.7071, 12 dB/oct) for RMS sidechain detector
+        const double w0    = 6.283185307179586 * 90.0 / sampleRate;
+        const double cosW  = std::cos(w0);
+        const double sinW  = std::sin(w0);
+        const double alpha = sinW / (2.0 * 0.7071067811865476);
+        const double a0    = 1.0 + alpha;
+        scB0 = static_cast<float>(((1.0 + cosW) * 0.5) / a0);
+        scB1 = static_cast<float>((-(1.0 + cosW)) / a0);
+        scB2 = scB0;
+        scA1 = static_cast<float>((-2.0 * cosW) / a0);
+        scA2 = static_cast<float>((1.0 - alpha) / a0);
+        scL = {};
+        scR = {};
+
         updateCoeffs();
     }
 
@@ -29,20 +43,25 @@ public:
         updateCoeffs();
     }
 
+    // Parallel New York compression blend (0 = dry, 1 = full wet; default 1.0)
+    void setMix(float m)
+    {
+        mix = std::clamp(m, 0.0f, 1.0f);
+    }
+
     void process(float& L, float& R)
     {
         if (amount < 0.001f) return;
 
-        // 90 Hz Sidechain High-Pass on RMS body detector (SSL/API thrust style):
-        // prevents sustained sub-bass from pumping hats/303 while Peak detector still tames heavy transients!
-        scHpL = scHpAlpha * (scHpL + L - scHpPrevL); scHpPrevL = L;
-        scHpR = scHpAlpha * (scHpR + R - scHpPrevR); scHpPrevR = R;
+        // 100 Hz 2-pole Butterworth Sidechain HPF on RMS body detector
+        const float hpL = tickScBiquad(L, scL);
+        const float hpR = tickScBiquad(R, scR);
 
-        const float hpPeak  = std::max(std::abs(scHpL), std::abs(scHpR));
+        const float hpPeak  = std::max(std::abs(hpL), std::abs(hpR));
         const float rawPeak = std::max(std::abs(L), std::abs(R));
         rmsState = hpPeak * hpPeak + (rmsState - hpPeak * hpPeak) * rmsCoeff;
         const float rms = std::sqrt(std::max(0.0f, rmsState));
-        const float detector = rms * 0.55f + rawPeak * 0.45f;
+        const float detector = rms * 0.50f + rawPeak * 0.50f;
 
         const float coef = (detector > envelope) ? attackCoeff : releaseCoeff;
         envelope = detector + (envelope - detector) * coef;
@@ -65,8 +84,10 @@ public:
         const float makeupScale = std::clamp(reductionDb / 6.0f, 0.0f, 1.0f);
         const float gain = std::pow(10.0f, (makeupDb * makeupScale - reductionDb) / 20.0f);
 
-        L *= gain;
-        R *= gain;
+        const float wetL = L * gain;
+        const float wetR = R * gain;
+        L = L + mix * (wetL - L);
+        R = R + mix * (wetR - R);
     }
 
     float getGainReductionDb() const
@@ -75,21 +96,32 @@ public:
     }
 
 private:
-    double sampleRate    = 44100.0;
-    float  envelope      = 0.0f;
-    float  rmsState      = 0.0f;
-    float  attackCoeff   = 0.99f;
-    float  releaseCoeff  = 0.999f;
-    float  rmsCoeff      = 0.999f;
-    float  amount        = 0.0f;
+    struct BiquadState { float z1 = 0.0f, z2 = 0.0f; };
+
+    inline float tickScBiquad(float x, BiquadState& st) const noexcept
+    {
+        const float y = scB0 * x + st.z1;
+        st.z1 = scB1 * x - scA1 * y + st.z2;
+        st.z2 = scB2 * x - scA2 * y;
+        return y;
+    }
+
+    double sampleRate      = 44100.0;
+    float  envelope        = 0.0f;
+    float  rmsState        = 0.0f;
+    float  attackCoeff     = 0.99f;
+    float  releaseCoeff    = 0.999f;
+    float  rmsCoeff        = 0.999f;
+    float  amount          = 0.0f;
+    float  mix             = 1.0f;
     float  lastReductionDb = 0.0f;
-    float  scHpAlpha     = 0.985f;
-    float  scHpL = 0.0f, scHpPrevL = 0.0f, scHpR = 0.0f, scHpPrevR = 0.0f;
-    float  thresholdDb   = -6.0f;
-    float  kneeDb        = 5.0f;
-    float  halfKnee      = 2.5f;
-    float  ratioFactor   = 1.0f - 1.0f / 1.30f;
-    float  makeupDb      = 0.0f;
+    float  scB0 = 1.0f, scB1 = 0.0f, scB2 = 0.0f, scA1 = 0.0f, scA2 = 0.0f;
+    BiquadState scL {}, scR {};
+    float  thresholdDb     = -6.0f;
+    float  kneeDb          = 5.0f;
+    float  halfKnee        = 2.5f;
+    float  ratioFactor     = 1.0f - 1.0f / 1.30f;
+    float  makeupDb        = 0.0f;
 
     void updateCoeffs()
     {
