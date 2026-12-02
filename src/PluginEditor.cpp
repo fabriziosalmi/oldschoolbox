@@ -75,6 +75,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                                                 BinaryData::space_invaders_logo_pngSize);
     noiseTile = SpaceArt::makeNoiseTile(128);
     addAndMakeVisible(stepGrid);
+    stepGrid.setBpmNudgePtr(&p.bpmNudgePercent);
     addChildComponent(proHudOverlay);
 
     stepGrid.onSelectedChannelChanged = [this](int ch) {
@@ -83,6 +84,24 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     };
     stepGrid.onCoreScreenChanged = [this](StepGrid::CoreScreen) { layoutChaosControls(); repaint(); };
     stepGrid.onOpenProHud = [this] { toggleProHud(!proHudOverlay.isVisible()); };
+    stepGrid.onRequestPadLoadWav = [this](int padIdx) {
+        wavChooser = std::make_unique<juce::FileChooser>(
+            "Load Sample into Pad " + juce::String(padIdx + 1) + " (WAV/AIFF, max 8s)",
+            juce::File{}, "*.wav;*.aif;*.aiff");
+        wavChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [this, padIdx](const juce::FileChooser& fc) {
+                const auto f = fc.getResult();
+                if (f.existsAsFile())
+                {
+                    auto& bus = activeSamplerBus();
+                    juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
+                    bus.loadPadCustomFileAsync(padIdx, f, [safeThis](bool ok) {
+                        if (ok && safeThis != nullptr)
+                            safeThis->repaint();
+                    });
+                }
+            });
+    };
     stepGrid.onActiveSamplerChanged = [this](int idx) { setActiveSamplerDeck(idx); };
     proHudOverlay.onActiveSamplerChanged = [this](int idx) { setActiveSamplerDeck(idx); };
 
@@ -255,13 +274,21 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                 {
                     const int deck = activeSamplerDeck;
                     auto& bus = (deck == 1) ? processorRef.chaosBusB : processorRef.chaosBus;
+                    const int padIdx = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
                     const char* bankId = (deck == 1) ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK;
                     juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
-                    bus.loadCustomFileAsync(f, [safeThis, bankId](bool ok) {
+                    bus.loadPadCustomFileAsync(padIdx, f, [safeThis, bankId, f, deck](bool ok) {
                         if (ok && safeThis != nullptr)
                         {
-                            safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
-                            safeThis->updateChaosBankLabel();
+                            auto& b2 = (deck == 1) ? safeThis->processorRef.chaosBusB : safeThis->processorRef.chaosBus;
+                            b2.loadCustomFileAsync(f, [safeThis, bankId](bool ok2) {
+                                if (ok2 && safeThis != nullptr)
+                                {
+                                    safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
+                                    safeThis->updateChaosBankLabel();
+                                    safeThis->repaint();
+                                }
+                            });
                             safeThis->repaint();
                         }
                     });
@@ -491,7 +518,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         const int m = std::clamp(processorRef.sequencer.quantizeMode.load(std::memory_order_relaxed), 0, 2);
         qntButton.setButtonText(kQnt[m]);
     };
-    qntButton.setTooltip("Live Quantize for Scene switches & Mutes: 1B / 1/4 / OFF");
+    qntButton.setTooltip("Live Quantize for Scenes, Mutes & Quick-Slots: 1B / 1/4 / OFF | Right-Click: Mute Groups");
+    qntButton.addMouseListener(this, false);
     qntButton.onClick = [this, updateQntLabel] {
         const int cur = processorRef.sequencer.quantizeMode.load(std::memory_order_relaxed);
         processorRef.sequencer.quantizeMode.store((cur + 1) % 3, std::memory_order_release);
@@ -576,7 +604,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     }
 
     fillButton.setButtonText("FILL");
-    fillButton.setTooltip("Fill — 1-bar fill on next bar, then restores pattern (F)");
+    fillButton.setTooltip("Fill — Click/F: 1-bar Smart Fill (4 variants, respects mutes) | Right-Click: Roll Mode | Shift+F: Hold Roll");
+    fillButton.addMouseListener(this, false);
     fillButton.onClick = [this] {
         auto& seq = processorRef.sequencer;
         Scenes::capture(processorRef.preFillSnapshot, seq);
@@ -824,8 +853,8 @@ void OldSchoolBoxView::layoutChaosControls()
         chaosTrigButton.setBounds(scr.getX() + 146,      scr.getY() + 30, 56,  24);
         chaosWavButton.setBounds (scr.getRight() - 124,  scr.getY() + 30, 110, 24);
 
-        // DJ Vibe strip right below taller 146px waveform (y = +214): LOOP | REV | STUT | SPIRAL
-        const int vibeY = scr.getY() + 214;
+        // DJ Vibe strip below 4-Pad Mini-Sampler Bank (y = +242): LOOP | REV | STUT | SPIRAL
+        const int vibeY = scr.getY() + 242;
         chaosLoopButton.setBounds  (scr.getX() + 14,  vibeY, 92, 22);
         chaosRevButton.setBounds   (scr.getX() + 112, vibeY, 54, 22);
         chaosStutButton.setBounds  (scr.getX() + 172, vibeY, 64, 22);
@@ -1012,6 +1041,67 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
+    if (e.eventComponent == &qntButton && e.mods.isPopupMenu())
+    {
+        juce::PopupMenu menu;
+        menu.addSectionHeader("QUANTIZED MUTE GROUPS");
+        menu.addItem(1, "ALL ON (Unmute All)       [Shift+1]");
+        menu.addItem(2, "NO KICK (Drop Kick)       [Shift+2]");
+        menu.addItem(3, "DRUMS ONLY (Mute 303s)    [Shift+3]");
+        menu.addItem(4, "ACID ONLY (303s Only)     [Shift+4]");
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&qntButton),
+            [this](int r)
+            {
+                auto& seq = processorRef.sequencer;
+                if (r == 1)      seq.queueMuteGroup(0x00u);
+                else if (r == 2) seq.queueMuteGroup(0x01u); // bit 0 = KICK muted
+                else if (r == 3) seq.queueMuteGroup(0xC0u); // bits 6,7 = BASS1,BASS2 muted
+                else if (r == 4) seq.queueMuteGroup(0x3Fu); // bits 0..5 = DRUMS muted
+                if (r >= 1 && r <= 4)
+                {
+                    static const char* kNames[4] = { "ALL ON", "NO KICK", "DRUMS ONLY", "ACID ONLY" };
+                    MusicalUnits::hud().text = juce::String("MUTE GROUP  ") + kNames[r - 1];
+                    MusicalUnits::hud().activeParamId.clear();
+                    MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+                    stepGrid.repaint();
+                }
+            });
+        return;
+    }
+
+    if (e.eventComponent == &fillButton && e.mods.isPopupMenu())
+    {
+        const int curMode = processorRef.sequencer.fillRollMode.load(std::memory_order_relaxed);
+        const bool held   = processorRef.sequencer.fillHeld.load(std::memory_order_relaxed);
+        juce::PopupMenu menu;
+        menu.addSectionHeader("DYNAMIC FILL / ROLL MODE");
+        menu.addItem(1, "1B Smart Fill (4 variants)", true, curMode == 0);
+        menu.addItem(2, "1/8 Roll",                   true, curMode == 1);
+        menu.addItem(3, "1/16 Roll",                  true, curMode == 2);
+        menu.addItem(4, "1/32 Stutter Roll",          true, curMode == 3);
+        menu.addSeparator();
+        menu.addItem(10, held ? "Stop Live Roll Hold [Shift+F]" : "Latch Live Roll Hold [Shift+F]", true, held);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&fillButton),
+            [this](int r)
+            {
+                if (r >= 1 && r <= 4)
+                {
+                    processorRef.sequencer.fillRollMode.store(r - 1, std::memory_order_release);
+                    static const char* kModes[4] = { "1B SMART", "1/8 ROLL", "1/16 ROLL", "1/32 STUTTER" };
+                    MusicalUnits::hud().text = juce::String("FILL MODE  ") + kModes[r - 1];
+                    MusicalUnits::hud().activeParamId.clear();
+                    MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+                }
+                else if (r == 10)
+                {
+                    const bool cur = processorRef.sequencer.fillHeld.load(std::memory_order_relaxed);
+                    processorRef.sequencer.fillHeld.store(!cur, std::memory_order_release);
+                }
+                stepGrid.repaint();
+            });
+        return;
+    }
+
     if (e.eventComponent == &midiOutButton && e.mods.isPopupMenu())
     {
         juce::PopupMenu menu;
@@ -1056,6 +1146,37 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
         repaint(pBox.expanded(4));
         return;
     }
+
+    // Always-visible 4-Pad quick launch pills [1|2|3|4] in SAMPLER A & SAMPLER B headers!
+    {
+        const int modY = TITLE_H + StepGrid::TOTAL_H + 4;
+        const auto bay = UiLayout::BottomBay::compute(getWidth(), modY, 142);
+        auto checkPill = [&](const juce::Rectangle<float>& bayR, ChaosSampleBus& bus, int deckIdx) -> bool {
+            const auto pillR = juce::Rectangle<int>(static_cast<int>(bayR.getRight()) - 216, modY + 6, 100, 18);
+            if (!pillR.contains(e.x, e.y)) return false;
+            const int p = std::clamp((e.x - pillR.getX()) * 4 / std::max(1, pillR.getWidth()), 0, 3);
+            bus.selectedPad.store(p, std::memory_order_release);
+            bus.syncPreviewFromPad(p);
+            if (e.mods.isRightButtonDown())
+                bus.stopPad(p);
+            else if (e.mods.isAltDown())
+                bus.togglePadLoop(p);
+            else if (e.mods.isShiftDown())
+                bus.togglePadPlay(p);
+            else
+                bus.queueOrTogglePad(p, processorRef.sequencer.isPlaying.load(std::memory_order_relaxed),
+                                     processorRef.sequencer.quantizeMode.load(std::memory_order_relaxed));
+            MusicalUnits::hud().text = juce::String(deckIdx == 1 ? "SMP B  P" : "SMP A  P")
+                + juce::String(p + 1) + "  " + bus.getPadDisplayName(p);
+            MusicalUnits::hud().activeParamId.clear();
+            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+            repaint(pillR.expanded(4));
+            stepGrid.repaint();
+            return true;
+        };
+        if (checkPill(bay.samplerABay, processorRef.chaosBus, 0)) return;
+        if (checkPill(bay.samplerBBay, processorRef.chaosBusB, 1)) return;
+    }
 }
 
 void OldSchoolBoxView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
@@ -1089,15 +1210,23 @@ void OldSchoolBoxView::filesDropped(const juce::StringArray& files, int, int)
         {
             const int deck = activeSamplerDeck;
             auto& bus = (deck == 1) ? processorRef.chaosBusB : processorRef.chaosBus;
+            const int padIdx = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
             const char* bankId = (deck == 1) ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK;
             const char* enId   = (deck == 1) ? ParamId::CHAOS_B_ENABLE : ParamId::CHAOS_ENABLE;
             juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
-            bus.loadCustomFileAsync(f, [safeThis, bankId, enId](bool ok) {
+            bus.loadPadCustomFileAsync(padIdx, f, [safeThis, bankId, enId, f, deck](bool ok) {
                 if (ok && safeThis != nullptr)
                 {
-                    safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
-                    safeThis->processorRef.apvts.getParameter(enId)->setValueNotifyingHost(1.0f);
-                    safeThis->updateChaosBankLabel();
+                    auto& b2 = (deck == 1) ? safeThis->processorRef.chaosBusB : safeThis->processorRef.chaosBus;
+                    b2.loadCustomFileAsync(f, [safeThis, bankId, enId](bool ok2) {
+                        if (ok2 && safeThis != nullptr)
+                        {
+                            safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
+                            safeThis->processorRef.apvts.getParameter(enId)->setValueNotifyingHost(1.0f);
+                            safeThis->updateChaosBankLabel();
+                            safeThis->repaint();
+                        }
+                    });
                     safeThis->stepGrid.setCoreScreen(StepGrid::CoreScreen::Sampler);
                     safeThis->repaint();
                 }
@@ -1151,14 +1280,49 @@ bool OldSchoolBoxView::keyPressed(const juce::KeyPress& key)
         return true;
     }
 
+    // Shift+1..4 -> Quantized Mute Groups (ALL ON / NO KICK / DRUMS ONLY / ACID ONLY)
+    if (mods.isShiftDown() && (code == '1' || code == '2' || code == '3' || code == '4'
+                               || code == '!' || code == '@' || code == '#' || code == '$'))
+    {
+        int grp = 0;
+        if (code == '2' || code == '@') grp = 1;
+        else if (code == '3' || code == '#') grp = 2;
+        else if (code == '4' || code == '$') grp = 3;
+        static constexpr uint8_t kMasks[4] = { 0x00u, 0x01u, 0xC0u, 0x3Fu };
+        static const char* kNames[4] = { "ALL ON", "NO KICK", "DRUMS ONLY", "ACID ONLY" };
+        processorRef.sequencer.queueMuteGroup(kMasks[grp]);
+        MusicalUnits::hud().text = juce::String("MUTE GROUP  ") + kNames[grp];
+        MusicalUnits::hud().activeParamId.clear();
+        MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+        stepGrid.repaint();
+        return true;
+    }
+
     if (code >= '1' && code <= '8') { stepGrid.triggerMuteToggle(code - '1'); return true; }
+    if (code == 't' || code == 'T') { stepGrid.recordTapTempo(); return true; }
     if (code == juce::KeyPress::spaceKey)
     {
         const bool cur = processorRef.internalPlay.load(std::memory_order_acquire);
         processorRef.internalPlay.store(!cur, std::memory_order_release);
         return true;
     }
-    if (code == 'f' || code == 'F') { fillButton.triggerClick(); return true; }
+    if (code == 'f' || code == 'F')
+    {
+        if (mods.isShiftDown())
+        {
+            const bool cur = processorRef.sequencer.fillHeld.load(std::memory_order_relaxed);
+            processorRef.sequencer.fillHeld.store(!cur, std::memory_order_release);
+            MusicalUnits::hud().text = !cur ? "FILL ROLL  LIVE HOLD ON" : "FILL ROLL  OFF";
+            MusicalUnits::hud().activeParamId.clear();
+            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+            stepGrid.repaint();
+        }
+        else
+        {
+            fillButton.triggerClick();
+        }
+        return true;
+    }
     if (code == 'q' || code == 'Q') { sceneButtons[0].triggerClick(); return true; }
     if (code == 'w' || code == 'W') { sceneButtons[1].triggerClick(); return true; }
     if (code == 'e' || code == 'E') { sceneButtons[2].triggerClick(); return true; }
@@ -1411,8 +1575,53 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             }
         };
 
+        auto drawSamplerPadPills = [&](const juce::Rectangle<float>& bayR, const ChaosSampleBus& bus)
+        {
+            const auto pillR = juce::Rectangle<float>(bayR.getRight() - 216.0f, static_cast<float>(modY + 6), 100.0f, 18.0f);
+            const float segW = pillR.getWidth() / 4.0f;
+            const auto greenCol  = SpaceColours::themed(SpaceColours::neonGreen);
+            const auto yellowCol = SpaceColours::themed(SpaceColours::neonYellow);
+            g.setColour(SpaceColours::keyOffBg());
+            g.fillRoundedRectangle(pillR, 2.5f);
+            g.setColour(magCol.withAlpha(0.45f));
+            g.drawRoundedRectangle(pillR, 2.5f, 0.7f);
+            for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+            {
+                const auto& pad = bus.pads[static_cast<size_t>(p)];
+                const bool isPlay   = pad.playing.load(std::memory_order_relaxed);
+                const bool isQueued = pad.queuedTrigger.load(std::memory_order_relaxed);
+                const bool isLoop   = pad.loopEnabled.load(std::memory_order_relaxed);
+                const auto cell = juce::Rectangle<float>(pillR.getX() + static_cast<float>(p) * segW, pillR.getY(), segW, pillR.getHeight());
+                if (isQueued)
+                {
+                    g.setColour(yellowCol.withAlpha(0.38f));
+                    g.fillRoundedRectangle(cell.reduced(0.8f), 2.0f);
+                }
+                else if (isPlay)
+                {
+                    g.setColour(greenCol.withAlpha(0.36f));
+                    g.fillRoundedRectangle(cell.reduced(0.8f), 2.0f);
+                }
+                if (p > 0)
+                {
+                    g.setColour(SpaceColours::theme().sectionLine.withAlpha(0.55f));
+                    g.drawVerticalLine(static_cast<int>(cell.getX()), pillR.getY() + 2.0f, pillR.getBottom() - 2.0f);
+                }
+                g.setFont(SpaceArt::monoFont(8.0f, true));
+                g.setColour(isQueued ? yellowCol : (isPlay ? juce::Colours::white : SpaceColours::txtMid()));
+                g.drawText(juce::String(p + 1), cell.toNearestInt(), juce::Justification::centred);
+                if (isLoop)
+                {
+                    g.setColour(yellowCol);
+                    g.fillEllipse(cell.getRight() - 4.5f, cell.getY() + 2.0f, 3.0f, 3.0f);
+                }
+            }
+        };
+
         drawSamplerBay(bay.samplerABay, "A", "SAMPLER A", processorRef.analyzer.getChaosPeak(),  chaosKnobs,  chaosVolFader.get());
         drawSamplerBay(bay.samplerBBay, "B", "SAMPLER B", processorRef.analyzer.getChaosBPeak(), chaosBKnobs, chaosBVolFader.get());
+        drawSamplerPadPills(bay.samplerABay, processorRef.chaosBus);
+        drawSamplerPadPills(bay.samplerBBay, processorRef.chaosBusB);
 
         // ── CENTER BAY (x = 432..848): MASTER OUT + FLIPPABLE FX (DRIVE/COMP/WASH <-> REVERB/DELAY) ──
         {

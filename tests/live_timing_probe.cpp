@@ -123,6 +123,81 @@ bool testChaosSampleAccurate()
                 ok ? "PASS" : "FAIL", "Chaos slice timing", oRef, oTest, jitter);
     return ok;
 }
+
+bool testSprint3LiveDjPerformance()
+{
+    auto owner = std::make_unique<OldSchoolBoxProcessor>();
+    auto& p = *owner;
+    p.prepareToPlay(kSr, 256);
+    for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+    {
+        p.sequencer.mute[static_cast<size_t>(ch)].store(false);
+        p.sequencer.solo[static_cast<size_t>(ch)].store(false);
+    }
+    p.sequencer.quantizeMode.store(2); // 1B bar boundary
+    p.currentBpm.store(150.0f);        // 1 bar = 1.60 s = 70560 samples
+    p.internalPlay.store(true);
+
+    // Capture Scene B with MASTER_DRIVE = 0.85, then return to 0.05
+    setParam(p, ParamId::MASTER_DRIVE, 0.85f);
+    Scenes::capture(p.scenes[1], p.sequencer);
+    p.captureSceneParams(1);
+    setParam(p, ParamId::MASTER_DRIVE, 0.05f);
+
+    juce::AudioBuffer<float> buf(2, 256);
+    juce::MidiBuffer midi;
+
+    // Advance 0.5 s into bar 0
+    for (int i = 0; i < 86; ++i) { buf.clear(); midi.clear(); p.processBlock(buf, midi); }
+    const uint64_t kickPatBefore = p.sequencer.getPattern(OsbBus::KICK);
+
+    // Queue: Quick-Slot 2 on KICK, Mute Group ACID ONLY (0x3F), and Scene B (1)
+    p.sequencer.queuedQuickSlot[OsbBus::KICK].store(2, std::memory_order_release);
+    p.sequencer.queueMuteGroup(0x3Fu);
+    p.sequencer.queuedScene.store(1, std::memory_order_release);
+
+    // Mid-bar 0: none of the quantized actions should have fired yet!
+    buf.clear(); midi.clear(); p.processBlock(buf, midi);
+    const bool heldMidBar = (p.sequencer.getPattern(OsbBus::KICK) == kickPatBefore)
+                         && !p.sequencer.mute[OsbBus::KICK].load()
+                         && (p.apvts.getRawParameterValue(ParamId::MASTER_DRIVE)->load() < 0.20f);
+
+    // Advance past bar 1 boundary (another ~1.3 s) WITHOUT any UI timer
+    for (int i = 0; i < 230; ++i) { buf.clear(); midi.clear(); p.processBlock(buf, midi); }
+
+    const bool qSlotFired  = (p.sequencer.appliedQuickSlot[OsbBus::KICK].load() == 2);
+    const bool muteGrpOk   = p.sequencer.mute[OsbBus::KICK].load()
+                          && p.sequencer.mute[OsbBus::SNARE].load()
+                          && !p.sequencer.mute[OsbBus::BASS1].load()
+                          && !p.sequencer.mute[OsbBus::BASS2].load();
+    const float driveAfter = p.apvts.getRawParameterValue(ParamId::MASTER_DRIVE)->load();
+    const bool sceneAudioOk = (std::abs(driveAfter - 0.85f) < 0.02f);
+
+    // Dynamic Hold-to-Fill 1/32 Stutter Roll on empty Snare pattern
+    p.sequencer.mute[OsbBus::SNARE].store(false);
+    p.sequencer.setPattern(OsbBus::SNARE, 0);
+    p.sequencer.solo[OsbBus::SNARE].store(true);
+    p.sequencer.fillRollMode.store(3); // 1/32 stutter
+    p.sequencer.fillHeld.store(true);
+    p.bpmNudgePercent.store(2.0f);
+    float rollPeak = 0.0f;
+    for (int i = 0; i < 40; ++i)
+    {
+        buf.clear(); midi.clear();
+        p.processBlock(buf, midi);
+        for (int s = 0; s < 256; ++s)
+            rollPeak = std::max(rollPeak, std::abs(buf.getSample(0, s)));
+    }
+    p.sequencer.fillHeld.store(false);
+    p.bpmNudgePercent.store(0.0f);
+    const bool fillRollOk = (rollPeak > 0.05f);
+
+    const bool ok = heldMidBar && qSlotFired && muteGrpOk && sceneAudioOk && fillRollOk;
+    std::printf("%s %-22s heldMid=%d qSlot=%d muteGrp=%d sceneAudio=%.2f fillRollPeak=%.3f\n",
+                ok ? "PASS" : "FAIL", "Sprint3 DJ Live",
+                heldMidBar, qSlotFired, muteGrpOk, driveAfter, rollPeak);
+    return ok;
+}
 } // namespace
 
 int main()
@@ -132,7 +207,8 @@ int main()
     if (!testMidiInputSampleAccurate(10, MidiMap::KICK, 300, "MIDI in kick")) ++fails;
     if (!testMidiInputSampleAccurate(MidiMap::BASS1_CH, 48, 350, "MIDI in bass1")) ++fails;
     if (!testChaosSampleAccurate()) ++fails;
+    if (!testSprint3LiveDjPerformance()) ++fails;
     if (fails) { std::fprintf(stderr, "%d timing check(s) failed\n", fails); return 1; }
-    std::printf("PASS: live MIDI and Chaos timing sample-accurate\n");
+    std::printf("PASS: live MIDI, Chaos timing, and DJ Live performance verified\n");
     return 0;
 }

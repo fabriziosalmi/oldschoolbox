@@ -36,6 +36,10 @@ struct Sequencer
             l.store(16, std::memory_order_relaxed);
         for (auto& s : currentSteps)
             s.store(-1, std::memory_order_relaxed);
+        for (auto& q : queuedQuickSlot)
+            q.store(-1, std::memory_order_relaxed);
+        for (auto& a : appliedQuickSlot)
+            a.store(-1, std::memory_order_relaxed);
         static constexpr int8_t acidSeed[16] = {
             0, 0, 7, 0, 10, 7, 0, 12, 3, 0, 7, 10, 0, 5, 7, 0
         };
@@ -429,10 +433,42 @@ struct Sequencer
     std::atomic<int>     quantizeMode { 2 };
     // Bitmask of channels with a pending quantized MUTE toggle
     std::atomic<uint8_t> queuedMuteMask { 0 };
-    // Set by audio thread when a quantized scene switch/revert fires, so UI applies saved APVTS params
+    // Absolute quantized Mute Group state (e.g. NO KICK, DRUMS ONLY, ACID ONLY, ALL ON)
+    std::atomic<uint8_t> queuedMuteStateMask { 0 };
+    std::atomic<bool>    hasQueuedMuteState  { false };
+    // Per-channel quantized Quick-Jam Slot queue (-1 = none, 0..3 = pending slot)
+    std::array<std::atomic<int8_t>, NUM_CHANNELS> queuedQuickSlot {};
+    // Last quick-slot applied by the audio thread (-1 = unchanged, 0..3 = applied)
+    std::array<std::atomic<int8_t>, NUM_CHANNELS> appliedQuickSlot {};
+    // Dynamic FILL mode: 0 = 1B Smart Fill, 1 = 1/8 Roll, 2 = 1/16 Roll, 3 = 1/32 Stutter Roll
+    std::atomic<int>     fillRollMode { 0 };
+    // Momentary hold-to-fill trigger (live DJ roll while held, instant groove return on release)
+    std::atomic<bool>    fillHeld     { false };
+    // Set by audio thread when a quantized scene switch/revert fires, so UI syncs visual ghosts
     std::atomic<int>     pendingParamSceneApply { -1 };
     // Queue a Snap-Back / Panic Reload of activeScene on the next bar boundary
     std::atomic<bool>    revertQueued { false };
+    // Pulse set by TransportSync on each QNT boundary (consumed by PluginProcessor for quantized sampler pads)
+    std::atomic<bool>    qntBoundaryPulse { false };
+
+    // Queue an absolute 8-channel mute mask (bit i = 1 -> channel i muted).
+    // Applies immediately when stopped, QNT == OFF, or immediate == true.
+    void queueMuteGroup(uint8_t targetMuteMask, bool immediate = false)
+    {
+        if (immediate || !isPlaying.load(std::memory_order_relaxed)
+            || quantizeMode.load(std::memory_order_relaxed) == 0)
+        {
+            hasQueuedMuteState.store(false, std::memory_order_release);
+            queuedMuteMask.store(0, std::memory_order_release);
+            for (int ch = 0; ch < NUM_CHANNELS; ++ch)
+                mute[chIndex(ch)].store((targetMuteMask & (1u << ch)) != 0, std::memory_order_release);
+        }
+        else
+        {
+            queuedMuteStateMask.store(targetMuteMask, std::memory_order_release);
+            hasQueuedMuteState.store(true, std::memory_order_release);
+        }
+    }
 
     // ── Audio-thread write / UI-thread read ───────────────────────────────────
 

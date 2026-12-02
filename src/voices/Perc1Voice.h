@@ -99,7 +99,12 @@ public:
             return s;
         };
 
-        float sig = (evalSub() + evalSub()) * 0.5f;
+        // 2x polyphase half-band IIR decimation (replaces 2-tap boxcar for cleaner ring-mod highs)
+        const float y0 = evalSub();
+        const float y1 = evalSub();
+        const float d0 = decB.tick(y0, 0.28382934f);
+        const float d1 = decA.tick(y1, 0.07986643f);
+        float sig = 0.5f * (d0 + d1);
         outLpState += outLpAlpha * (sig - outLpState);
         float out = outLpState * 0.75f;
 
@@ -135,5 +140,11 @@ private:
     float  outLpState = 0.0f, outLpAlpha = 0.1f;
     float  dcCoeff = 0.996f, dcX1 = 0.0f, dcY1 = 0.0f;
     float  declickCoeff = 0.985f, declickTail = 0.0f, lastOut = 0.0f;
+    struct Ap1 {
+        float x1 = 0.0f, y1 = 0.0f;
+        inline float tick(float x, float c) noexcept { const float y = c * (x - y1) + x1; x1 = x; y1 = y; return y; }
+        void reset() noexcept { x1 = y1 = 0.0f; }
+    };
+    Ap1    decA {}, decB {};
     int    attackSamples = 22, attackCounter = 22;
 };

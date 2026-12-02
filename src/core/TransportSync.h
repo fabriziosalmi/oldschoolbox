@@ -6,6 +6,7 @@
 #include <cstddef>
 #include "VoiceBank.h"
 #include "PatternPresets.h"
+#include "ChannelPatternPresets.h"
 #include "Scenes.h"
 #include "VisualState.h"
 #include "AutoMode.h"
@@ -105,7 +106,10 @@ struct TransportSync
                         float                internalBpm = 120.0f,
                         double               sampleRate = 44100.0,
                         int                  numSamples = 0,
-                        EventQueue*          deferredEvents = nullptr)
+                        EventQueue*          deferredEvents = nullptr,
+                        const std::array<std::array<ChannelPatternPresets::Slot, ChannelPatternPresets::SLOTS_PER_CH>, Sequencer::NUM_CHANNELS>* quickSlotsPtr = nullptr,
+                        void (*onSceneApplied)(void*, int) = nullptr,
+                        void*                onSceneCtx = nullptr)
     {
         bool hostPlaying = false;
         double ppq = 0.0;
@@ -186,6 +190,7 @@ struct TransportSync
 
         if (qntTrigger)
         {
+            seq.qntBoundaryPulse.store(true, std::memory_order_release);
             // Quantized MUTE toggles (zero mid-kick cuts!)
             const uint8_t mMask = seq.queuedMuteMask.exchange(0, std::memory_order_acq_rel);
             if (mMask != 0)
@@ -196,6 +201,28 @@ struct TransportSync
                     {
                         const bool cur = seq.mute[idx(ch)].load(std::memory_order_relaxed);
                         seq.mute[idx(ch)].store(!cur, std::memory_order_release);
+                    }
+                }
+            }
+
+            // Quantized absolute Mute Group (e.g. NO KICK, DRUMS ONLY, ACID ONLY, ALL ON)
+            if (seq.hasQueuedMuteState.exchange(false, std::memory_order_acq_rel))
+            {
+                const uint8_t absMask = seq.queuedMuteStateMask.load(std::memory_order_acquire);
+                for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+                    seq.mute[idx(ch)].store((absMask & (1u << ch)) != 0, std::memory_order_release);
+            }
+
+            // Quantized Quick-Jam Slot switches (per-channel 1..4 pattern presets on QNT boundary)
+            if (quickSlotsPtr != nullptr)
+            {
+                for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+                {
+                    const int8_t slotIdx = seq.queuedQuickSlot[idx(ch)].exchange(-1, std::memory_order_acq_rel);
+                    if (slotIdx >= 0 && slotIdx < ChannelPatternPresets::SLOTS_PER_CH)
+                    {
+                        ChannelPatternPresets::apply((*quickSlotsPtr)[idx(ch)][static_cast<size_t>(slotIdx)], seq, ch);
+                        seq.appliedQuickSlot[idx(ch)].store(slotIdx, std::memory_order_release);
                     }
                 }
             }
@@ -211,6 +238,8 @@ struct TransportSync
                 Scenes::apply(scenesArr[qs], seq);
                 seq.activeScene.store(qs, std::memory_order_release);
                 seq.queuedScene.store(-1, std::memory_order_release);
+                if (onSceneApplied != nullptr)
+                    onSceneApplied(onSceneCtx, qs);
                 seq.pendingParamSceneApply.store(qs, std::memory_order_release);
             }
         }
@@ -228,8 +257,20 @@ struct TransportSync
 
             if (inFillBar)
             {
+                // Dynamic 4-variant 1-bar fill that respects muted channels
+                static constexpr uint64_t kFillSnare[4] = { 0xFF55u, 0xF5F0u, 0xFFFFu, 0xD5AAu };
+                static constexpr uint64_t kFillKick[4]  = { 0x0011u, 0x1011u, 0x0001u, 0x0111u };
+                static constexpr uint64_t kFillPerc[4]  = { 0xAAA0u, 0xF0F0u, 0x5555u, 0xCC0Cu };
+                const int variant = static_cast<int>(currentBar & 3);
                 for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
-                    seq.setPattern(ch, PatternPresets::PATTERNS[3][ch]);
+                {
+                    if (seq.mute[idx(ch)].load(std::memory_order_relaxed))
+                        continue;
+                    if (ch == OsbBus::KICK)       seq.setPattern(ch, kFillKick[variant]);
+                    else if (ch == OsbBus::SNARE) seq.setPattern(ch, kFillSnare[variant]);
+                    else if (ch == OsbBus::PERC1) seq.setPattern(ch, kFillPerc[variant]);
+                    else                          seq.setPattern(ch, PatternPresets::PATTERNS[3][ch]);
+                }
             }
             else if (postFillBar)
             {
@@ -299,11 +340,17 @@ struct TransportSync
                     deferredEvents->push({ sampleOffset, 0, ScheduledEvent::Type::ChaosStep,
                                            0.0f, static_cast<int>(G & 15), false, false });
 
-                const bool on = seq.getStep(ch, localStep);
+                const bool fillHoldActive = seq.fillHeld.load(std::memory_order_relaxed);
+                const int  rollMode       = seq.fillRollMode.load(std::memory_order_relaxed);
+                const bool isRollCh       = (ch == OsbBus::SNARE || ch == OsbBus::PERC1)
+                                            && !seq.mute[idx(ch)].load(std::memory_order_relaxed);
+                const bool rollOverride   = fillHoldActive && isRollCh
+                                            && ((rollMode == 1) ? ((localStep & 1) == 0) : true);
+                const bool on = rollOverride || seq.getStep(ch, localStep);
                 if (on)
                 {
                     // ── Probability gate ──
-                    const uint8_t prob = seq.getProbability(ch, localStep);
+                    const uint8_t prob = rollOverride ? 100 : seq.getProbability(ch, localStep);
                     bool fire = (prob >= 100);
                     if (!fire)
                     {
@@ -313,7 +360,9 @@ struct TransportSync
 
                     if (fire)
                     {
-                        float vel = seq.getVelocity(ch, localStep) / 127.0f;
+                        float vel = rollOverride
+                            ? (0.45f + 0.52f * (static_cast<float>(localStep & 15) / 15.0f))
+                            : (seq.getVelocity(ch, localStep) / 127.0f);
 
                         // ── Humanise: ±15% velocity ──
                         if (seq.humanize[idx(ch)].load(std::memory_order_relaxed))
@@ -344,7 +393,17 @@ struct TransportSync
                         else
                         {
                             if (deferredEvents != nullptr)
+                            {
                                 deferredEvents->push({ sampleOffset, ch, ScheduledEvent::Type::DrumTrigger, vel, 0, false, false });
+                                // 1/32 Stutter Roll: inject a half-step subdivision hit inside the buffer
+                                if (rollOverride && rollMode == 3 && ppqPerSample > 0.0)
+                                {
+                                    const int halfStepSamples = static_cast<int>(std::llround(0.125 / ppqPerSample));
+                                    const int subOff = sampleOffset + halfStepSamples;
+                                    if (subOff < numSamples)
+                                        deferredEvents->push({ subOff, ch, ScheduledEvent::Type::DrumTrigger, std::min(1.0f, vel * 0.92f), 0, false, false });
+                                }
+                            }
                             else
                                 voices.trigger(ch, vel);
                             midiNote = midiNoteForDrum(ch);

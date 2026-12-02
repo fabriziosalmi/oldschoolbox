@@ -31,8 +31,11 @@ public:
         // 1.8 ms retrigger de-click
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
         declickTail = lastOut = 0.0f;
-        // Pitch sweep coefficient (5ms — snappy)
+        // Pitch sweep coefficient (5ms — snappy) + fixed transient envelope rates
         pitchSweepCoeff = static_cast<float>(std::exp(-1.0 / (0.005 * sr)));
+        snapEnvCoeff    = static_cast<float>(std::exp(-1.0 / (0.014 * sr)));
+        bodyPunchCoeff  = static_cast<float>(std::exp(-1.0 / (0.006 * sr)));
+        noiseFastCoeff  = static_cast<float>(std::exp(-1.0 / (0.010 * sr)));
     }
 
     void setParams(const Params& p) { params = p; }
@@ -48,7 +51,7 @@ public:
         phase1 = phase2 = 0.0;
         // Deterministic per-hit seed rotation to prevent machine-gunning on fast rolls
         noiseGen.reset(99991u ^ (++hitCounter * 2654435761u));
-        noiseHpState = noiseLpState = 0.0f;
+        noiseHpState = noiseHpState2 = noiseLpState = 0.0f;
         outLpState = 0.0f;
         dcX1 = dcY1 = 0.0f;
         pitchSweepEnv = 1.0f;
@@ -60,12 +63,6 @@ public:
             bodyEnvCoeff  = static_cast<float>(std::exp(-18.0 / durationSamples));
             noiseEnvCoeff = static_cast<float>(std::exp(-14.0 / durationSamples));
         }
-        // Layered transient stages (time-based, independent of decay): a fast
-        // body "thwack", a fast noise "crack", and a 14 ms snap crack that sit
-        // on top of the slower body / wire-buzz tails.
-        snapEnvCoeff   = static_cast<float>(std::exp(-1.0 / (0.014 * sampleRate)));
-        bodyPunchCoeff = static_cast<float>(std::exp(-1.0 / (0.006 * sampleRate)));
-        noiseFastCoeff = static_cast<float>(std::exp(-1.0 / (0.010 * sampleRate)));
         bodyEnvState = noiseEnvState = snapEnvState = 1.0f;
         bodyPunchEnv = noiseFastEnv = 1.0f;
     }
@@ -98,11 +95,13 @@ public:
                      * bodyEnvState * (1.0f - params.noise * 0.5f);
         body *= 1.0f + bodyPunchEnv * (0.25f + 0.65f * params.snap) * (0.55f + 0.45f * vel);   // snap- + velocity-driven attack thwack
 
-        // Band-passed noise (HP@2kHz + LP@10kHz — realistic snare wires)
+        // 2-pole (12 dB/oct) HP@2kHz + LP@10kHz band-passed noise (tighter, cleaner snare wires)
         float raw = noiseGen.tick();
-        noiseHpState += noiseHpAlpha * (raw - noiseHpState);
-        float hp = raw - noiseHpState;
-        noiseLpState += noiseLpAlpha * (hp - noiseLpState);
+        noiseHpState  += noiseHpAlpha * (raw - noiseHpState);
+        const float hp1 = raw - noiseHpState;
+        noiseHpState2 += noiseHpAlpha * (hp1 - noiseHpState2);
+        const float hp = hp1 - noiseHpState2;
+        noiseLpState  += noiseLpAlpha * (hp - noiseLpState);
         // Two-stage noise: fast "crack" burst (velocity-driven) over the slower
         // wire-buzz tail.
         float n = noiseLpState * params.noise * (noiseEnvState + noiseFastEnv * 0.7f * (0.55f + 0.45f * vel));
@@ -152,7 +151,7 @@ private:
     float    bodyPunchEnv = 0.0f, bodyPunchCoeff = 0.99f;   // fast attack thwack
     float    noiseFastEnv = 0.0f, noiseFastCoeff = 0.99f;   // fast noise crack
     float    pitchSweepEnv = 1.0f, pitchSweepCoeff = 0.999f;
-    float    noiseHpState = 0.0f, noiseHpAlpha = 0.1f;
+    float    noiseHpState = 0.0f, noiseHpState2 = 0.0f, noiseHpAlpha = 0.1f;
     float    noiseLpState = 0.0f, noiseLpAlpha = 0.1f;
     float    outLpState = 0.0f, outLpAlpha = 0.1f;
     float    dcCoeff = 0.997f, dcX1 = 0.0f, dcY1 = 0.0f;

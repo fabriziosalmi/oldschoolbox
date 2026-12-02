@@ -26,6 +26,8 @@ public:
         noiseLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 16000.0 / sr));
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
         declickTail = lastOut = 0.0f;
+        cachedTone = -1.0f;
+        cachedDynHpAlpha = hpAlpha;
     }
 
     void setParams(const Params& p) { params = p; }
@@ -102,11 +104,15 @@ public:
         noiseLpState += noiseLpAlpha * (hp - noiseLpState);
         float n = noiseLpState * (1.0f - params.body * 0.4f) * envState * (0.60f + 0.40f * vel);
 
-        // Mix through 2-pole (12 dB/oct) tone-tracked HP
-        const float dynHpAlpha = 1.0f - static_cast<float>(
-            std::exp(-Dsp::TWO_PI * (2600.0 + params.tone * 4400.0) / sampleRate));
+        // Mix through 2-pole (12 dB/oct) tone-tracked HP (memoized to avoid per-sample std::exp)
+        if (std::abs(params.tone - cachedTone) > 1.0e-6f)
+        {
+            cachedTone = params.tone;
+            cachedDynHpAlpha = 1.0f - static_cast<float>(
+                std::exp(-Dsp::TWO_PI * (2600.0 + params.tone * 4400.0) / sampleRate));
+        }
         float mix = metallic + n;
-        hpState += dynHpAlpha * (mix - hpState);
+        hpState += cachedDynHpAlpha * (mix - hpState);
         float hp1 = mix - hpState;
         hpState2 += hpAlpha * (hp1 - hpState2);
         float out = (hp1 - hpState2) * 0.78f;
@@ -134,6 +140,7 @@ private:
     float    phases[6] = {};          // normalised [0,1) for polyBLEP
     float    vel = 1.0f;
     float    hpState = 0.0f, hpState2 = 0.0f, hpAlpha = 0.5f;
+    float    cachedTone = -1.0f, cachedDynHpAlpha = 0.5f;
     float    noiseHpState = 0.0f, noiseHpAlpha = 0.1f;
     float    noiseLpState = 0.0f, noiseLpAlpha = 0.1f;
     float    envCoeff = 0.999f, envState = 1.0f;

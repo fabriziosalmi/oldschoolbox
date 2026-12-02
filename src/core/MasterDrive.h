@@ -3,15 +3,19 @@
 #include <cmath>
 #include "../voices/DspConstants.h"
 
-// Stereo Master Drive — "Mackie 1202 Redline" emulation (2× oversampled).
-// Asymmetric analog console soft-clipper + parallel bite + DC blocker + -0.3 dBFS safety clip.
+// Stereo Master Drive — "Mackie 1202 Redline" emulation (2× polyphase half-band IIR oversampled).
+// Asymmetric analog console soft-clipper + parallel bite + DC blocker.
+//
+// Uses a 4-coefficient polyphase allpass half-band filter pair (HIIR-style 8th-order elliptic
+// equivalent: >60 dB stopband attenuation, flat passband <0.01 dB up to ~0.43 Fs) for both
+// 1->2 upsampling and 2->1 downsampling, eliminating boxcar HF droop and heavy-drive aliasing.
 class MasterDrive
 {
 public:
     void prepare(double sr)
     {
         sampleRate = sr;
-        dcAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 14.0 / sampleRate));
+        dcAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 14.0 / std::max(8000.0, sampleRate)));
         reset();
     }
 
@@ -19,25 +23,74 @@ public:
     {
         dcPrevL = dcPrevR = 0.0f;
         dcOutL = dcOutR = 0.0f;
-        prevInL = prevInR = 0.0f;
+        upL = {};
+        upR = {};
+        dnL = {};
+        dnR = {};
+        wasActive = false;
     }
 
     void process(float& L, float& R, float amount)
     {
+        if (!std::isfinite(L)) L = 0.0f;
+        if (!std::isfinite(R)) R = 0.0f;
         amount = std::clamp(amount, 0.0f, 1.0f);
         if (amount < 0.001f)
         {
-            prevInL = L;
-            prevInR = R;
+            if (wasActive)
+                reset();
             return;
         }
+        wasActive = true;
 
-        L = processOversampled(L, prevInL, dcPrevL, dcOutL, amount);
-        R = processOversampled(R, prevInR, dcPrevR, dcOutR, amount);
+        L = processOversampled(L, upL, dnL, dcPrevL, dcOutL, amount);
+        R = processOversampled(R, upR, dnR, dcPrevR, dcOutR, amount);
     }
 
 private:
-    static float saturateMackie(float x, float amount)
+    // 2-branch, 4-coefficient polyphase half-band IIR allpass coefficients
+    // (Laurent de Soras HIIR / Krukowski design for 2× oversampling).
+    static constexpr float kA0 = 0.07986642623635751f;
+    static constexpr float kA1 = 0.5453536510711322f;
+    static constexpr float kB0 = 0.28382934487410993f;
+    static constexpr float kB1 = 0.8344118914807379f;
+
+    struct ApSection
+    {
+        float x1 = 0.0f;
+        float y1 = 0.0f;
+
+        inline float tick(float x, float c) noexcept
+        {
+            const float y = c * (x - y1) + x1;
+            x1 = x;
+            y1 = y;
+            return y;
+        }
+    };
+
+    struct HalfBandState
+    {
+        ApSection a0 {}, a1 {};
+        ApSection b0 {}, b1 {};
+
+        inline void upsample(float x, float& u0, float& u1) noexcept
+        {
+            u0 = a1.tick(a0.tick(x, kA0), kA1);
+            u1 = b1.tick(b0.tick(x, kB0), kB1);
+        }
+
+        inline float downsample(float y0, float y1) noexcept
+        {
+            // Cross-pair branches (y0 -> B, y1 -> A) so both paths share identical total
+            // phase delay (A + B) across the passband and cancel out-of-phase above Nyquist.
+            const float d0 = b1.tick(b0.tick(y0, kB0), kB1);
+            const float d1 = a1.tick(a0.tick(y1, kA0), kA1);
+            return 0.5f * (d0 + d1);
+        }
+    };
+
+    static float saturateMackie(float x, float amount) noexcept
     {
         const float driveGain = 1.0f + amount * 7.5f;
         const float wet = 0.20f + amount * 0.68f;
@@ -54,19 +107,19 @@ private:
         return y;
     }
 
-    float processOversampled(float x, float& prevIn, float& dcPrev, float& dcOut, float amount)
+    float processOversampled(float x, HalfBandState& up, HalfBandState& dn,
+                             float& dcPrev, float& dcOut, float amount) noexcept
     {
-        // 2× oversampled saturation: process midpoint + current sample and average (2-tap half-band)
-        const float mid = 0.5f * (prevIn + x);
-        prevIn = x;
-        const float y0 = saturateMackie(mid, amount);
-        const float y1 = saturateMackie(x, amount);
-        float y = 0.5f * (y0 + y1);
+        float u0 = 0.0f, u1 = 0.0f;
+        up.upsample(x, u0, u1);
+
+        const float y0 = saturateMackie(u0, amount);
+        const float y1 = saturateMackie(u1, amount);
+        const float y  = dn.downsample(y0, y1);
 
         // Post-saturation DC blocker (~14 Hz)
-        const float in = y;
-        dcOut = (in - dcPrev) + dcAlpha * dcOut;
-        dcPrev = in;
+        dcOut = (y - dcPrev) + dcAlpha * dcOut;
+        dcPrev = y;
         return dcOut;
     }
 
@@ -74,5 +127,7 @@ private:
     float dcAlpha = 0.998f;
     float dcPrevL = 0.0f, dcPrevR = 0.0f;
     float dcOutL = 0.0f, dcOutR = 0.0f;
-    float prevInL = 0.0f, prevInR = 0.0f;
+    HalfBandState upL {}, upR {};
+    HalfBandState dnL {}, dnR {};
+    bool wasActive = false;
 };

@@ -28,6 +28,8 @@ public:
         dcX1 = dcY1 = 0.0f;
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
         declickTail = lastOut = 0.0f;
+        attackCoeff = static_cast<float>(std::exp(-1.0 / (0.008 * sr)));
+        clickCoeff  = static_cast<float>(std::exp(-1.0 / (0.005 * sr)));
     }
 
     void setParams(const Params& p) { params = p; }
@@ -52,12 +54,9 @@ public:
         // Dual-stage amp envelope: a fast attack punch layered over the slower
         // resonant body tail (shaped attack→body, not a single exponential).
         bodyEnvCoeff = static_cast<float>(std::exp(-1.0 / (params.decay * 0.8 * sampleRate)));
-        bodyEnv = 1.0f;
-        attackCoeff = static_cast<float>(std::exp(-1.0 / (0.008 * sampleRate)));
-        attackEnv = 1.0f;
-
+        bodyEnv    = 1.0f;
+        attackEnv  = 1.0f;
         clickEnv   = 1.0f;
-        clickCoeff = static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate)));
     }
 
     bool isActive() const { return samplesRemaining > 0; }
