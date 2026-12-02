@@ -173,6 +173,103 @@ bool runCase(const Case& c)
                 ok ? "PASS" : "FAIL", c.name, t0, maxRef, maxRes, maxStep, maxRefStep, ratio, onset, preResidual, kMaxRatio, kMaxOnsetRatio);
     return ok;
 }
+
+bool testDelayNoDubLatch()
+{
+    auto runDelay = [](bool pulseDubThrow) -> double {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        setupKickOnly(p, 0.5f);
+        p.sequencer.mute[OsbBus::KICK].store(true);
+        for (int s = 0; s < 4; ++s) p.sequencer.setStep(OsbBus::SNARE, s, true);
+        setParam(p, ParamId::vol(OsbBus::SNARE), 1.0f);
+        setParam(p, ParamId::DELAY_MIX,  0.30f);
+        setParam(p, ParamId::DELAY_FB,   0.15f);
+        setParam(p, ParamId::DELAY_TIME, 0.15f);
+        setParam(p, ParamId::MASTER_DRIVE, 0.0f);
+
+        const int totalBlocks = static_cast<int>((1.2 * kSr) / kBlock);
+        const int muteBlock   = static_cast<int>((0.35 * kSr) / kBlock);
+        const int tailStart   = static_cast<int>((0.70 * kSr) / kBlock);
+        const int tailEnd     = static_cast<int>((1.10 * kSr) / kBlock);
+
+        juce::AudioBuffer<float> buf(2, kBlock);
+        juce::MidiBuffer midi;
+        double tailSq = 0.0;
+        int tailCount = 0;
+
+        for (int b = 0; b < totalBlocks; ++b)
+        {
+            if (pulseDubThrow)
+                p.dubThrowHeld.store(b < muteBlock);
+            if (b == muteBlock)
+                p.sequencer.mute[OsbBus::SNARE].store(true);
+
+            buf.clear();
+            midi.clear();
+            p.processBlock(buf, midi);
+
+            if (b >= tailStart && b < tailEnd)
+            {
+                for (int i = 0; i < kBlock; ++i)
+                {
+                    const double s = 0.5 * (buf.getSample(0, i) + buf.getSample(1, i));
+                    tailSq += s * s;
+                    ++tailCount;
+                }
+            }
+        }
+        return std::sqrt(tailSq / std::max(1, tailCount));
+    };
+
+    const double normTailRms = runDelay(false);
+    const double dubTailRms  = runDelay(true);
+    const bool ok = (normTailRms < 0.0005) && (dubTailRms > 0.002) && (dubTailRms > normTailRms * 20.0);
+    std::printf("%s %-22s normTailRms=%.5f  dubTailRms=%.5f\n",
+                ok ? "PASS" : "FAIL", "delay no-dub-latch", normTailRms, dubTailRms);
+    return ok;
+}
+
+bool testXyTargetPreservesMasterDrive()
+{
+    auto renderWithTarget = [](int target) -> std::vector<float> {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        setupKickOnly(p, 0.5f);
+        setParam(p, ParamId::MASTER_DRIVE, 0.90f);
+        p.chaosillator.target.store(target);
+        p.chaosillator.engaged.store(false);
+
+        const int blocks = static_cast<int>((0.6 * kSr) / kBlock);
+        std::vector<float> out;
+        out.reserve(static_cast<size_t>(blocks * kBlock));
+        juce::AudioBuffer<float> buf(2, kBlock);
+        juce::MidiBuffer midi;
+        for (int b = 0; b < blocks; ++b)
+        {
+            buf.clear();
+            midi.clear();
+            p.processBlock(buf, midi);
+            for (int i = 0; i < kBlock; ++i)
+                out.push_back(0.5f * (buf.getSample(0, i) + buf.getSample(1, i)));
+        }
+        return out;
+    };
+
+    const auto ref  = renderWithTarget(Chaosillator::TargetMaster);
+    const auto kick = renderWithTarget(Chaosillator::TargetKick);
+    float maxDiff = 0.0f;
+    float refPeak = 0.0f;
+    for (size_t i = 0; i < std::min(ref.size(), kick.size()); ++i)
+    {
+        maxDiff = std::max(maxDiff, std::abs(ref[i] - kick[i]));
+        refPeak = std::max(refPeak, std::abs(ref[i]));
+    }
+    const bool ok = (refPeak > 0.1f) && (maxDiff < 1.0e-4f);
+    std::printf("%s %-22s refPeak=%.4f  maxDiff=%.6f\n",
+                ok ? "PASS" : "FAIL", "xy target master-drive", refPeak, maxDiff);
+    return ok;
+}
 } // namespace
 
 int main()
@@ -206,7 +303,9 @@ int main()
     int failures = 0;
     for (const auto& c : cases)
         if (!runCase(c)) ++failures;
-    if (failures) { std::fprintf(stderr, "%d toggle(s) click\n", failures); return 1; }
-    std::printf("PASS: all toggles click-free\n");
+    if (!testDelayNoDubLatch()) ++failures;
+    if (!testXyTargetPreservesMasterDrive()) ++failures;
+    if (failures) { std::fprintf(stderr, "%d probe check(s) failed\n", failures); return 1; }
+    std::printf("PASS: all toggles click-free and DSP routing checks passed\n");
     return 0;
 }

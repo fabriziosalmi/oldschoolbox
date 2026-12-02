@@ -194,7 +194,8 @@ private:
         int size = 1;
         float smoothedDelay = 0.0f;   // 55 ms tape-style smoothed delay time in samples
         float throwSendEnv  = 0.0f;   // 5 ms clickless Dub Throw input send gate
-        float tailEnergy    = 0.0f;   // keeps Dub Throw wet tail audible after button release
+        float tailEnergy    = 0.0f;   // tracks current delay line peak to keep tails audible
+        bool  throwTailActive = false; // true only while a DUB THROW tail is still decaying
     };
     DelayState delay {};
 

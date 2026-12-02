@@ -152,6 +152,9 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     delay.bufR.assign(static_cast<size_t>(delay.size), 0.0f);
     delay.writePos = 0;
     delay.smoothedDelay = 0.0f;
+    delay.throwSendEnv = 0.0f;
+    delay.tailEnergy = 0.0f;
+    delay.throwTailActive = false;
 }
 
 void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
@@ -469,16 +472,6 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         }
     }
 
-    // ── Master Drive ("Mackie 1202 Redline" 2× oversampled, smoothed #26/#28) ──
-    if (driveAmt > 0.001f || smDrive > 0.001f)
-    {
-        for (int i = 0; i < blockSize; ++i)
-        {
-            smDrive += paramSmoothAlpha * (driveAmt - smDrive);
-            masterDrive.process(mainL[offset + i], mainR[offset + i], smDrive);
-        }
-    }
-
     // ── Kick-driven wet ducking envelope for Master Delay, Reverb & Chaos Bus (#15/#27) ──
     float fxDuckBuf[STACK_MAX];
     for (int i = 0; i < blockSize; ++i)
@@ -531,14 +524,29 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         }
     }
 
+    // ── Master Drive ("Mackie 1202 Redline" 2× oversampled, smoothed #26/#28) ──
+    // Runs after non-master Chaosillator recombination so switching XY target never
+    // causes voices to bypass Master Drive.
+    if (driveAmt > 0.001f || smDrive > 0.001f)
+    {
+        for (int i = 0; i < blockSize; ++i)
+        {
+            smDrive += paramSmoothAlpha * (driveAmt - smDrive);
+            masterDrive.process(mainL[offset + i], mainR[offset + i], smDrive);
+        }
+    }
+
     // ── Spiral FX (Jet Flanger + 3/16 Gated Decaying Dub Delay + Distortion for Percs & Samples) ──
     spiralFx.process(spiralInL, spiralInR, mainL + offset, mainR + offset, fxDuckBuf,
                      blockSize, activeBpm, chunkPpq, spiralDrive);
 
     // ── Master Delay (4-pt Hermite Cubic tape delay + authentic Dub Throw send gate + 300 Hz HPF) ──
     const bool  throwActive   = dubThrowUi || autoDubThrow;
+    if (throwActive)
+        delay.throwTailActive = true;
+    const bool  dubTailBoost  = throwActive || delay.throwTailActive;
     const float baseDelayFb   = tightMode ? (delayFb * 0.75f) : delayFb;
-    const bool  delayNeeded   = throwActive || delayMix > 0.001f || smDelayMix > 0.001f
+    const bool  delayNeeded   = dubTailBoost || delayMix > 0.001f || smDelayMix > 0.001f
                              || delay.throwSendEnv > 0.001f || delay.tailEnergy > 0.0015f;
     if (delayNeeded)
     {
@@ -546,8 +554,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         const float targetDelay = static_cast<float>(delaySamples);
         const float smoothCoeff = delaySmoothCoeff;
         const float throwAlpha  = delayThrowAlpha;
-        const float effDelayFb  = (throwActive || dl.tailEnergy > 0.0015f) ? std::max(baseDelayFb, 0.78f) : baseDelayFb;
-        const float targetWet   = (throwActive || dl.tailEnergy > 0.0015f) ? std::max(delayMix, 0.58f) : delayMix;
+        const float effDelayFb  = dubTailBoost ? std::max(baseDelayFb, 0.78f) : baseDelayFb;
+        const float targetWet   = dubTailBoost ? std::max(delayMix, 0.58f) : delayMix;
 
         auto readHermite = [](const std::vector<float>& buf, int wPos, int sz, float del) -> float {
             const int di = static_cast<int>(del);
@@ -610,6 +618,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             if (++dl.writePos >= dl.size) dl.writePos = 0;
         }
         dl.tailEnergy = blockTailPeak;
+        if (!throwActive && dl.tailEnergy <= 0.0015f)
+            dl.throwTailActive = false;
     }
 
     // ── Master Reverb (Freeverb plate, wet HPF @ 250 Hz + kick ducked #27/#28) ──

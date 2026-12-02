@@ -1317,11 +1317,11 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
                 const auto kb = k->getBounds();
                 const auto lblR = juce::Rectangle<int>(kb.getX() - 8, kb.getBottom() + 4, kb.getWidth() + 16, 14);
                 if (k->isShowingValue())
-                    SpaceArt::drawValueWithUnit(g, k->getCompactValueText(), lblR, 9.2f, juce::Colours::white);
+                    SpaceArt::drawValueWithUnit(g, k->getCompactValueText(), lblR, 9.2f, SpaceColours::txtBright());
                 else
                 {
                     g.setFont(SpaceArt::silkFont(9.0f, true));
-                    g.setColour(SpaceColours::textMid);
+                    g.setColour(SpaceColours::txtMid());
                     g.drawText(lbl, lblR, juce::Justification::centred);
                 }
             };
@@ -1336,11 +1336,11 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
             const auto lCol = SpaceColours::themed(SpaceColours::neonPurple);
             g.setColour(SpaceColours::recessBg());
             g.fillRoundedRectangle(lr, 4.0f);
-            g.setColour(lOn ? lCol.withAlpha(0.55f) : SpaceColours::sectionLine.withAlpha(0.55f));
+            g.setColour(lOn ? lCol.withAlpha(0.55f) : th.sectionLine.withAlpha(0.55f));
             g.drawRoundedRectangle(lr, 4.0f, 0.9f);
 
             g.setFont(SpaceArt::silkFont(7.2f, true));
-            g.setColour(lOn ? lCol : SpaceColours::textDim);
+            g.setColour(lOn ? lCol : SpaceColours::txtDim());
             g.drawText(juce::String("LFO // ") + BeatLfoBank::targetName(ch, lc.targetIdx.load(std::memory_order_relaxed)),
                        static_cast<int>(lr.getX() + 6), static_cast<int>(lr.getY() + 4), static_cast<int>(lr.getWidth() - 12), 13, juce::Justification::centredLeft);
 
@@ -1351,10 +1351,10 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
             g.fillRoundedRectangle(midR.getX(), midR.getY(), halfW, midR.getHeight(), 3.0f);
             g.fillRoundedRectangle(midR.getX() + halfW + 4.0f, midR.getY(), halfW, midR.getHeight(), 3.0f);
             g.setFont(SpaceArt::monoFont(8.5f, true));
-            g.setColour(lOn ? SpaceColours::neonCyan : SpaceColours::textMid);
+            g.setColour(lOn ? SpaceColours::themed(SpaceColours::neonCyan) : SpaceColours::txtMid());
             g.drawText(BeatLfoBank::rateName(lc.rateIdx.load(std::memory_order_relaxed)),
                        static_cast<int>(midR.getX()), static_cast<int>(midR.getY()), static_cast<int>(halfW), static_cast<int>(midR.getHeight()), juce::Justification::centred);
-            g.setColour(lOn ? SpaceColours::neonYellow : SpaceColours::textMid);
+            g.setColour(lOn ? SpaceColours::themed(SpaceColours::neonYellow) : SpaceColours::txtMid());
             g.drawText(BeatLfoBank::waveName(lc.waveIdx.load(std::memory_order_relaxed)),
                        static_cast<int>(midR.getX() + halfW + 4.0f), static_cast<int>(midR.getY()), static_cast<int>(halfW), static_cast<int>(midR.getHeight()), juce::Justification::centred);
 
@@ -1363,10 +1363,10 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
             const float dep = lc.depth.load(std::memory_order_relaxed);
             g.setColour(SpaceColours::recessBg());
             g.fillRoundedRectangle(depR, 3.0f);
-            g.setColour((lOn ? lCol : SpaceColours::textDim).withAlpha(lOn ? 0.50f : 0.22f));
+            g.setColour((lOn ? lCol : SpaceColours::txtDim()).withAlpha(lOn ? 0.50f : 0.22f));
             g.fillRoundedRectangle(depR.getX() + 2.0f, depR.getY() + 2.0f, (dep / 0.50f) * (depR.getWidth() - 4.0f), depR.getHeight() - 4.0f, 2.0f);
             g.setFont(SpaceArt::monoFont(7.8f, true));
-            g.setColour(SpaceColours::textBright);
+            g.setColour(SpaceColours::txtBright());
             g.drawText("DEPTH " + juce::String(static_cast<int>(std::round(dep * 100.0f))) + "%", depR.toNearestInt(), juce::Justification::centred);
         }
 
@@ -1634,7 +1634,9 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
             const float env = apvtsRef.getRawParameterValue(isB2 ? ParamId::BASS2_ENVMOD : ParamId::BASS1_ENVMOD)->load();
             const auto curveCol = SpaceColours::channelColor(isB2 ? 7 : 6);
             juce::Path p;
-            const float cutX = 0.14f + std::clamp(cut, 0.0f, 1.0f) * 0.72f;
+            const float cutHz   = std::clamp(cut, 20.0f, 20000.0f);
+            const float cutNorm = std::log(cutHz / 20.0f) / std::log(1000.0f); // 20..20000 Hz -> 0..1
+            const float cutX    = 0.14f + cutNorm * 0.72f;
             for (int i = 0; i <= 48; ++i)
             {
                 const float x = static_cast<float>(i) / 48.0f;
