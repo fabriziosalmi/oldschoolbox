@@ -129,14 +129,14 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     // Cohesive warm master-bus accent (eliminates bottom-rack rainbow clutter!)
     const auto masterGold = SpaceColours::neonYellow;
-    makeMK(0, ParamId::MASTER_DRIVE, "SAT",  masterGold);
-    makeMK(1, ParamId::REVERB_SIZE,  "SIZE", masterGold);
-    makeMK(2, ParamId::REVERB_MIX,   "VERB", masterGold);
-    makeMK(3, ParamId::COMP_AMOUNT,  "GLUE", masterGold);
-    makeMK(4, ParamId::DELAY_TIME,   "TIME", masterGold);
-    makeMK(5, ParamId::DELAY_FB,     "FDBK", masterGold);
-    makeMK(6, ParamId::DELAY_MIX,    "MIX",  masterGold);
-    makeMK(7, ParamId::DJ_FILTER,    "ISOL", masterGold);
+    makeMK(0, ParamId::MASTER_DRIVE, "DRIVE", masterGold);
+    makeMK(1, ParamId::REVERB_SIZE,  "SIZE",  masterGold);
+    makeMK(2, ParamId::REVERB_MIX,   "VERB",  masterGold);
+    makeMK(3, ParamId::COMP_AMOUNT,  "GLUE",  masterGold);
+    makeMK(4, ParamId::DELAY_TIME,   "TIME",  masterGold);
+    makeMK(5, ParamId::DELAY_FB,     "FDBK",  masterGold);
+    makeMK(6, ParamId::DELAY_MIX,    "MIX",   masterGold);
+    makeMK(7, ParamId::DJ_FILTER,    "WASH",  masterGold);
     if (masterKnobs[7].knob) masterKnobs[7].knob->setBipolar(true);
 
     // Master Output Volume Fader (SSL vertical fader right next to OUT L/R meter!)
@@ -176,16 +176,16 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         addAndMakeVisible(btn);
     };
 
-    chaosEnableButton.setButtonText("SAMPLER");
-    chaosEnableButton.setTooltip("Sampler A ON/OFF (C)");
+    chaosEnableButton.setButtonText("AUTO");
+    chaosEnableButton.setTooltip("Sampler A Auto-Generator ON/OFF (C) — Pads 1-4 always active");
     chaosEnableButton.setClickingTogglesState(true);
     chaosEnableAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         p.apvts, ParamId::CHAOS_ENABLE, chaosEnableButton);
     addAndMakeVisible(chaosEnableButton);
     wireSamplerOpen(chaosOpenButton, 0, "Edit SAMPLER A in PRO HUD (Click) | Compact HUD (Shift+Click)");
 
-    chaosBEnableButton.setButtonText("SAMPLER");
-    chaosBEnableButton.setTooltip("Sampler B ON/OFF");
+    chaosBEnableButton.setButtonText("AUTO");
+    chaosBEnableButton.setTooltip("Sampler B Auto-Generator ON/OFF — Pads 1-4 always active");
     chaosBEnableButton.setClickingTogglesState(true);
     chaosBEnableAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         p.apvts, ParamId::CHAOS_B_ENABLE, chaosBEnableButton);
@@ -216,20 +216,20 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     addAndMakeVisible(masterFlipButton);
 
     chaosTrigButton.setButtonText("TRIG");
-    chaosTrigButton.setTooltip("Audition / manually trigger active Sampler one-shot now");
+    chaosTrigButton.setTooltip("Audition / trigger the currently selected Pad (P1-P4)");
     chaosTrigButton.onClick = [this] {
-        activeSamplerBus().requestManualTrigger();
+        auto& bus = activeSamplerBus();
+        const int selPad = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
+        bus.triggerPad(selPad);
     };
     addAndMakeVisible(chaosTrigButton);
 
-    chaosLoopButton.setButtonText("LOOP");
-    chaosLoopButton.setTooltip("Beat-Synced Auto-Loop: OFF / 1/4 / 1/2 / 1B / 2B");
+    chaosLoopButton.setButtonText("STOP ALL");
+    chaosLoopButton.setTooltip("Stop all 4 playing/looping pads on the active Sampler deck immediately");
     chaosLoopButton.onClick = [this] {
-        auto& bus = activeSamplerBus();
-        const int next = (bus.loopMode.load(std::memory_order_relaxed) + 1) % 5;
-        bus.loopMode.store(next, std::memory_order_relaxed);
-        chaosLoopButton.setButtonText(ChaosSampleBus::loopModeName(next));
-        chaosLoopButton.setToggleState(next > 0, juce::dontSendNotification);
+        activeSamplerBus().stopAllPads();
+        stepGrid.repaint();
+        repaint();
     };
     addAndMakeVisible(chaosLoopButton);
 
@@ -248,17 +248,16 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     };
     addAndMakeVisible(chaosStutButton);
 
-    chaosBankButton.setTooltip("Cycle built-in Tekno DNA bank (8 sounds + Custom WAV)");
+    chaosBankButton.setTooltip("Cycle sample for the selected Pad (8 Tekno DNA sounds + Custom WAV)");
     chaosBankButton.onClick = [this] {
         auto& bus = activeSamplerBus();
-        const char* bankId = activeSamplerBankId();
-        auto* param = processorRef.apvts.getRawParameterValue(bankId);
-        const int maxB = bus.hasCustomSample() ? 8 : 7;
-        const int next = (static_cast<int>(param->load()) + 1) % (maxB + 1);
-        processorRef.apvts.getParameter(bankId)
-            ->setValueNotifyingHost(static_cast<float>(next) / 8.0f);
-        bus.syncPreviewBank(next);
+        const int selPad = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
+        const auto& pad = bus.pads[static_cast<size_t>(selPad)];
+        const int maxB = pad.hasCustom.load(std::memory_order_acquire) ? ChaosSampleBus::CUSTOM_BANK_IDX : (ChaosSampleBus::NUM_FACTORY_BANKS - 1);
+        const int next = (pad.bankIdx.load(std::memory_order_relaxed) + 1) % (maxB + 1);
+        bus.setPadBank(selPad, next);
         updateChaosBankLabel();
+        stepGrid.repaint();
     };
     addAndMakeVisible(chaosBankButton);
 
@@ -841,24 +840,27 @@ void OldSchoolBoxView::layoutChaosControls()
 
     chaosBankButton.setVisible(inChaos);
     chaosTrigButton.setVisible(inChaos);
-    chaosLoopButton.setVisible(inChaos);
-    chaosRevButton.setVisible(inChaos);
+    chaosLoopButton.setVisible(inChaos); // STOP ALL
+    chaosRevButton.setVisible(false);    // Per-pad RV lives directly on each pad P1..P4
     chaosStutButton.setVisible(inChaos);
     chaosSpiralButton.setVisible(inChaos);
     chaosWavButton.setVisible(inChaos);
 
     if (inChaos)
     {
-        chaosBankButton.setBounds(scr.getX() + 14,       scr.getY() + 30, 126, 24);
-        chaosTrigButton.setBounds(scr.getX() + 146,      scr.getY() + 30, 56,  24);
+        chaosBankButton.setBounds(scr.getX() + 14,       scr.getY() + 30, 142, 24);
+        chaosTrigButton.setBounds(scr.getX() + 162,      scr.getY() + 30, 48,  24);
         chaosWavButton.setBounds (scr.getRight() - 124,  scr.getY() + 30, 110, 24);
 
-        // DJ Vibe strip below 4-Pad Mini-Sampler Bank (y = +242): LOOP | REV | STUT | SPIRAL
+        // Clean 3-button deck FX strip below 4-Pad Mini-Sampler Bank (y = +242): STOP ALL | STUT | SPIRAL
         const int vibeY = scr.getY() + 242;
-        chaosLoopButton.setBounds  (scr.getX() + 14,  vibeY, 92, 22);
-        chaosRevButton.setBounds   (scr.getX() + 112, vibeY, 54, 22);
-        chaosStutButton.setBounds  (scr.getX() + 172, vibeY, 64, 22);
-        chaosSpiralButton.setBounds(scr.getX() + 242, vibeY, 96, 22);
+        const int wAll = scr.getWidth() - 28;
+        const int gap = 8;
+        const int bW = (wAll - gap * 2) / 3;
+        chaosLoopButton.setBounds  (scr.getX() + 14,               vibeY, bW, 22);
+        chaosStutButton.setBounds  (scr.getX() + 14 + bW + gap,    vibeY, bW, 22);
+        chaosSpiralButton.setBounds(scr.getX() + 14 + (bW + gap) * 2, vibeY, wAll - (bW + gap) * 2, 22);
+        updateChaosBankLabel();
     }
 }
 
@@ -942,6 +944,8 @@ void OldSchoolBoxView::timerCallback()
     else if (masterPeakTicksR > 0) --masterPeakTicksR;
     else masterPeakHoldR = std::max(masterMeterR, masterPeakHoldR - 0.020f);
 
+    if (stepGrid.getCoreScreen() == StepGrid::CoreScreen::Sampler)
+        updateChaosBankLabel();
     processorRef.midiLearn.flushToParameters();
     const int pendingParamScene = processorRef.sequencer.pendingParamSceneApply.exchange(-1, std::memory_order_acq_rel);
     if (pendingParamScene >= 0 && pendingParamScene < Scenes::COUNT)
@@ -1134,8 +1138,11 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
+    const auto curScr = stepGrid.getCoreScreen();
+    const bool showPatLen = (curScr == StepGrid::CoreScreen::Seq || curScr == StepGrid::CoreScreen::Matrix
+                             || curScr == StepGrid::CoreScreen::Mix || curScr == StepGrid::CoreScreen::Lfo);
     const auto pBox = patLenBoxRect();
-    if (pBox.contains(e.x, e.y))
+    if (showPatLen && pBox.contains(e.x, e.y))
     {
         const int segW = pBox.getWidth() / 4;
         const int barIdx = std::clamp((e.x - pBox.getX()) / std::max(1, segW), 0, 3);
@@ -1632,9 +1639,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             g.setColour(SpaceColours::txtDim());
             if (!masterFlipped)
             {
-                g.drawText("DRIVE", 436, modY + 34, 62, 12, juce::Justification::centred);
-                g.drawText("COMP",  504, modY + 34, 78, 12, juce::Justification::centred);
-                g.drawText("WASH",  588, modY + 34, 152, 12, juce::Justification::centred);
+                // Single clean label per knob lives below the knob (DRIVE / GLUE / WASH) — no duplicate top text!
             }
             else
             {
@@ -1775,6 +1780,10 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
 void OldSchoolBoxView::paintOverChildren(juce::Graphics& g)
 {
     if (proHudOverlay.isVisible())
+        return;
+
+    const auto scr = stepGrid.getCoreScreen();
+    if (scr == StepGrid::CoreScreen::Sampler || scr == StepGrid::CoreScreen::ChaosXy || scr == StepGrid::CoreScreen::Scope)
         return;
 
     // Draw compact PATTERN LENGTH strip centered below the Center Core HUD (y = TITLE_H + 558..584)
@@ -1944,19 +1953,17 @@ void OldSchoolBoxView::setActiveSamplerDeck(int idx)
     activeSamplerDeck = clamped;
     stepGrid.setActiveSampler(clamped);
     proHudOverlay.setActiveSampler(clamped);
-    auto& bus = activeSamplerBus();
-    const int lm = bus.loopMode.load(std::memory_order_relaxed);
-    chaosLoopButton.setButtonText(ChaosSampleBus::loopModeName(lm));
-    chaosLoopButton.setToggleState(lm > 0, juce::dontSendNotification);
-    chaosRevButton.setToggleState(bus.userReverse.load(std::memory_order_relaxed), juce::dontSendNotification);
+    chaosLoopButton.setButtonText("STOP ALL");
+    chaosLoopButton.setToggleState(false, juce::dontSendNotification);
     updateChaosBankLabel();
     repaint();
 }
 
 void OldSchoolBoxView::updateChaosBankLabel()
 {
-    const int val = static_cast<int>(processorRef.apvts.getRawParameterValue(activeSamplerBankId())->load());
-    chaosBankButton.setButtonText(ChaosSampleBus::bankName(val));
+    const auto& bus = activeSamplerBus();
+    const int selPad = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
+    chaosBankButton.setButtonText("P" + juce::String(selPad + 1) + "  " + bus.getPadDisplayName(selPad));
 }
 
 // ── Resizable wrapper editor ──────────────────────────────────────────────────

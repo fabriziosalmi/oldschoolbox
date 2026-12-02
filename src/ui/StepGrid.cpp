@@ -334,7 +334,7 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     tabSeqBtn.onClick = [this] { setCoreScreen(CoreScreen::Seq); };
     addAndMakeVisible(tabSeqBtn);
 
-    tabMatrixBtn.setButtonText("MATRX");
+    tabMatrixBtn.setButtonText("MATRIX");
     tabMatrixBtn.setTooltip("8x16 All-Tracks Matrix Overview");
     tabMatrixBtn.onClick = [this] { setCoreScreen(CoreScreen::Matrix); };
     addAndMakeVisible(tabMatrixBtn);
@@ -355,9 +355,9 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     tabChaosBtn.onClick = [this] { setCoreScreen(CoreScreen::Sampler); };
     addAndMakeVisible(tabChaosBtn);
 
-    tabChaosXyBtn.setButtonText("CHAOS");
+    tabChaosXyBtn.setButtonText("XY");
     tabChaosXyBtn.setComponentID("tabChaosXy");
-    tabChaosXyBtn.setTooltip("Compact Chaosillator X-Y Live FX Pad (per channel, group or MASTER)");
+    tabChaosXyBtn.setTooltip("Chaosillator X-Y Live FX Pad (per channel, group or MASTER)");
     tabChaosXyBtn.onClick = [this] { setCoreScreen(CoreScreen::ChaosXy); };
     addAndMakeVisible(tabChaosXyBtn);
 
@@ -953,16 +953,16 @@ void StepGrid::resized()
     swingKnob->setBounds(CORE_X + 51, 200, 26, 26);
     playButton.setBounds(CORE_X + 88, 198, 46, 28);
 
-    // ── 7-Page Screen Selector Tabs (SEQ | MATRX | MIX | LFO | SMPL | CHAOS | SCOPE) + PRO ──
+    // ── 7-Page Screen Selector Tabs (SEQ | MATRIX | MIX | LFO | SMPL | XY | SCOPE) + PRO ──
     const int barY = 234;
     tabSeqBtn.setBounds     (CORE_X + 8,   barY, 30, 20);
-    tabMatrixBtn.setBounds  (CORE_X + 40,  barY, 40, 20);
-    tabMixBtn.setBounds     (CORE_X + 82,  barY, 28, 20);
-    tabLfoBtn.setBounds     (CORE_X + 112, barY, 28, 20);
-    tabChaosBtn.setBounds   (CORE_X + 142, barY, 38, 20);
-    tabChaosXyBtn.setBounds (CORE_X + 182, barY, 44, 20);
-    tabScopeBtn.setBounds   (CORE_X + 228, barY, 38, 20);
-    proHudBtn.setBounds     (CORE_X + 268, barY, 28, 20);
+    tabMatrixBtn.setBounds  (CORE_X + 40,  barY, 48, 20);
+    tabMixBtn.setBounds     (CORE_X + 90,  barY, 28, 20);
+    tabLfoBtn.setBounds     (CORE_X + 120, barY, 28, 20);
+    tabChaosBtn.setBounds   (CORE_X + 150, barY, 38, 20);
+    tabChaosXyBtn.setBounds (CORE_X + 190, barY, 28, 20);
+    tabScopeBtn.setBounds   (CORE_X + 220, barY, 44, 20);
+    proHudBtn.setBounds     (CORE_X + 266, barY, 30, 20);
 
     coreCopyBtn.setBounds    (CORE_X + 298, barY, 22, 20);
     corePasteBtn.setBounds   (CORE_X + 322, barY, 22, 20);
@@ -1925,7 +1925,7 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
         if (!hudLive)
         {
             static const char* kSceneName[4] = { "A", "B", "C", "D" };
-            static const char* kScrName[6]   = { "SEQ", "MATRIX", "MIX", "LFO", "CHAOS", "SCOPE" };
+            static const char* kScrName[7]   = { "SEQ", "MATRIX", "MIX", "LFO", "SMPL", "XY", "SCOPE" };
             const int qntMode = sequencer.quantizeMode.load(std::memory_order_relaxed);
             const int step0   = std::max(0, sequencer.currentSteps[0].load(std::memory_order_relaxed));
             const int beatsLeft = (qntMode == 1) ? 1 : (4 - ((step0 / 4) & 3));
@@ -1970,7 +1970,7 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
             else
             {
                 const int scIdx  = std::clamp(sequencer.activeScene.load(std::memory_order_relaxed), 0, 3);
-                const int scrIdx = std::clamp(static_cast<int>(coreScreen), 0, 5);
+                const int scrIdx = std::clamp(static_cast<int>(coreScreen), 0, 6);
                 const int patLen = sequencer.getPatternLength(selectedChannel);
                 const int actQ   = activeQuickSlot[idx(selectedChannel)];
                 const juce::String qStr = (actQ >= 0) ? ("  |  P" + juce::String(actQ + 1)) : "";
@@ -2693,9 +2693,6 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     const float rawPeak = (activeSamplerIdx == 1) ? analyzerRef.getChaosBPeak() : analyzerRef.getChaosPeak();
     const float smpActivity = std::clamp(rawPeak * 1.35f, 0.0f, 1.0f);
     drawChannelPillMeter(g, smpMeterR, smpActivity, 10, magCol, true);
-    g.setFont(SpaceArt::monoFont(6.5f, true));
-    g.setColour(magCol.withAlpha(0.85f));
-    g.drawText("SMP", static_cast<int>(smpMeterR.getX() - 4), static_cast<int>(waveR.getBottom() + 2), 20, 10, juce::Justification::centred);
 
     // ── 4-Pad Polyphonic Mini-Sampler Bank (P1 | P2 | P3 | P4) ──
     {
@@ -2748,41 +2745,32 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
             g.setColour(isQueued ? yellowCol : (isPlay ? greenCol : SpaceColours::txtDim().withAlpha(0.30f)));
             g.fillEllipse(hdrR.getRight() - 10.0f, hdrR.getCentreY() - 3.0f, 6.0f, 6.0f);
 
-            // Center trigger / status zone + live per-pad meter + VOL/PITCH readout
+            // Center trigger / status zone + clean horizontal meter/playhead + legible VOL/PITCH
             const auto bodyR = juce::Rectangle<float>(pr.getX() + 4.0f, hdrR.getBottom() + 3.0f,
                                                       pr.getWidth() - 8.0f, 34.0f);
             g.setColour(isPlay ? greenCol.withAlpha(0.16f) : juce::Colours::white.withAlpha(0.03f));
             g.fillRoundedRectangle(bodyR, 3.0f);
-            g.setFont(SpaceArt::monoFont(7.8f, true));
+            g.setFont(SpaceArt::monoFont(8.2f, true));
             g.setColour(isQueued ? yellowCol : (isPlay ? greenCol : (isLoop ? yellowCol : SpaceColours::txtBright())));
             g.drawText(isQueued ? "QUEUED" : (isPlay ? (isLoop ? "LOOPING" : "PLAY") : (isLoop ? "LOOP" : "TRIG")),
-                       static_cast<int>(bodyR.getX() + 2), static_cast<int>(bodyR.getY() + 2),
-                       static_cast<int>(bodyR.getWidth() - 10), 14, juce::Justification::centred);
+                       static_cast<int>(bodyR.getX() + 2), static_cast<int>(bodyR.getY() + 1),
+                       static_cast<int>(bodyR.getWidth() - 4), 14, juce::Justification::centred);
 
-            // Micro VOL / PITCH readout (scroll = VOL, Shift+scroll = PITCH)
-            const juce::String pStr = juce::String(pVolPct) + "% " + (pSemis >= 0 ? "+" : "") + juce::String(pSemis) + "st";
-            g.setFont(SpaceArt::monoFont(6.4f, true));
+            // Legible VOL / PITCH readout (scroll = VOL, Shift+scroll = PITCH)
+            const juce::String pStr = juce::String(pVolPct) + "%  " + (pSemis >= 0 ? "+" : "") + juce::String(pSemis) + "st";
+            g.setFont(SpaceArt::monoFont(7.2f, true));
             g.setColour(SpaceColours::txtMid());
-            g.drawText(pStr, static_cast<int>(bodyR.getX() + 2), static_cast<int>(bodyR.getY() + 16),
-                       static_cast<int>(bodyR.getWidth() - 10), 12, juce::Justification::centred);
+            g.drawText(pStr, static_cast<int>(bodyR.getX() + 2), static_cast<int>(bodyR.getY() + 15),
+                       static_cast<int>(bodyR.getWidth() - 4), 12, juce::Justification::centred);
 
-            // Per-pad live vertical mini-meter on right edge of body
-            const float mBarH = bodyR.getHeight() - 6.0f;
-            const float mFillH = mBarH * pPk;
-            g.setColour(SpaceColours::oledBg());
-            g.fillRect(bodyR.getRight() - 6.0f, bodyR.getY() + 3.0f, 3.5f, mBarH);
-            if (mFillH > 0.5f)
+            // Clean horizontal level / playhead bar at bottom of pad body
+            const float barW = bodyR.getWidth() - 6.0f;
+            const float barFill = (isPlay && pPh >= 0.0f) ? std::clamp(pPh, 0.0f, 1.0f) : pPk;
+            if (barFill > 0.02f)
             {
-                g.setColour(pPk > 0.85f ? yellowCol : greenCol);
-                g.fillRect(bodyR.getRight() - 6.0f, bodyR.getBottom() - 3.0f - mFillH, 3.5f, mFillH);
-            }
-
-            // Live mini playhead progress bar at bottom of pad body
-            if (isPlay && pPh >= 0.0f)
-            {
-                g.setColour(greenCol.withAlpha(0.85f));
-                g.fillRoundedRectangle(bodyR.getX() + 2.0f, bodyR.getBottom() - 3.5f,
-                                       std::clamp(pPh, 0.0f, 1.0f) * (bodyR.getWidth() - 10.0f), 2.5f, 1.0f);
+                g.setColour((pPk > 0.85f ? yellowCol : greenCol).withAlpha(0.88f));
+                g.fillRoundedRectangle(bodyR.getX() + 3.0f, bodyR.getBottom() - 4.0f,
+                                       barW * barFill, 2.5f, 1.0f);
             }
 
             // Footer micro-buttons: [STOP] [LP] [RV]
