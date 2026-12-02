@@ -104,11 +104,13 @@ All'apertura OldSchoolBox parte a **160 BPM con il Kick in Solo**, pronto per il
 | `Click Destro` su Header Strip | Apre il generatore di ritmi Euclidei per il canale |
 | Click Ingranaggio (`[⚙]`) | Apre Temi (18), Visual FX (6), Zoom, Preset MIDI CC (10), MIDI Out, Pro HUD |
 
-## 3.3 Temi Hardware (18 Skin) ed Effetti Visivi (6 Modalita)
+## 3.3 Temi Hardware (18 Skin + `.osbtheme` Custom), 3 Stili Knob ed Effetti Visivi (6 Modalita)
 
-Temi disponibili: `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIANO LED`, `PORCELAIN`, `GAMEBOY`, `MIAMI 84`, `AMBER 82`, `TOXIC BIO`, `SAKURA`, `GOLD MK2`, `TEKNIVAL 23`, `ELECTRIBE EMX`, `MACKIE 1202`, `ACID PHOSPHOR`, `RUST BUNKER`.
+Temi integrati disponibili: `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIANO LED`, `PORCELAIN`, `GAMEBOY`, `MIAMI 84`, `AMBER 82`, `TOXIC BIO`, `SAKURA`, `GOLD MK2`, `TEKNIVAL 23`, `ELECTRIBE EMX`, `MACKIE 1202`, `ACID PHOSPHOR`, `RUST BUNKER`. I temi JSON personalizzati (`.osbtheme`) possono essere importati, esportati o inseriti in `~/Documents/OldSchoolBox/Themes/` dal menu Ingranaggio (`[⚙]`). Ogni istanza del plugin mantiene tema e stile knob indipendenti, salvati nello stato XML della DAW e nei preset `.osb`.
 
-Gli effetti visivi (`VIZ`) girano al 100% sul thread UI a 60 FPS senza alcun costo sul thread audio in 6 modalita: `OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN` e `ACID PULSE`. **Theme**, **VIZ** e **Zoom finestra** (`65%..200%`) vengono salvati globalmente in `OldSchoolBox/OldSchoolBox.settings` e ripristinati automaticamente ad ogni nuova istanza.
+**Stili Knob (indipendenti dal Tema):** `CLASSIC (NOTCH)` (zigrinato studio con tacca), `METALLIC (DOT)` (alluminio spazzolato CNC con pallino LED incassato) e `VINTAGE MOOG (FLUTED)` (manopola circolare scanalata a 6 lobi con cappuccio argento spazzolato).
+
+Gli effetti visivi (`VIZ`) girano al 100% sul thread UI a 60 FPS senza alcun costo sul thread audio in 6 modalita: `OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN` e `ACID PULSE`. **Theme**, **Knob Style**, **VIZ** e **Zoom finestra** (`65%..200%`) predefiniti vengono salvati in `OldSchoolBox/OldSchoolBox.settings` per le nuove istanze.
 
 ## 3.4 Insert FX per Canale in Header (8x2 Pulsanti Icona)
 

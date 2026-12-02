@@ -168,6 +168,49 @@ public:
         }
     }
 
+    // Per-instance UI theme & knob style state (#31 & #32 — independent per DAW instance, persisted in XML/.osb)
+    std::atomic<int>      instanceThemeIdx  { 0 };   // 0..17 built-in, or -1 for custom .osbtheme JSON
+    std::atomic<int>      instanceKnobStyle { 0 };   // 0=Classic, 1=Metallic Dot, 2=Vintage Moog
+    std::atomic<uint32_t> instanceThemeGen  { 1 };
+    mutable juce::SpinLock themeStateLock;
+    juce::String customThemeName;
+    juce::String customThemeJson;
+
+    void setBuiltinTheme(int idx)
+    {
+        {
+            const juce::SpinLock::ScopedLockType sl(themeStateLock);
+            customThemeName.clear();
+            customThemeJson.clear();
+        }
+        instanceThemeIdx.store(std::clamp(idx, 0, 17), std::memory_order_release);
+        instanceThemeGen.fetch_add(1, std::memory_order_release);
+    }
+
+    void setCustomTheme(const juce::String& name, const juce::String& json)
+    {
+        {
+            const juce::SpinLock::ScopedLockType sl(themeStateLock);
+            customThemeName = name;
+            customThemeJson = json;
+        }
+        instanceThemeIdx.store(-1, std::memory_order_release);
+        instanceThemeGen.fetch_add(1, std::memory_order_release);
+    }
+
+    void setKnobStyle(int style)
+    {
+        instanceKnobStyle.store(std::clamp(style, 0, 2), std::memory_order_release);
+        instanceThemeGen.fetch_add(1, std::memory_order_release);
+    }
+
+    void getCustomTheme(juce::String& nameOut, juce::String& jsonOut) const
+    {
+        const juce::SpinLock::ScopedLockType sl(themeStateLock);
+        nameOut = customThemeName;
+        jsonOut = customThemeJson;
+    }
+
     double getSampleRateSafe() const { return currentSampleRate > 1000.0 ? currentSampleRate : 44100.0; }
 
     // 1:1 offline 4-bar 24-bit WAV mixdown through the full Master FX + Sampler A/B + SpiralFx + BeatLFO chain

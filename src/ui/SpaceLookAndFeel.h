@@ -2,20 +2,29 @@
 #include <JuceHeader.h>
 #include "SpaceArt.h"
 
-// ── 13-SKIN HARDWARE THEME ENGINE ──
+// ── 18-SKIN HARDWARE THEME ENGINE + CUSTOM .osbtheme JSON + 3 KNOB STYLES ──
 namespace SpaceColours
 {
     static constexpr int NUM_THEMES = 18;
 
-    inline int& activeTheme()
+    static constexpr int KNOB_CLASSIC  = 0;
+    static constexpr int KNOB_METALLIC = 1;
+    static constexpr int KNOB_MOOG     = 2;
+    static constexpr int NUM_KNOB_STYLES = 3;
+
+    inline const char* knobStyleName(int s) noexcept
     {
-        static int t = 0;
-        return t;
+        static const char* kNames[NUM_KNOB_STYLES] = {
+            "CLASSIC (NOTCH)",
+            "METALLIC (DOT)",
+            "VINTAGE MOOG (FLUTED)"
+        };
+        return kNames[std::clamp(s, 0, NUM_KNOB_STYLES - 1)];
     }
 
     struct ThemePalette
     {
-        const char*  name;
+        juce::String name;
         juce::Colour bg;           // recessed chassis between modules
         juce::Colour headerBg;     // top bar background
         juce::Colour panelBg;      // default drum / core faceplate
@@ -25,17 +34,136 @@ namespace SpaceColours
         juce::Colour rowBgMuted;   // muted channel plate
         juce::Colour sectionLine;  // module dividers
         juce::Colour crtCenter;    // CRT glass radial center tint
-        float        crtScanAlpha; // CRT scanline intensity
+        float        crtScanAlpha = 0.04f; // CRT scanline intensity
         juce::Colour masterAccent; // Master FX bus knob arc accent
         juce::Colour ch[8];        // 8 distinct curated channel accents
-        bool         isLight;      // Porcelain / Braun ceramic light chassis
-        bool         isGlossy;     // Piano-black gleuomorphic glass + razor LEDs
+        bool         isLight  = false;     // Porcelain / Braun ceramic light chassis
+        bool         isGlossy = false;     // Piano-black gleuomorphic glass + razor LEDs
         juce::Colour textBright;
         juce::Colour textMid;
         juce::Colour textDim;
+        // Semantic accent & phosphor tokens (#30 — zero index special-casing)
+        juce::Colour primaryAccent   {};   // optional override for neonGreen semantic accent
+        juce::Colour secondaryAccent {};   // optional override for neonYellow semantic accent
+        bool         phosphorFilter  = false; // monochrome phosphor harmony (e.g. CRT-98)
+        // Optional explicit knob surface tokens (auto-derived when transparent)
+        juce::Colour knobBodyTop     {};
+        juce::Colour knobBodyBot     {};
+        juce::Colour knobCapTop      {};
+        juce::Colour knobCapBot      {};
+        juce::Colour knobTrackOuter  {};
+        juce::Colour knobTrackInner  {};
+        juce::Colour knobNotch       {};
+
+        juce::Colour resolvedTrackOuter() const noexcept
+        {
+            if (!knobTrackOuter.isTransparent()) return knobTrackOuter;
+            return isLight ? juce::Colour(0xffc8c6be)
+                 : isGlossy ? juce::Colour(0xff020204)
+                 : juce::Colour(0xff0a0b0e);
+        }
+        juce::Colour resolvedTrackInner() const noexcept
+        {
+            if (!knobTrackInner.isTransparent()) return knobTrackInner;
+            return isLight ? juce::Colour(0xffdcdad3)
+                 : isGlossy ? juce::Colour(0xff161922)
+                 : juce::Colour(0xff252932);
+        }
+        juce::Colour resolvedKnobBodyTop(bool is303, bool is909) const noexcept
+        {
+            if (!knobBodyTop.isTransparent()) return knobBodyTop;
+            return isLight  ? (is303 ? juce::Colour(0xffeceef2) : juce::Colour(0xffffffff))
+                 : isGlossy ? juce::Colour(0xff232630)
+                 : is303    ? juce::Colour(0xff4a505e)
+                 : is909    ? juce::Colour(0xff3c404a)
+                            : juce::Colour(0xff343943);
+        }
+        juce::Colour resolvedKnobBodyBot(bool is303) const noexcept
+        {
+            if (!knobBodyBot.isTransparent()) return knobBodyBot;
+            return isLight  ? (is303 ? juce::Colour(0xffc5c8d0) : juce::Colour(0xffd2d0c8))
+                 : isGlossy ? juce::Colour(0xff030305)
+                 : is303    ? juce::Colour(0xff171a22)
+                            : juce::Colour(0xff101216);
+        }
+        juce::Colour resolvedKnobCapTop(bool is303, bool is909) const noexcept
+        {
+            if (!knobCapTop.isTransparent()) return knobCapTop;
+            return isLight  ? juce::Colour(0xfffcfbf8)
+                 : isGlossy ? juce::Colour(0xff1f222c)
+                 : is303    ? juce::Colour(0xff525866)
+                 : is909    ? juce::Colour(0xff383c46)
+                            : juce::Colour(0xff303540);
+        }
+        juce::Colour resolvedKnobCapBot(bool is303) const noexcept
+        {
+            if (!knobCapBot.isTransparent()) return knobCapBot;
+            return isLight  ? juce::Colour(0xffe2e0d8)
+                 : isGlossy ? juce::Colour(0xff020204)
+                 : is303    ? juce::Colour(0xff232730)
+                            : juce::Colour(0xff13151b);
+        }
+        juce::Colour resolvedKnobNotch(juce::Colour arcCol, bool is303, bool is909) const noexcept
+        {
+            if (!knobNotch.isTransparent()) return knobNotch;
+            return isLight  ? (is303 ? arcCol.darker(0.15f) : juce::Colour(0xff171a21))
+                 : isGlossy ? arcCol.brighter(0.35f)
+                 : is303    ? arcCol.brighter(0.30f)
+                 : is909    ? juce::Colour(0xfff5efe2)
+                            : juce::Colours::white.withAlpha(0.95f);
+        }
     };
 
-    inline const ThemePalette& theme()
+    struct InstanceContext
+    {
+        ThemePalette palette;
+        int          themeIdx   = 0;     // 0..NUM_THEMES-1, or -1 for custom JSON theme
+        int          knobStyle  = 0;     // KNOB_CLASSIC / KNOB_METALLIC / KNOB_MOOG
+        uint32_t     generation = 1;
+    };
+
+    inline thread_local const InstanceContext* tlsContext = nullptr;
+
+    struct ScopedContext
+    {
+        const InstanceContext* prev;
+        explicit ScopedContext(const InstanceContext* ctx) noexcept : prev(tlsContext)
+        {
+            if (ctx != nullptr)
+                tlsContext = ctx;
+        }
+        ~ScopedContext() noexcept { tlsContext = prev; }
+        ScopedContext(const ScopedContext&) = delete;
+        ScopedContext& operator=(const ScopedContext&) = delete;
+    };
+
+    inline int& activeTheme()
+    {
+        static int t = 0;
+        return t;
+    }
+
+    inline int& activeKnobStyle()
+    {
+        static int k = KNOB_CLASSIC;
+        return k;
+    }
+
+    inline int currentKnobStyle() noexcept
+    {
+        return tlsContext != nullptr
+            ? std::clamp(tlsContext->knobStyle, 0, NUM_KNOB_STYLES - 1)
+            : std::clamp(activeKnobStyle(), 0, NUM_KNOB_STYLES - 1);
+    }
+
+    inline uint32_t currentThemeGeneration() noexcept
+    {
+        return tlsContext != nullptr
+            ? tlsContext->generation
+            : static_cast<uint32_t>(activeTheme() + 1);
+    }
+
+    inline const ThemePalette& builtinTheme(int idx)
     {
         static const ThemePalette kThemes[NUM_THEMES] = {
             // 0: OBSIDIAN — Elektron / Studio Dark
@@ -62,7 +190,8 @@ namespace SpaceColours
                     juce::Colour(0xfff26d21), juce::Colour(0xffe8dec8), juce::Colour(0xffd9a74a), juce::Colour(0xffdf7c4e),
                     juce::Colour(0xff4db5c2), juce::Colour(0xff769dc4), juce::Colour(0xffe84855), juce::Colour(0xfff0b429)
                 },
-                false, false, juce::Colour(0xffedeae4), juce::Colour(0xffa4a8b3), juce::Colour(0xff6b707d)
+                false, false, juce::Colour(0xffedeae4), juce::Colour(0xffa4a8b3), juce::Colour(0xff6b707d),
+                {}, juce::Colour(0xfff26d21), false
             },
             // 2: ACID 303 — Machined Silver-Graphite & Acid Yellow
             {
@@ -75,7 +204,8 @@ namespace SpaceColours
                     juce::Colour(0xffe8d830), juce::Colour(0xff6be0a6), juce::Colour(0xffc9d1df), juce::Colour(0xffa3e635),
                     juce::Colour(0xff38bdf8), juce::Colour(0xff60a5fa), juce::Colour(0xfff43f8e), juce::Colour(0xfffb923c)
                 },
-                false, false, juce::Colour(0xffe8ecf5), juce::Colour(0xff9ea6b8), juce::Colour(0xff6a7284)
+                false, false, juce::Colour(0xffe8ecf5), juce::Colour(0xff9ea6b8), juce::Colour(0xff6a7284),
+                juce::Colour(0xffe8d830), {}, false
             },
             // 3: CRT-98 — Free Tekno Phosphor Bunker
             {
@@ -88,7 +218,8 @@ namespace SpaceColours
                     juce::Colour(0xff3ce882), juce::Colour(0xff8ef2b4), juce::Colour(0xffe8a838), juce::Colour(0xff2ec474),
                     juce::Colour(0xff45e3c6), juce::Colour(0xff5cd6a8), juce::Colour(0xfff08830), juce::Colour(0xffa8f042)
                 },
-                false, false, juce::Colour(0xffd7f5e1), juce::Colour(0xff7bb08c), juce::Colour(0xff466952)
+                false, false, juce::Colour(0xffd7f5e1), juce::Colour(0xff7bb08c), juce::Colour(0xff466952),
+                juce::Colour(0xff46e88a), {}, true
             },
             // 4: SPIRAL — Ultraviolet Underground Sound System
             {
@@ -101,7 +232,8 @@ namespace SpaceColours
                     juce::Colour(0xffa86bff), juce::Colour(0xffc49bff), juce::Colour(0xfff25ca2), juce::Colour(0xffd975ff),
                     juce::Colour(0xff2ee2ff), juce::Colour(0xff6699ff), juce::Colour(0xffff4d94), juce::Colour(0xffff7a59)
                 },
-                false, false, juce::Colour(0xffece6ff), juce::Colour(0xff9f93c2), juce::Colour(0xff645985)
+                false, false, juce::Colour(0xffece6ff), juce::Colour(0xff9f93c2), juce::Colour(0xff645985),
+                juce::Colour(0xffa86bff), {}, false
             },
             // 5: PIANO LED — Gleuomorphic Piano-Black Gloss & Razor High-Contrast LEDs
             {
@@ -273,7 +405,129 @@ namespace SpaceColours
                 false, false, juce::Colour(0xfff2ebe6), juce::Colour(0xffb5a59b), juce::Colour(0xff6e625a)
             }
         };
-        return kThemes[std::clamp(activeTheme(), 0, NUM_THEMES - 1)];
+        return kThemes[std::clamp(idx, 0, NUM_THEMES - 1)];
+    }
+
+    inline const ThemePalette& theme()
+    {
+        if (tlsContext != nullptr)
+            return tlsContext->palette;
+        return builtinTheme(activeTheme());
+    }
+
+    inline juce::String colourToHex(juce::Colour c)
+    {
+        return "#" + c.toDisplayString(false).toLowerCase();
+    }
+
+    inline bool parseHexColour(const juce::var& v, juce::Colour& out)
+    {
+        if (!v.isString()) return false;
+        auto s = v.toString().trim();
+        if (s.startsWithChar('#')) s = s.substring(1);
+        if (s.length() == 6) s = "ff" + s;
+        if (s.length() != 8) return false;
+        const uint32_t argb = static_cast<uint32_t>(s.getHexValue32());
+        out = juce::Colour(argb);
+        return true;
+    }
+
+    // #32 — Custom JSON User Theme (.osbtheme) serialization & deserialization
+    inline juce::String paletteToJson(const ThemePalette& p)
+    {
+        auto* root = new juce::DynamicObject();
+        root->setProperty("schemaVersion", 1);
+        root->setProperty("name", p.name.isNotEmpty() ? p.name : juce::String("Custom Theme"));
+        root->setProperty("bg", colourToHex(p.bg));
+        root->setProperty("headerBg", colourToHex(p.headerBg));
+        root->setProperty("panelBg", colourToHex(p.panelBg));
+        root->setProperty("percPanelBg", colourToHex(p.percPanelBg));
+        root->setProperty("acidPanelBg", colourToHex(p.acidPanelBg));
+        root->setProperty("stripHeader", colourToHex(p.stripHeader));
+        root->setProperty("rowBgMuted", colourToHex(p.rowBgMuted));
+        root->setProperty("sectionLine", colourToHex(p.sectionLine));
+        root->setProperty("crtCenter", colourToHex(p.crtCenter));
+        root->setProperty("crtScanAlpha", static_cast<double>(p.crtScanAlpha));
+        root->setProperty("masterAccent", colourToHex(p.masterAccent));
+        root->setProperty("isLight", p.isLight);
+        root->setProperty("isGlossy", p.isGlossy);
+        root->setProperty("phosphorFilter", p.phosphorFilter);
+        root->setProperty("textBright", colourToHex(p.textBright));
+        root->setProperty("textMid", colourToHex(p.textMid));
+        root->setProperty("textDim", colourToHex(p.textDim));
+        if (!p.primaryAccent.isTransparent())
+            root->setProperty("primaryAccent", colourToHex(p.primaryAccent));
+        if (!p.secondaryAccent.isTransparent())
+            root->setProperty("secondaryAccent", colourToHex(p.secondaryAccent));
+        juce::Array<juce::var> chArr;
+        for (int i = 0; i < 8; ++i)
+            chArr.add(colourToHex(p.ch[i]));
+        root->setProperty("channels", chArr);
+
+        auto* knobObj = new juce::DynamicObject();
+        knobObj->setProperty("bodyTop",    colourToHex(p.resolvedKnobBodyTop(false, false)));
+        knobObj->setProperty("bodyBot",    colourToHex(p.resolvedKnobBodyBot(false)));
+        knobObj->setProperty("capTop",     colourToHex(p.resolvedKnobCapTop(false, false)));
+        knobObj->setProperty("capBot",     colourToHex(p.resolvedKnobCapBot(false)));
+        knobObj->setProperty("trackOuter", colourToHex(p.resolvedTrackOuter()));
+        knobObj->setProperty("trackInner", colourToHex(p.resolvedTrackInner()));
+        if (!p.knobNotch.isTransparent())
+            knobObj->setProperty("notch",  colourToHex(p.knobNotch));
+        root->setProperty("knob", juce::var(knobObj));
+        return juce::JSON::toString(juce::var(root), false);
+    }
+
+    inline bool paletteFromJson(const juce::String& jsonText, ThemePalette& out,
+                                const ThemePalette& fallback = builtinTheme(0))
+    {
+        auto parsed = juce::JSON::parse(jsonText);
+        auto* obj = parsed.getDynamicObject();
+        if (obj == nullptr)
+            return false;
+
+        out = fallback;
+        if (obj->hasProperty("name") && obj->getProperty("name").isString())
+        {
+            auto n = obj->getProperty("name").toString().trim();
+            if (n.isNotEmpty()) out.name = n.substring(0, 32);
+        }
+        parseHexColour(obj->getProperty("bg"),           out.bg);
+        parseHexColour(obj->getProperty("headerBg"),     out.headerBg);
+        parseHexColour(obj->getProperty("panelBg"),      out.panelBg);
+        parseHexColour(obj->getProperty("percPanelBg"),  out.percPanelBg);
+        parseHexColour(obj->getProperty("acidPanelBg"),  out.acidPanelBg);
+        parseHexColour(obj->getProperty("stripHeader"),  out.stripHeader);
+        parseHexColour(obj->getProperty("rowBgMuted"),   out.rowBgMuted);
+        parseHexColour(obj->getProperty("sectionLine"),  out.sectionLine);
+        parseHexColour(obj->getProperty("crtCenter"),    out.crtCenter);
+        parseHexColour(obj->getProperty("masterAccent"), out.masterAccent);
+        parseHexColour(obj->getProperty("textBright"),   out.textBright);
+        parseHexColour(obj->getProperty("textMid"),      out.textMid);
+        parseHexColour(obj->getProperty("textDim"),      out.textDim);
+        if (obj->hasProperty("crtScanAlpha"))
+            out.crtScanAlpha = std::clamp(static_cast<float>(obj->getProperty("crtScanAlpha")), 0.0f, 0.25f);
+        if (obj->hasProperty("isLight"))        out.isLight        = static_cast<bool>(obj->getProperty("isLight"));
+        if (obj->hasProperty("isGlossy"))       out.isGlossy       = static_cast<bool>(obj->getProperty("isGlossy"));
+        if (obj->hasProperty("phosphorFilter")) out.phosphorFilter = static_cast<bool>(obj->getProperty("phosphorFilter"));
+        parseHexColour(obj->getProperty("primaryAccent"),   out.primaryAccent);
+        parseHexColour(obj->getProperty("secondaryAccent"), out.secondaryAccent);
+
+        if (auto* arr = obj->getProperty("channels").getArray())
+        {
+            for (int i = 0; i < std::min(8, arr->size()); ++i)
+                parseHexColour((*arr)[i], out.ch[i]);
+        }
+        if (auto* kObj = obj->getProperty("knob").getDynamicObject())
+        {
+            parseHexColour(kObj->getProperty("bodyTop"),    out.knobBodyTop);
+            parseHexColour(kObj->getProperty("bodyBot"),    out.knobBodyBot);
+            parseHexColour(kObj->getProperty("capTop"),     out.knobCapTop);
+            parseHexColour(kObj->getProperty("capBot"),     out.knobCapBot);
+            parseHexColour(kObj->getProperty("trackOuter"), out.knobTrackOuter);
+            parseHexColour(kObj->getProperty("trackInner"), out.knobTrackInner);
+            parseHexColour(kObj->getProperty("notch"),      out.knobNotch);
+        }
+        return true;
     }
 
     inline bool isLight()  { return theme().isLight; }
@@ -365,12 +619,14 @@ namespace SpaceColours
 
     inline juce::Colour themed(juce::Colour c)
     {
-        const int t = activeTheme();
-        if (t == 3) // CRT-98 phosphor harmony
-            return juce::Colour(0xff46e88a).withMultipliedBrightness(0.58f + 0.42f * c.getBrightness()).withAlpha(c.getFloatAlpha());
-        if (t == 1 && c == neonYellow) return juce::Colour(0xfff26d21);
-        if (t == 2 && c == neonGreen)  return juce::Colour(0xffe8d830);
-        if (t == 4 && c == neonGreen)  return juce::Colour(0xffa86bff);
+        const auto& th = theme();
+        if (th.phosphorFilter)
+        {
+            const juce::Colour base = !th.primaryAccent.isTransparent() ? th.primaryAccent : th.masterAccent;
+            return base.withMultipliedBrightness(0.58f + 0.42f * c.getBrightness()).withAlpha(c.getFloatAlpha());
+        }
+        if (c == neonYellow && !th.secondaryAccent.isTransparent()) return th.secondaryAccent;
+        if (c == neonGreen  && !th.primaryAccent.isTransparent())   return th.primaryAccent;
         return c;
     }
 
@@ -394,17 +650,23 @@ public:
     SpaceLookAndFeel()
     {
         setColour(juce::TextButton::buttonColourId,   SpaceColours::knobBg);
-        setColour(juce::TextButton::textColourOffId,  SpaceColours::textMid);
+        setColour(juce::TextButton::textColourOffId,  SpaceColours::txtMid());
         setColour(juce::TextButton::textColourOnId,   SpaceColours::neonGreen);
         setColour(juce::TextButton::buttonOnColourId, SpaceColours::dimGreen);
         setColour(juce::Slider::rotarySliderFillColourId, SpaceColours::neonGreen);
     }
 
-    // ── Photographic Satin-Aluminum Hardware Knob (mixi + Elektron inspired) ──
+    void setInstanceContext(const SpaceColours::InstanceContext* ctx) noexcept { uiCtx = ctx; }
+
+    // ── Hardware Knob Renderer (Classic Notch | Metallic Dot | Vintage Moog Fluted) ──
     void drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h,
                           float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
                           juce::Slider& slider) override
     {
+        SpaceColours::ScopedContext ctxGuard(uiCtx);
+        const auto& th = SpaceColours::theme();
+        const int knobShape = SpaceColours::currentKnobStyle();
+
         const float minDim  = static_cast<float>(std::min(w, h));
         const float arcR    = minDim * 0.46f;
         const float radius  = minDim * 0.35f;
@@ -421,15 +683,15 @@ public:
         if (isDimmed)
             arcCol = arcCol.withMultipliedSaturation(0.38f).withMultipliedBrightness(0.78f);
 
-        // 1. Complete 270-degree recessed machined track (adapts to Light Porcelain vs Dark/Piano-Gloss!)
-        const bool lightTheme  = SpaceColours::isLight();
-        const bool glossyTheme = SpaceColours::isGlossy();
+        // 1. Complete 270-degree recessed machined track
+        const bool lightTheme  = th.isLight;
+        const bool glossyTheme = th.isGlossy;
         {
             juce::Path bgArc;
             bgArc.addCentredArc(centreX, centreY, arcR, arcR, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
-            g.setColour(lightTheme ? juce::Colour(0xffc8c6be) : (glossyTheme ? juce::Colour(0xff020204) : juce::Colour(0xff0a0b0e)));
+            g.setColour(th.resolvedTrackOuter());
             g.strokePath(bgArc, juce::PathStrokeType(3.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour(lightTheme ? juce::Colour(0xffdcdad3) : (glossyTheme ? juce::Colour(0xff161922) : juce::Colour(0xff252932)));
+            g.setColour(th.resolvedTrackInner());
             g.strokePath(bgArc, juce::PathStrokeType(2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
@@ -438,7 +700,7 @@ public:
         const float midAngle = 0.5f * (rotaryStartAngle + rotaryEndAngle);
         if (isBipolar)
         {
-            g.setColour(SpaceColours::textMid.withAlpha(0.70f));
+            g.setColour(th.textMid.withAlpha(0.70f));
             g.fillEllipse(centreX - 1.2f, centreY - arcR - 1.2f, 2.4f, 2.4f);
             if (std::abs(angle - midAngle) > 0.015f)
             {
@@ -460,7 +722,7 @@ public:
             g.strokePath(arc, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
-        // 3. Soft multi-layer studio shadow (Porcelain uses delicate ceramic contact shadow; Piano uses deep mirror shadow)
+        // 3. Soft multi-layer studio shadow
         g.setColour(juce::Colours::black.withAlpha(lightTheme ? 0.08f : 0.16f));
         g.fillEllipse(centreX - radius + 2.5f, centreY - radius + 4.5f, diam + 1.0f, diam + 1.0f);
         g.setColour(juce::Colours::black.withAlpha(lightTheme ? 0.14f : 0.32f));
@@ -468,14 +730,13 @@ public:
         g.setColour(juce::Colours::black.withAlpha(lightTheme ? 0.22f : 0.65f));
         g.fillEllipse(centreX - radius - 0.5f, centreY - radius + 0.8f, diam + 1.0f, diam + 1.0f);
 
-        // 4. Per-Section Hardware Knob Material ("909" / "elektron" / "303" / "mackie" + Porcelain / Piano LED)
+        // 4. Per-Section Hardware Knob Material + Scale Ticks
         const auto kStyle = slider.getProperties()["knobStyle"].toString();
         const bool is303    = (kStyle == "303");
         const bool is909    = (kStyle == "909");
         const bool isMackie = (kStyle == "mackie");
 
-        // Optional crisp 11-dot radial console scale ticks for 909 / 303 / Mackie
-        if (radius >= 14.0f && (is303 || is909 || isMackie))
+        if (radius >= 14.0f && (is303 || is909 || isMackie || knobShape == SpaceColours::KNOB_MOOG))
         {
             const float tickR = arcR + 2.8f;
             g.setColour((lightTheme ? juce::Colour(0xff3a3e48) : juce::Colours::white).withAlpha(is303 ? 0.26f : 0.16f));
@@ -488,16 +749,128 @@ public:
             }
         }
 
+        const float sx = std::sin(angle), cy = -std::cos(angle);
+
+        if (knobShape == SpaceColours::KNOB_METALLIC)
         {
-            const juce::Colour bodyTop = lightTheme  ? (is303 ? juce::Colour(0xffeceef2) : juce::Colour(0xffffffff))
-                                       : glossyTheme ? juce::Colour(0xff232630)
-                                       : is303       ? juce::Colour(0xff4a505e)
-                                       : is909       ? juce::Colour(0xff3c404a)
-                                                     : juce::Colour(0xff343943);
-            const juce::Colour bodyBot = lightTheme  ? (is303 ? juce::Colour(0xffc5c8d0) : juce::Colour(0xffd2d0c8))
-                                       : glossyTheme ? juce::Colour(0xff030305)
-                                       : is303       ? juce::Colour(0xff171a22)
-                                                     : juce::Colour(0xff101216);
+            // ── STYLE 1: MODERN CNC METALLIC WITH RECESSED DOT INDICATOR ──
+            const juce::Colour metalHi  = lightTheme ? juce::Colour(0xfff5f7fa) : juce::Colour(0xff9aa4b4);
+            const juce::Colour metalMid = lightTheme ? juce::Colour(0xffd2d6de) : juce::Colour(0xff4c5360);
+            const juce::Colour metalLo  = lightTheme ? juce::Colour(0xff9aa0ad) : juce::Colour(0xff1c2028);
+
+            // Outer CNC brushed metal bezel
+            juce::ColourGradient bezel(metalHi, centreX - radius * 0.65f, centreY - radius * 0.70f,
+                                       metalLo, centreX + radius * 0.70f, centreY + radius * 0.70f, false);
+            bezel.addColour(0.45, metalMid);
+            g.setGradientFill(bezel);
+            g.fillEllipse(centreX - radius, centreY - radius, diam, diam);
+
+            // Machined outer bevel + crisp top highlight
+            g.setColour(juce::Colours::black.withAlpha(lightTheme ? 0.28f : 0.72f));
+            g.drawEllipse(centreX - radius + 0.4f, centreY - radius + 0.4f, diam - 0.8f, diam - 0.8f, 0.9f);
+            juce::Path rimHi;
+            rimHi.addCentredArc(centreX, centreY, radius - 0.8f, radius - 0.8f, 0.0f, -1.25f, 0.95f, true);
+            g.setColour(juce::Colours::white.withAlpha(lightTheme ? 0.90f : 0.55f));
+            g.strokePath(rimHi, juce::PathStrokeType(1.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            // Recessed lathe-turned satin metal cap
+            const float capR = radius * 0.78f;
+            juce::ColourGradient dish(lightTheme ? juce::Colour(0xffe4e7ee) : juce::Colour(0xff2c313b),
+                                      centreX - capR * 0.4f, centreY - capR * 0.5f,
+                                      lightTheme ? juce::Colour(0xfff9fafc) : juce::Colour(0xff525a69),
+                                      centreX + capR * 0.5f, centreY + capR * 0.6f, false);
+            g.setGradientFill(dish);
+            g.fillEllipse(centreX - capR, centreY - capR, capR * 2.0f, capR * 2.0f);
+
+            // Fine concentric lathe rings
+            g.setColour(juce::Colours::white.withAlpha(lightTheme ? 0.35f : 0.09f));
+            g.drawEllipse(centreX - capR * 0.65f, centreY - capR * 0.65f, capR * 1.30f, capR * 1.30f, 0.6f);
+            g.setColour(juce::Colours::black.withAlpha(lightTheme ? 0.16f : 0.48f));
+            g.drawEllipse(centreX - capR, centreY - capR, capR * 2.0f, capR * 2.0f, 0.85f);
+
+            // Recessed machined glowing DOT indicator (instead of a line)
+            const float dotDist = radius * 0.54f;
+            const float dotR    = std::max(2.1f, radius * 0.145f);
+            const float dx = centreX + dotDist * sx;
+            const float dy = centreY + dotDist * cy;
+            // Sunken well shadow
+            g.setColour(juce::Colours::black.withAlpha(0.65f));
+            g.fillEllipse(dx - dotR - 0.7f, dy - dotR - 0.5f, (dotR + 0.7f) * 2.0f, (dotR + 0.7f) * 2.0f);
+            // Soft accent halo
+            g.setColour(arcCol.withAlpha(isDimmed ? 0.16f : 0.36f));
+            g.fillEllipse(dx - dotR * 1.55f, dy - dotR * 1.55f, dotR * 3.1f, dotR * 3.1f);
+            // Crisp jewel dot core
+            g.setColour(isDimmed ? arcCol.withAlpha(0.75f) : arcCol.brighter(0.35f));
+            g.fillEllipse(dx - dotR, dy - dotR, dotR * 2.0f, dotR * 2.0f);
+            g.setColour(juce::Colours::white.withAlpha(0.78f));
+            g.fillEllipse(dx - dotR * 0.45f, dy - dotR * 0.55f, dotR * 0.70f, dotR * 0.70f);
+        }
+        else if (knobShape == SpaceColours::KNOB_MOOG)
+        {
+            // ── STYLE 2: VINTAGE MOOG FLUTED / SCALLOPED SKIRTED KNOB ──
+            const float skirtR = radius * 1.05f;
+            const int   lobes  = 6;
+            const int   steps  = 48;
+            juce::Path fluted;
+            for (int i = 0; i <= steps; ++i)
+            {
+                const float frac = static_cast<float>(i) / static_cast<float>(steps);
+                const float a    = angle + frac * juce::MathConstants<float>::twoPi;
+                // Smooth stepped flutes (6 scalloped lobes with flat ridges & concave valleys)
+                const float wave = std::cos(static_cast<float>(lobes) * frac * juce::MathConstants<float>::twoPi);
+                const float r    = skirtR * (0.90f + 0.10f * std::tanh(wave * 1.8f));
+                const float px   = centreX + r * std::sin(a);
+                const float py   = centreY - r * std::cos(a);
+                if (i == 0) fluted.startNewSubPath(px, py);
+                else        fluted.lineTo(px, py);
+            }
+            fluted.closeSubPath();
+
+            // Cast bakelite / dark phenolics fluted skirt
+            const juce::Colour bakHi = lightTheme ? juce::Colour(0xff3c3e44) : juce::Colour(0xff2c2f36);
+            const juce::Colour bakLo = lightTheme ? juce::Colour(0xff14161a) : juce::Colour(0xff07080a);
+            juce::ColourGradient skirtGrad(bakHi, centreX - skirtR * 0.5f, centreY - skirtR * 0.6f,
+                                           bakLo, centreX + skirtR * 0.6f, centreY + skirtR * 0.6f, true);
+            g.setGradientFill(skirtGrad);
+            g.fillPath(fluted);
+
+            // Subtle specular ridge highlights on the 6 flute crests
+            g.setColour(juce::Colours::white.withAlpha(0.14f));
+            g.strokePath(fluted, juce::PathStrokeType(0.85f));
+
+            // Stepped inner collar ring (vintage Moog 2-tier cylinder step)
+            const float stepR = radius * 0.74f;
+            g.setColour(juce::Colour(0xff121418));
+            g.fillEllipse(centreX - stepR, centreY - stepR, stepR * 2.0f, stepR * 2.0f);
+            g.setColour(juce::Colours::white.withAlpha(0.16f));
+            g.drawEllipse(centreX - stepR + 0.5f, centreY - stepR + 0.5f, stepR * 2.0f - 1.0f, stepR * 2.0f - 1.0f, 0.8f);
+
+            // Iconic Moog brushed silver-aluminum top cap
+            const float capR = radius * 0.56f;
+            juce::ColourGradient silverCap(juce::Colour(0xffe8ecf2), centreX - capR * 0.55f, centreY - capR * 0.60f,
+                                           juce::Colour(0xff8a929e), centreX + capR * 0.65f, centreY + capR * 0.65f, false);
+            silverCap.addColour(0.5, juce::Colour(0xffc4cbd4));
+            g.setGradientFill(silverCap);
+            g.fillEllipse(centreX - capR, centreY - capR, capR * 2.0f, capR * 2.0f);
+            g.setColour(juce::Colours::black.withAlpha(0.55f));
+            g.drawEllipse(centreX - capR, centreY - capR, capR * 2.0f, capR * 2.0f, 0.9f);
+
+            // Vintage high-contrast white pointer bar extending from cap edge across skirt
+            const float pInner = capR * 0.78f;
+            const float pOuter = skirtR * 0.94f;
+            juce::Path ptr;
+            ptr.startNewSubPath(centreX + pInner * sx, centreY + pInner * cy);
+            ptr.lineTo(centreX + pOuter * sx, centreY + pOuter * cy);
+            g.setColour(juce::Colours::black.withAlpha(0.55f));
+            g.strokePath(ptr, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour(juce::Colour(0xfffaf8f2));
+            g.strokePath(ptr, juce::PathStrokeType(1.9f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        else
+        {
+            // ── STYLE 0: CLASSIC STUDIO KNURLED KNOB WITH NOTCH ──
+            const juce::Colour bodyTop = th.resolvedKnobBodyTop(is303, is909);
+            const juce::Colour bodyBot = th.resolvedKnobBodyBot(is303);
             juce::ColourGradient body(bodyTop, centreX - radius * 0.50f, centreY - radius * 0.55f,
                                       bodyBot, centreX + radius * 0.65f, centreY + radius * 0.65f, true);
             g.setGradientFill(body);
@@ -525,20 +898,11 @@ public:
             topRim.addCentredArc(centreX, centreY, radius - 0.6f, radius - 0.6f, 0.0f, -1.05f, 1.05f, true);
             g.setColour(juce::Colours::white.withAlpha(lightTheme ? 0.85f : (glossyTheme ? 0.42f : (is303 ? 0.26f : 0.16f))));
             g.strokePath(topRim, juce::PathStrokeType(1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        }
 
-        // 5. Recessed top cap (Porcelain satin ceramic | Piano-black glass gloss | 303/909/Obsidian)
-        {
+            // Recessed top cap
             const float capR = radius * (is303 ? 0.68f : 0.74f);
-            const juce::Colour capTop = lightTheme  ? juce::Colour(0xfffcfbf8)
-                                      : glossyTheme ? juce::Colour(0xff1f222c)
-                                      : is303       ? juce::Colour(0xff525866)
-                                      : is909       ? juce::Colour(0xff383c46)
-                                                    : juce::Colour(0xff303540);
-            const juce::Colour capBot = lightTheme  ? juce::Colour(0xffe2e0d8)
-                                      : glossyTheme ? juce::Colour(0xff020204)
-                                      : is303       ? juce::Colour(0xff232730)
-                                                    : juce::Colour(0xff13151b);
+            const juce::Colour capTop = th.resolvedKnobCapTop(is303, is909);
+            const juce::Colour capBot = th.resolvedKnobCapBot(is303);
             juce::ColourGradient cap(capTop, centreX, centreY - capR,
                                      capBot, centreX, centreY + capR, false);
             g.setGradientFill(cap);
@@ -546,7 +910,6 @@ public:
 
             if (glossyTheme)
             {
-                // Crisp piano-lacquer top-half glass sheen
                 juce::ColourGradient gloss(juce::Colours::white.withAlpha(0.18f), centreX, centreY - capR,
                                            juce::Colours::transparentWhite, centreX, centreY + capR * 0.1f, false);
                 g.setGradientFill(gloss);
@@ -565,22 +928,14 @@ public:
             }
             g.setColour(juce::Colours::black.withAlpha(lightTheme ? 0.18f : 0.60f));
             g.drawEllipse(centreX - capR, centreY - capR, capR * 2.0f, capR * 2.0f, 0.85f);
-        }
 
-        // 6. Rounded precision indicator notch
-        {
+            // Rounded precision indicator notch
             const float pInner = radius * 0.26f;
             const float pOuter = radius * 0.84f;
-            const float sx = std::sin(angle), cy = -std::cos(angle);
             juce::Path notch;
             notch.startNewSubPath(centreX + pInner * sx, centreY + pInner * cy);
             notch.lineTo(centreX + pOuter * sx, centreY + pOuter * cy);
-            const juce::Colour notchCol = lightTheme  ? (is303 ? arcCol.darker(0.15f) : juce::Colour(0xff171a21))
-                                        : glossyTheme ? arcCol.brighter(0.35f)
-                                        : is303       ? arcCol.brighter(0.30f)
-                                        : is909       ? juce::Colour(0xfff5efe2)
-                                                      : juce::Colours::white.withAlpha(0.95f);
-            g.setColour(notchCol);
+            g.setColour(th.resolvedKnobNotch(arcCol, is303, is909));
             g.strokePath(notch, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
@@ -633,6 +988,7 @@ public:
                           float sliderPos, float minSliderPos, float maxSliderPos,
                           juce::Slider::SliderStyle style, juce::Slider& slider) override
     {
+        SpaceColours::ScopedContext ctxGuard(uiCtx);
         if (style != juce::Slider::LinearVertical)
         {
             juce::LookAndFeel_V4::drawLinearSlider(g, x, y, w, h, sliderPos, minSliderPos, maxSliderPos, style, slider);
@@ -701,6 +1057,7 @@ public:
     void drawButtonBackground(juce::Graphics& g, juce::Button& btn,
                               const juce::Colour& buttonColour, bool hover, bool down) override
     {
+        SpaceColours::ScopedContext ctxGuard(uiCtx);
         auto r = btn.getLocalBounds().toFloat().reduced(0.5f);
         const bool toggled = btn.getToggleState();
         const auto text = btn.getButtonText();
@@ -1024,6 +1381,7 @@ public:
     void drawButtonText(juce::Graphics& g, juce::TextButton& btn,
                         bool hover, bool) override
     {
+        SpaceColours::ScopedContext ctxGuard(uiCtx);
         const auto text = btn.getButtonText();
         const bool toggled = btn.getToggleState();
         if (text == "MIDI") return;
@@ -1525,4 +1883,7 @@ public:
 
         g.drawText(text, btn.getLocalBounds(), juce::Justification::centred);
     }
+
+private:
+    const SpaceColours::InstanceContext* uiCtx = nullptr;
 };

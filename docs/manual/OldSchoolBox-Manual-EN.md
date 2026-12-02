@@ -104,11 +104,13 @@ By default, OldSchoolBox opens at **160 BPM with Kick soloed** for immediate sou
 | `Right-Click` on Strip Header | Open Euclidean Rhythm Generator popup for that channel |
 | Click Gear (`[⚙]`) | Open Themes (18), Visual FX (6), Zoom, MIDI CC Presets (10), MIDI Out, Pro HUD |
 
-## 3.3 Hardware Themes (18 Skins) & Visual FX (6 Modes)
+## 3.3 Hardware Themes (18 Skins + Custom `.osbtheme`), 3 Knob Styles & Visual FX (6 Modes)
 
-Available themes: `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIANO LED`, `PORCELAIN`, `GAMEBOY`, `MIAMI 84`, `AMBER 82`, `TOXIC BIO`, `SAKURA`, `GOLD MK2`, `TEKNIVAL 23`, `ELECTRIBE EMX`, `MACKIE 1202`, `ACID PHOSPHOR`, `RUST BUNKER`.
+Available built-in themes: `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIANO LED`, `PORCELAIN`, `GAMEBOY`, `MIAMI 84`, `AMBER 82`, `TOXIC BIO`, `SAKURA`, `GOLD MK2`, `TEKNIVAL 23`, `ELECTRIBE EMX`, `MACKIE 1202`, `ACID PHOSPHOR`, `RUST BUNKER`. Custom JSON themes (`.osbtheme`) can be imported, exported, or placed in `~/Documents/OldSchoolBox/Themes/` via the Settings Gear (`[⚙]`). Each plugin instance stores its own theme and knob style independently and persists them in DAW project XML and `.osb` presets.
 
-Visual FX (`VIZ`) runs 100% on the UI thread at 60 FPS with zero audio-thread cost across 6 modes: `OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN`, and `ACID PULSE`. Selected **Theme**, **VIZ**, and **Window Zoom** (`65%..200%`) are saved globally to `OldSchoolBox/OldSchoolBox.settings` and restored automatically on every new plugin instance.
+**Knob Styles (independent of Theme):** `CLASSIC (NOTCH)` (satin-aluminum knurled), `METALLIC (DOT)` (CNC brushed bezel with recessed glowing dot), and `VINTAGE MOOG (FLUTED)` (6-lobed scalloped skirted knob with brushed silver cap).
+
+Visual FX (`VIZ`) runs 100% on the UI thread at 60 FPS with zero audio-thread cost across 6 modes: `OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN`, and `ACID PULSE`. Default **Theme**, **Knob Style**, **VIZ**, and **Window Zoom** (`65%..200%`) are saved globally to `OldSchoolBox/OldSchoolBox.settings` for new instances.
 
 ## 3.4 Per-Channel Header Insert FX (8x2 Icon Toggles)
 

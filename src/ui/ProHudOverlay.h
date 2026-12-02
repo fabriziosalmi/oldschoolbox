@@ -31,6 +31,7 @@ public:
     int  getActiveSampler() const { return activeSamplerIdx; }
     void setActiveTab(Tab t);
     Tab  getActiveTab() const { return activeTab; }
+    void setInstanceContext(const SpaceColours::InstanceContext* ctx) noexcept { uiCtx = ctx; }
 
     std::function<void(int)> onSelectedChannelChanged;
     std::function<void(int)> onActiveSamplerChanged;
@@ -62,6 +63,7 @@ private:
     ChaosSampleBus& activeBus() { return activeSamplerIdx == 1 ? chaosBusB : chaosBus; }
     const char* activeBankId() const { return activeSamplerIdx == 1 ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK; }
     Tab activeTab = Tab::Seq;
+    const SpaceColours::InstanceContext* uiCtx = nullptr;
 
     juce::TextButton tabSeqProBtn, tabSamplerProBtn, tabChaosXyBtn;
     juce::TextButton closeBtn;

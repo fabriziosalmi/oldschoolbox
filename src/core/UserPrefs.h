@@ -9,9 +9,10 @@ namespace UserPrefs
 {
     struct Data
     {
-        int    themeIdx = 0;
-        int    vizMode  = 1;     // VIZ_SUBTLE
-        double zoom     = 0.0;   // 0.0 = auto-fit primary display
+        int    themeIdx  = 0;
+        int    vizMode   = 1;     // VIZ_SUBTLE
+        double zoom      = 0.0;   // 0.0 = auto-fit primary display
+        int    knobStyle = 0;     // 0=Classic, 1=Metallic Dot, 2=Vintage Moog
     };
 
     inline juce::PropertiesFile::Options makeOptions()
@@ -38,34 +39,50 @@ namespace UserPrefs
                    .getChildFile("Presets");
     }
 
-    inline Data load(const juce::File& file = defaultSettingsFile(), int maxThemes = 13)
+    inline juce::File userThemesDir()
+    {
+        return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                   .getChildFile("OldSchoolBox")
+                   .getChildFile("Themes");
+    }
+
+    inline Data load(const juce::File& file = defaultSettingsFile(), int maxThemes = 18)
     {
         Data d;
         if (!file.existsAsFile())
             return d;
         juce::PropertiesFile props(file, makeOptions());
-        d.themeIdx = std::clamp(props.getIntValue("themeIdx", d.themeIdx), 0, std::max(0, maxThemes - 1));
-        d.vizMode  = std::clamp(props.getIntValue("vizMode",  d.vizMode),  0, 5);
+        d.themeIdx  = std::clamp(props.getIntValue("themeIdx",  d.themeIdx),  0, std::max(0, maxThemes - 1));
+        d.vizMode   = std::clamp(props.getIntValue("vizMode",   d.vizMode),   0, 5);
+        d.knobStyle = std::clamp(props.getIntValue("knobStyle", d.knobStyle), 0, 2);
         const double z = props.getDoubleValue("zoom", 0.0);
         d.zoom = (z >= 0.65 && z <= 2.00) ? z : 0.0;
         return d;
     }
 
-    inline void save(const Data& d, const juce::File& file = defaultSettingsFile(), int maxThemes = 13)
+    inline void save(const Data& d, const juce::File& file = defaultSettingsFile(), int maxThemes = 18)
     {
         juce::PropertiesFile props(file, makeOptions());
-        props.setValue("themeIdx", std::clamp(d.themeIdx, 0, std::max(0, maxThemes - 1)));
-        props.setValue("vizMode",  std::clamp(d.vizMode,  0, 5));
+        props.setValue("themeIdx",  std::clamp(d.themeIdx,  0, std::max(0, maxThemes - 1)));
+        props.setValue("vizMode",   std::clamp(d.vizMode,   0, 5));
+        props.setValue("knobStyle", std::clamp(d.knobStyle, 0, 2));
         if (d.zoom >= 0.65 && d.zoom <= 2.00)
             props.setValue("zoom", d.zoom);
         props.saveIfNeeded();
     }
 
-    inline void saveTheme(int themeIdx, int maxThemes = 13)
+    inline void saveTheme(int themeIdx, int maxThemes = 18)
     {
         auto d = load(defaultSettingsFile(), maxThemes);
         d.themeIdx = std::clamp(themeIdx, 0, std::max(0, maxThemes - 1));
         save(d, defaultSettingsFile(), maxThemes);
+    }
+
+    inline void saveKnobStyle(int knobStyle)
+    {
+        auto d = load();
+        d.knobStyle = std::clamp(knobStyle, 0, 2);
+        save(d);
     }
 
     inline void saveVizMode(int vizMode)

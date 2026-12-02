@@ -10,6 +10,7 @@
 #include "../core/MidiLearn.h"
 #include "../core/ChaosSampleBus.h"
 #include "../core/Chaosillator.h"
+#include "SpaceLookAndFeel.h"
 #include "../core/BeatLfo.h"
 #include "../core/ChannelInsertFx.h"
 #include "../core/ChannelPatternPresets.h"
@@ -87,6 +88,7 @@ public:
 
     // Exposed so OldSchoolBoxView can overlay Chaos controls inside the CHAOS screen cleanly
     juce::Rectangle<int> mainScreenRect() const { return { CORE_X + 10, 260, CORE_W - 20, 294 }; }
+    void setInstanceContext(const SpaceColours::InstanceContext* ctx) noexcept { uiCtx = ctx; }
     void refreshThemeColors();
 
 private:
@@ -172,7 +174,8 @@ private:
     // Cached weathered metal tile & static chassis backdrop
     juce::Image noiseTile;
     juce::Image staticBackdrop;
-    int lastBackdropTheme = -1;
+    uint32_t lastBackdropGen = 0;
+    const SpaceColours::InstanceContext* uiCtx = nullptr;
     void rebuildStaticBackdrop();
 
     // Drag interaction state

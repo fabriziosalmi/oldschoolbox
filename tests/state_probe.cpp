@@ -1062,6 +1062,82 @@ int main(int argc, char** argv)
                         CHECK(pFx2->chaosBus.getPadPattern(0) == pFx->chaosBus.getPadPattern(0));
                         CHECK(pFx2->chaosBusB.getPadStep(2, 8));
                         std::printf("PASS: 8x2 ChannelInsertFx + 4x16 Pad Sequencer (peak=%.3f, XML round-trip)\n", fxPeak);
+
+                        // 25. Theme System (#30 Semantic Tokens, #31 Per-Instance + XML, #32 .osbtheme JSON) & 3 Knob Styles
+                        {
+                            // #30: Semantic tokens work purely via ScopedContext (zero index branches)
+                            SpaceColours::InstanceContext ctxCrt;
+                            ctxCrt.palette = SpaceColours::builtinTheme(3); // CRT-98
+                            ctxCrt.themeIdx = 3;
+                            CHECK(ctxCrt.palette.phosphorFilter);
+                            {
+                                SpaceColours::ScopedContext g(&ctxCrt);
+                                const auto c = SpaceColours::themed(SpaceColours::neonRed);
+                                CHECK(c.getGreen() > c.getRed()); // monochrome green phosphor harmony
+                            }
+
+                            // #32: .osbtheme JSON round-trip + safe fallback for partial JSON
+                            const auto jsonExport = SpaceColours::paletteToJson(SpaceColours::builtinTheme(13)); // TEKNIVAL 23
+                            SpaceColours::ThemePalette parsed;
+                            CHECK(SpaceColours::paletteFromJson(jsonExport, parsed));
+                            CHECK(parsed.name == "TEKNIVAL 23");
+                            CHECK(parsed.masterAccent == SpaceColours::builtinTheme(13).masterAccent);
+                            CHECK(parsed.ch[0] == SpaceColours::builtinTheme(13).ch[0]);
+
+                            SpaceColours::ThemePalette partial;
+                            CHECK(SpaceColours::paletteFromJson("{\"name\":\"BUNKER LAB\",\"bg\":\"#112233\",\"isLight\":true}", partial));
+                            CHECK(partial.name == "BUNKER LAB");
+                            CHECK(partial.bg == juce::Colour(0xff112233));
+                            CHECK(partial.isLight);
+                            CHECK(partial.masterAccent == SpaceColours::builtinTheme(0).masterAccent); // fallback preserved
+
+                            // #31: Two simultaneous processor instances keep independent themes & knob styles + XML round-trip
+                            auto pA = std::make_unique<OldSchoolBoxProcessor>();
+                            auto pB = std::make_unique<OldSchoolBoxProcessor>();
+                            pA->setBuiltinTheme(13); // TEKNIVAL 23
+                            pA->setKnobStyle(SpaceColours::KNOB_MOOG);
+                            pB->setCustomTheme("BUNKER LAB", "{\"name\":\"BUNKER LAB\",\"bg\":\"#112233\",\"masterAccent\":\"#ff00aa\"}");
+                            pB->setKnobStyle(SpaceColours::KNOB_METALLIC);
+
+                            CHECK(pA->instanceThemeIdx.load() == 13);
+                            CHECK(pA->instanceKnobStyle.load() == SpaceColours::KNOB_MOOG);
+                            CHECK(pB->instanceThemeIdx.load() == -1);
+                            CHECK(pB->instanceKnobStyle.load() == SpaceColours::KNOB_METALLIC);
+
+                            juce::MemoryBlock stateA, stateB;
+                            pA->getStateInformation(stateA);
+                            pB->getStateInformation(stateB);
+
+                            auto pA2 = std::make_unique<OldSchoolBoxProcessor>();
+                            auto pB2 = std::make_unique<OldSchoolBoxProcessor>();
+                            pA2->setStateInformation(stateA.getData(), static_cast<int>(stateA.getSize()));
+                            pB2->setStateInformation(stateB.getData(), static_cast<int>(stateB.getSize()));
+                            CHECK(pA2->instanceThemeIdx.load() == 13);
+                            CHECK(pA2->instanceKnobStyle.load() == SpaceColours::KNOB_MOOG);
+                            CHECK(pB2->instanceThemeIdx.load() == -1);
+                            CHECK(pB2->instanceKnobStyle.load() == SpaceColours::KNOB_METALLIC);
+                            juce::String ctName, ctJson;
+                            pB2->getCustomTheme(ctName, ctJson);
+                            CHECK(ctName == "BUNKER LAB");
+                            CHECK(ctJson.contains("#ff00aa"));
+
+                            // Offscreen paint check for all 3 Knob Styles (Classic, Metallic Dot, Vintage Moog)
+                            SpaceLookAndFeel lnf;
+                            juce::Slider testKnob(juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox);
+                            testKnob.setRange(0.0, 1.0, 0.01);
+                            testKnob.setValue(0.65);
+                            for (int ks = 0; ks < SpaceColours::NUM_KNOB_STYLES; ++ks)
+                            {
+                                SpaceColours::InstanceContext kCtx;
+                                kCtx.palette = SpaceColours::builtinTheme(ks == 1 ? 6 : 13); // Porcelain & Teknival
+                                kCtx.knobStyle = ks;
+                                lnf.setInstanceContext(&kCtx);
+                                juce::Image img(juce::Image::ARGB, 64, 64, true);
+                                juce::Graphics g(img);
+                                lnf.drawRotarySlider(g, 4, 4, 56, 56, 0.65f, -2.35f, 2.35f, testKnob);
+                            }
+                            std::printf("PASS: Theme System (#30/#31/#32) + 3 Knob Styles (per-instance XML + .osbtheme JSON + offscreen paint)\n");
+                        }
                     }
                 }
             }

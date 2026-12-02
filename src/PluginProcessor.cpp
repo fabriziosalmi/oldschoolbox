@@ -3,6 +3,7 @@
 #include "core/MidiRouter.h"
 #include "core/TransportSync.h"
 #include "core/ParamIds.h"
+#include "core/UserPrefs.h"
 #include "voices/DspConstants.h"
 
 static constexpr uint64_t kDefaultPatterns[8] = {
@@ -49,6 +50,9 @@ OldSchoolBoxProcessor::OldSchoolBoxProcessor()
         Scenes::capture(scenes[idx(s)], sequencer);
         captureSceneParams(s);
     }
+    const auto prefs = UserPrefs::load(UserPrefs::defaultSettingsFile(), 18);
+    instanceThemeIdx.store(prefs.themeIdx, std::memory_order_release);
+    instanceKnobStyle.store(prefs.knobStyle, std::memory_order_release);
 }
 
 bool OldSchoolBoxProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -1060,6 +1064,18 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
     seqNode.setProperty("chFx1", static_cast<int>(channelFx.getMask(0)), nullptr);
     seqNode.setProperty("chFx2", static_cast<int>(channelFx.getMask(1)), nullptr);
 
+    seqNode.setProperty("themeIdx",  instanceThemeIdx.load(std::memory_order_acquire), nullptr);
+    seqNode.setProperty("knobStyle", instanceKnobStyle.load(std::memory_order_acquire), nullptr);
+    {
+        juce::String ctName, ctJson;
+        getCustomTheme(ctName, ctJson);
+        if (ctJson.isNotEmpty())
+        {
+            seqNode.setProperty("customThemeName", ctName, nullptr);
+            seqNode.setProperty("customThemeJson", ctJson, nullptr);
+        }
+    }
+
     const auto midiMappings = midiLearn.serializeMappings();
     if (midiMappings.isNotEmpty())
         seqNode.setProperty("midiMappings", midiMappings, nullptr);
@@ -1383,6 +1399,18 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
 
         channelFx.setMask(0, static_cast<uint8_t>(static_cast<int>(seq.getProperty("chFx1", 0)) & 0xFF));
         channelFx.setMask(1, static_cast<uint8_t>(static_cast<int>(seq.getProperty("chFx2", 0)) & 0xFF));
+        if (seq.hasProperty("knobStyle"))
+            setKnobStyle(static_cast<int>(seq.getProperty("knobStyle", 0)));
+        if (seq.hasProperty("themeIdx"))
+        {
+            const int loadedTheme = static_cast<int>(seq.getProperty("themeIdx", 0));
+            const auto ctName = seq.getProperty("customThemeName", "").toString();
+            const auto ctJson = seq.getProperty("customThemeJson", "").toString();
+            if (loadedTheme < 0 && ctJson.isNotEmpty())
+                setCustomTheme(ctName, ctJson);
+            else
+                setBuiltinTheme(loadedTheme);
+        }
         sequencer.queuedScene.store(-1, std::memory_order_release);
         sequencer.fillStartBar.store(-1, std::memory_order_release);
         midiLearn.deserializeMappings(seq.getProperty("midiMappings", "").toString());

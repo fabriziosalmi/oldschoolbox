@@ -70,7 +70,8 @@ Muted or non-soloed channels still tick their sidechain envelopes to avoid state
 
 ### MKII Hardware UI Craft (60 FPS)
 - **Studio Minimal Top Bar**: uncluttered 7-control header (`OLDSCHOOLBOX` + version, `PRESET`, `[↺ ↻]`, centered `48.0 kHz` / hover Hint Bar, unified `EXPORT>`, auto-collapsing `AUTO`, Settings Gear `[⚙]`, `?`).
-- **18 Hardware Themes (via Settings Gear `[⚙]`)**: `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIANO LED`, `PORCELAIN`, `GAMEBOY`, `MIAMI 84`, `AMBER 82`, `TOXIC BIO`, `SAKURA`, `GOLD MK2`, `TEKNIVAL 23`, `ELECTRIBE EMX`, `MACKIE 1202`, `ACID PHOSPHOR`, and `RUST BUNKER`.
+- **18 Hardware Themes + Custom JSON Skins (`.osbtheme`)**: `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIANO LED`, `PORCELAIN`, `GAMEBOY`, `MIAMI 84`, `AMBER 82`, `TOXIC BIO`, `SAKURA`, `GOLD MK2`, `TEKNIVAL 23`, `ELECTRIBE EMX`, `MACKIE 1202`, `ACID PHOSPHOR`, and `RUST BUNKER`, plus import/export of custom `.osbtheme` JSON themes (`~/Documents/OldSchoolBox/Themes/`) and per-instance DAW/preset XML theme persistence.
+- **3 Independent Knob Styles (via Settings Gear `[⚙]`)**: switchable independently of the active theme: `CLASSIC (NOTCH)` (studio knurled), `METALLIC (DOT)` (CNC brushed aluminum with recessed glowing dot), and `VINTAGE MOOG (FLUTED)` (6-lobed scalloped skirted knob with brushed silver cap).
 - **6 Beat-Synced Visual FX Modes**: 100% UI-thread reactive lighting (`OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN`, `ACID PULSE`) with zero audio-thread overhead.
 - **4-Slot Quick Jam Presets (`1 | 2 | 3 | 4` per channel)**: 1-click groove switching per instrument directly on each strip (`Shift+Click` saves custom groove, `Alt+Click` generates a variation).
 - **Master Output Fader (`OUT`) + 1176/SSL GR Meter**: dedicated vertical Master fader next to the L/R peak-hold meters, plus Ghost Dots, Live Modulation Rings, and Engineering Units HUD (`55.0 Hz (A1)`, `185 ms`, `+9.0 dB [MACKIE SAT]`).

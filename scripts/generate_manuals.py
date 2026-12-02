@@ -433,11 +433,13 @@ By default, OldSchoolBox opens at **160 BPM with Kick soloed** for immediate sou
 | `Right-Click` on Strip Header | Open Euclidean Rhythm Generator popup for that channel |
 | Click Gear (`[⚙]`) | Open Themes ({len(themes)}), Visual FX (6), Zoom, MIDI CC Presets ({len(data['midi_presets'])}), MIDI Out, Pro HUD |
 
-## 3.3 Hardware Themes ({len(themes)} Skins) & Visual FX (6 Modes)
+## 3.3 Hardware Themes ({len(themes)} Skins + Custom `.osbtheme`), 3 Knob Styles & Visual FX (6 Modes)
 
-Available themes: {themes_inline}.
+Available built-in themes: {themes_inline}. Custom JSON themes (`.osbtheme`) can be imported, exported, or placed in `~/Documents/OldSchoolBox/Themes/` via the Settings Gear (`[⚙]`). Each plugin instance stores its own theme and knob style independently and persists them in DAW project XML and `.osb` presets.
 
-Visual FX (`VIZ`) runs 100% on the UI thread at 60 FPS with zero audio-thread cost across 6 modes: `OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN`, and `ACID PULSE`. Selected **Theme**, **VIZ**, and **Window Zoom** (`65%..200%`) are saved globally to `OldSchoolBox/OldSchoolBox.settings` and restored automatically on every new plugin instance.
+**Knob Styles (independent of Theme):** `CLASSIC (NOTCH)` (satin-aluminum knurled), `METALLIC (DOT)` (CNC brushed bezel with recessed glowing dot), and `VINTAGE MOOG (FLUTED)` (6-lobed scalloped skirted knob with brushed silver cap).
+
+Visual FX (`VIZ`) runs 100% on the UI thread at 60 FPS with zero audio-thread cost across 6 modes: `OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN`, and `ACID PULSE`. Default **Theme**, **Knob Style**, **VIZ**, and **Window Zoom** (`65%..200%`) are saved globally to `OldSchoolBox/OldSchoolBox.settings` for new instances.
 
 ## 3.4 Per-Channel Header Insert FX (8x2 Icon Toggles)
 
@@ -686,11 +688,13 @@ All'apertura OldSchoolBox parte a **160 BPM con il Kick in Solo**, pronto per il
 | `Click Destro` su Header Strip | Apre il generatore di ritmi Euclidei per il canale |
 | Click Ingranaggio (`[⚙]`) | Apre Temi ({len(themes)}), Visual FX (6), Zoom, Preset MIDI CC ({len(data['midi_presets'])}), MIDI Out, Pro HUD |
 
-## 3.3 Temi Hardware ({len(themes)} Skin) ed Effetti Visivi (6 Modalita)
+## 3.3 Temi Hardware ({len(themes)} Skin + `.osbtheme` Custom), 3 Stili Knob ed Effetti Visivi (6 Modalita)
 
-Temi disponibili: {themes_inline}.
+Temi integrati disponibili: {themes_inline}. I temi JSON personalizzati (`.osbtheme`) possono essere importati, esportati o inseriti in `~/Documents/OldSchoolBox/Themes/` dal menu Ingranaggio (`[⚙]`). Ogni istanza del plugin mantiene tema e stile knob indipendenti, salvati nello stato XML della DAW e nei preset `.osb`.
 
-Gli effetti visivi (`VIZ`) girano al 100% sul thread UI a 60 FPS senza alcun costo sul thread audio in 6 modalita: `OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN` e `ACID PULSE`. **Theme**, **VIZ** e **Zoom finestra** (`65%..200%`) vengono salvati globalmente in `OldSchoolBox/OldSchoolBox.settings` e ripristinati automaticamente ad ogni nuova istanza.
+**Stili Knob (indipendenti dal Tema):** `CLASSIC (NOTCH)` (zigrinato studio con tacca), `METALLIC (DOT)` (alluminio spazzolato CNC con pallino LED incassato) e `VINTAGE MOOG (FLUTED)` (manopola circolare scanalata a 6 lobi con cappuccio argento spazzolato).
+
+Gli effetti visivi (`VIZ`) girano al 100% sul thread UI a 60 FPS senza alcun costo sul thread audio in 6 modalita: `OFF`, `SUBTLE`, `RAVE`, `STROBE`, `CRT SCAN` e `ACID PULSE`. **Theme**, **Knob Style**, **VIZ** e **Zoom finestra** (`65%..200%`) predefiniti vengono salvati in `OldSchoolBox/OldSchoolBox.settings` per le nuove istanze.
 
 ## 3.4 Insert FX per Canale in Header (8x2 Pulsanti Icona)
 

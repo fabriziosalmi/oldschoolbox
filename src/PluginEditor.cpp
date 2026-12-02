@@ -68,6 +68,14 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                p.quickSlots, p.activeQuickSlot, &p.midiLearn, &p.channelFx),
       proHudOverlay(p.sequencer, p.sequencerUndo, p.chaosBus, p.chaosBusB, p.chaosillator, p.apvts)
 {
+    uiCtx.palette = SpaceColours::builtinTheme(p.instanceThemeIdx.load(std::memory_order_acquire));
+    uiCtx.themeIdx = p.instanceThemeIdx.load(std::memory_order_acquire);
+    uiCtx.knobStyle = p.instanceKnobStyle.load(std::memory_order_acquire);
+    uiCtx.generation = p.instanceThemeGen.load(std::memory_order_acquire);
+    spaceLnf.setInstanceContext(&uiCtx);
+    stepGrid.setInstanceContext(&uiCtx);
+    proHudOverlay.setInstanceContext(&uiCtx);
+    SpaceColours::ScopedContext ctorGuard(&uiCtx);
     setLookAndFeel(&spaceLnf);
     setOpaque(true);
     setWantsKeyboardFocus(true);
@@ -378,37 +386,27 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     wireIsoBtn(isoLowButton,  "LOW", "3-Band DJ Isolator: Kill LOW (< 250 Hz, 5 ms anti-click)", ParamId::ISO_KILL_LOW, isoLowAtt);
 
     themeButton.setComponentID("themeBtn");
-    themeButton.setButtonText(SpaceColours::theme().name);
-    themeButton.setTooltip("Switch Hardware Theme (13 skins) — Click: Next | Shift+Click: Pick from Menu");
+    themeButton.setButtonText(uiCtx.palette.name);
+    themeButton.setTooltip("Switch Hardware Theme (18 skins) — Click: Next | Shift+Click: Pick from Menu");
     themeButton.onClick = [this] {
         auto applyThemeIdx = [this](int idx) {
-            SpaceColours::activeTheme() = std::clamp(idx, 0, SpaceColours::NUM_THEMES - 1);
-            themeButton.setButtonText(SpaceColours::theme().name);
-            const auto mCol = SpaceColours::theme().masterAccent;
-            for (auto& mk : masterKnobs)
-                if (mk.knob) mk.knob->setColour(juce::Slider::rotarySliderFillColourId, mCol);
-            if (masterVolFader) masterVolFader->setColour(juce::Slider::trackColourId, mCol);
-            stepGrid.refreshThemeColors();
-            UserPrefs::saveTheme(SpaceColours::activeTheme(), SpaceColours::NUM_THEMES);
-            repaint();
+            processorRef.setBuiltinTheme(idx);
+            UserPrefs::saveTheme(idx, SpaceColours::NUM_THEMES);
+            syncInstanceThemeFromProcessor(true);
         };
         if (juce::ModifierKeys::currentModifiers.isShiftDown())
         {
             juce::PopupMenu menu;
-            const int cur = SpaceColours::activeTheme();
+            const int cur = uiCtx.themeIdx;
             for (int i = 0; i < SpaceColours::NUM_THEMES; ++i)
-            {
-                SpaceColours::activeTheme() = i;
-                const juce::String nm = SpaceColours::theme().name;
-                menu.addItem(i + 1, nm, true, i == cur);
-            }
-            SpaceColours::activeTheme() = cur;
+                menu.addItem(i + 1, SpaceColours::builtinTheme(i).name, true, i == cur);
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&themeButton),
                 [applyThemeIdx](int res) { if (res > 0) applyThemeIdx(res - 1); });
         }
         else
         {
-            applyThemeIdx((SpaceColours::activeTheme() + 1) % SpaceColours::NUM_THEMES);
+            const int cur = uiCtx.themeIdx < 0 ? 0 : uiCtx.themeIdx;
+            applyThemeIdx((cur + 1) % SpaceColours::NUM_THEMES);
         }
     };
     addChildComponent(themeButton);
@@ -572,7 +570,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     settingsButton.setComponentID("sysBtn");
     settingsButton.setButtonText("");
-    settingsButton.setTooltip("System & View: MIDI Out, CC Presets, 13 Hardware Themes, Visual FX");
+    settingsButton.setTooltip("System & View: MIDI Out, 10 CC Presets, 18 Themes + Custom .osbtheme, 3 Knob Styles, 6 Visual FX");
     settingsButton.onClick = [this] {
         juce::PopupMenu menu;
         const bool midiOn = processorRef.apvts.getRawParameterValue(ParamId::MIDI_OUT)->load() > 0.5f;
@@ -589,15 +587,40 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         menu.addSeparator();
         menu.addSectionHeader("APPEARANCE");
         juce::PopupMenu themeMenu;
-        const int curTheme = SpaceColours::activeTheme();
+        const int curTheme = uiCtx.themeIdx;
         for (int i = 0; i < SpaceColours::NUM_THEMES; ++i)
+            themeMenu.addItem(200 + i, SpaceColours::builtinTheme(i).name, true, i == curTheme);
+
+        // User custom .osbtheme files from ~/Documents/OldSchoolBox/Themes/
+        const auto themesDir = UserPrefs::userThemesDir();
+        juce::Array<juce::File> userThemeFiles;
+        if (themesDir.isDirectory())
         {
-            SpaceColours::activeTheme() = i;
-            const juce::String nm = SpaceColours::theme().name;
-            themeMenu.addItem(200 + i, nm, true, i == curTheme);
+            themesDir.findChildFiles(userThemeFiles, juce::File::findFiles, false, "*.osbtheme");
+            userThemeFiles.sort();
+            if (!userThemeFiles.isEmpty())
+            {
+                themeMenu.addSeparator();
+                themeMenu.addSectionHeader("USER THEMES (.osbtheme)");
+                const int nUser = std::min(userThemeFiles.size(), 40);
+                for (int u = 0; u < nUser; ++u)
+                {
+                    const auto uName = userThemeFiles[u].getFileNameWithoutExtension();
+                    themeMenu.addItem(500 + u, uName, true, curTheme < 0 && uiCtx.palette.name == uName);
+                }
+            }
         }
-        SpaceColours::activeTheme() = curTheme;
-        menu.addSubMenu("Hardware Theme (" + juce::String(SpaceColours::theme().name) + ")", themeMenu);
+        themeMenu.addSeparator();
+        themeMenu.addItem(290, "Import Theme (.osbtheme)...");
+        themeMenu.addItem(291, "Export Current Theme (.osbtheme)...");
+        themeMenu.addItem(292, "Open Themes Folder");
+        menu.addSubMenu("Hardware Theme (" + uiCtx.palette.name + ")", themeMenu);
+
+        juce::PopupMenu knobMenu;
+        const int curKnob = uiCtx.knobStyle;
+        for (int k = 0; k < SpaceColours::NUM_KNOB_STYLES; ++k)
+            knobMenu.addItem(400 + k, SpaceColours::knobStyleName(k), true, curKnob == k);
+        menu.addSubMenu("Knob Style (" + juce::String(SpaceColours::knobStyleName(curKnob)) + ")", knobMenu);
 
         juce::PopupMenu vizMenu;
         const int curViz = SpaceColours::vizMode();
@@ -606,7 +629,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         menu.addSubMenu("Visual FX (" + juce::String(SpaceColours::vizModeName(curViz)) + ")", vizMenu);
 
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&settingsButton),
-            [this](int r)
+            [this, userThemeFiles](int r)
             {
                 if (r == 0) return;
                 if (r == 1)
@@ -628,14 +651,68 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                 }
                 else if (r >= 200 && r < 200 + SpaceColours::NUM_THEMES)
                 {
-                    SpaceColours::activeTheme() = r - 200;
-                    const auto mCol = SpaceColours::theme().masterAccent;
-                    for (auto& mk : masterKnobs)
-                        if (mk.knob) mk.knob->setColour(juce::Slider::rotarySliderFillColourId, mCol);
-                    if (masterVolFader) masterVolFader->setColour(juce::Slider::trackColourId, mCol);
-                    stepGrid.refreshThemeColors();
-                    UserPrefs::saveTheme(SpaceColours::activeTheme(), SpaceColours::NUM_THEMES);
-                    stepGrid.repaint();
+                    processorRef.setBuiltinTheme(r - 200);
+                    UserPrefs::saveTheme(r - 200, SpaceColours::NUM_THEMES);
+                    syncInstanceThemeFromProcessor(true);
+                }
+                else if (r >= 500 && r < 500 + userThemeFiles.size())
+                {
+                    const auto f = userThemeFiles[r - 500];
+                    const auto jsonText = f.loadFileAsString();
+                    SpaceColours::ThemePalette testPal;
+                    if (SpaceColours::paletteFromJson(jsonText, testPal))
+                    {
+                        processorRef.setCustomTheme(testPal.name, jsonText);
+                        syncInstanceThemeFromProcessor(true);
+                    }
+                }
+                else if (r == 290)
+                {
+                    auto dir = UserPrefs::userThemesDir();
+                    dir.createDirectory();
+                    themeChooser = std::make_unique<juce::FileChooser>(
+                        "Import OldSchoolBox Theme (.osbtheme)", dir, "*.osbtheme;*.json");
+                    themeChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                        [this](const juce::FileChooser& fc) {
+                            const auto f = fc.getResult();
+                            if (!f.existsAsFile()) return;
+                            const auto jsonText = f.loadFileAsString();
+                            SpaceColours::ThemePalette pal;
+                            if (SpaceColours::paletteFromJson(jsonText, pal))
+                            {
+                                processorRef.setCustomTheme(pal.name, jsonText);
+                                syncInstanceThemeFromProcessor(true);
+                            }
+                        });
+                }
+                else if (r == 291)
+                {
+                    auto dir = UserPrefs::userThemesDir();
+                    dir.createDirectory();
+                    const auto safeName = uiCtx.palette.name.replaceCharacters(" /\\:*?\"<>|", "___________");
+                    themeChooser = std::make_unique<juce::FileChooser>(
+                        "Export Current Theme (.osbtheme)",
+                        dir.getChildFile(safeName + ".osbtheme"), "*.osbtheme");
+                    themeChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                        [this](const juce::FileChooser& fc) {
+                            auto f = fc.getResult();
+                            if (f == juce::File{}) return;
+                            if (!f.hasFileExtension(".osbtheme"))
+                                f = f.withFileExtension(".osbtheme");
+                            f.replaceWithText(SpaceColours::paletteToJson(uiCtx.palette));
+                        });
+                }
+                else if (r == 292)
+                {
+                    auto dir = UserPrefs::userThemesDir();
+                    dir.createDirectory();
+                    dir.revealToUser();
+                }
+                else if (r >= 400 && r < 400 + SpaceColours::NUM_KNOB_STYLES)
+                {
+                    processorRef.setKnobStyle(r - 400);
+                    UserPrefs::saveKnobStyle(r - 400);
+                    syncInstanceThemeFromProcessor(true);
                 }
                 else if (r >= 300 && r < 300 + SpaceColours::NUM_VIZ_MODES)
                 {
@@ -870,6 +947,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     bootStartMs = juce::Time::getMillisecondCounterHiRes();
     updateMasterFaceVisibility();
+    syncInstanceThemeFromProcessor(true);
     setSize(baseWidth(), baseHeight());
     startTimerHz(60);
 }
@@ -968,8 +1046,46 @@ void OldSchoolBoxView::syncAllGhosts()
     syncOne(autoDriftKnob.get());
 }
 
+void OldSchoolBoxView::syncInstanceThemeFromProcessor(bool force)
+{
+    const uint32_t gen = processorRef.instanceThemeGen.load(std::memory_order_acquire);
+    if (!force && gen == lastSyncedThemeGen)
+        return;
+
+    uiCtx.themeIdx   = processorRef.instanceThemeIdx.load(std::memory_order_acquire);
+    uiCtx.knobStyle  = processorRef.instanceKnobStyle.load(std::memory_order_acquire);
+    uiCtx.generation = gen;
+    if (uiCtx.themeIdx < 0)
+    {
+        juce::String ctName, ctJson;
+        processorRef.getCustomTheme(ctName, ctJson);
+        if (!SpaceColours::paletteFromJson(ctJson, uiCtx.palette))
+        {
+            uiCtx.themeIdx = 0;
+            uiCtx.palette  = SpaceColours::builtinTheme(0);
+        }
+    }
+    else
+    {
+        uiCtx.palette = SpaceColours::builtinTheme(uiCtx.themeIdx);
+    }
+
+    lastSyncedThemeGen = gen;
+    SpaceColours::ScopedContext ctxGuard(&uiCtx);
+    themeButton.setButtonText(uiCtx.palette.name);
+    const auto mCol = uiCtx.palette.masterAccent;
+    for (auto& mk : masterKnobs)
+        if (mk.knob) mk.knob->setColour(juce::Slider::rotarySliderFillColourId, mCol);
+    if (masterVolFader) masterVolFader->setColour(juce::Slider::trackColourId, mCol);
+    stepGrid.refreshThemeColors();
+    stepGrid.repaint();
+    repaint();
+}
+
 void OldSchoolBoxView::timerCallback()
 {
+    syncInstanceThemeFromProcessor(false);
+    SpaceColours::ScopedContext ctxGuard(&uiCtx);
     auto& seq = processorRef.sequencer;
     const int active = seq.activeScene.load(std::memory_order_acquire);
     const int queued = seq.queuedScene.load(std::memory_order_acquire);
@@ -1538,6 +1654,7 @@ void OldSchoolBoxView::refreshSceneVisuals()
 
 void OldSchoolBoxView::paint(juce::Graphics& g)
 {
+    SpaceColours::ScopedContext ctxGuard(&uiCtx);
     const float w = static_cast<float>(getWidth());
     const float h = static_cast<float>(getHeight());
     const bool isClipping = processorRef.masterClipping.load(std::memory_order_relaxed);
@@ -1808,7 +1925,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                 g.setColour(isClipping ? SpaceColours::neonRed : SpaceColours::neonRed.withAlpha(0.20f));
                 g.fillEllipse(static_cast<float>(clipX), static_cast<float>(clipY), 7.0f, 7.0f);
                 g.setFont(SpaceArt::monoFont(7.2f, true));
-                g.setColour(isClipping ? SpaceColours::neonRed : SpaceColours::textDim);
+                g.setColour(isClipping ? SpaceColours::neonRed : SpaceColours::txtDim());
                 g.drawText("CLIP", clipX + 10, clipY - 1, 30, 10, juce::Justification::centredLeft);
 
                 // Vertical 1176/SSL-style Gain Reduction (GR) meter right next to COMP GLUE knob
@@ -1817,7 +1934,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                 const auto grR = juce::Rectangle<float>(562.0f, static_cast<float>(modY + 48), 12.0f, 64.0f);
                 g.setColour(SpaceColours::oledBg());
                 g.fillRoundedRectangle(grR, 2.5f);
-                g.setColour(SpaceColours::sectionLine.withAlpha(0.65f));
+                g.setColour(SpaceColours::theme().sectionLine.withAlpha(0.65f));
                 g.drawRoundedRectangle(grR, 2.5f, 0.75f);
 
                 const int segs = 10;
@@ -1831,7 +1948,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                     g.fillRoundedRectangle(grR.getX() + 2.0f, sy, grR.getWidth() - 4.0f, sh, 1.0f);
                 }
                 g.setFont(SpaceArt::monoFont(7.0f, true));
-                g.setColour(grDb > 0.2f ? SpaceColours::themed(SpaceColours::neonOrange) : SpaceColours::textMid);
+                g.setColour(grDb > 0.2f ? SpaceColours::themed(SpaceColours::neonOrange) : SpaceColours::txtMid());
                 g.drawText(grDb > 0.2f ? ("-" + juce::String(grDb, 1) + "dB") : "GR",
                            550, modY + 118, 36, 12, juce::Justification::centred);
             }
@@ -1904,6 +2021,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
 
 void OldSchoolBoxView::paintOverChildren(juce::Graphics& g)
 {
+    SpaceColours::ScopedContext ctxGuard(&uiCtx);
     if (proHudOverlay.isVisible())
         return;
 
@@ -2096,8 +2214,7 @@ void OldSchoolBoxView::updateChaosBankLabel()
 static UserPrefs::Data applyGlobalUserPrefsOnce()
 {
     const auto prefs = UserPrefs::load(UserPrefs::defaultSettingsFile(), SpaceColours::NUM_THEMES);
-    SpaceColours::activeTheme() = prefs.themeIdx;
-    SpaceColours::vizMode()     = prefs.vizMode;
+    SpaceColours::vizMode() = prefs.vizMode;
     return prefs;
 }
 

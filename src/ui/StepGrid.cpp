@@ -707,6 +707,7 @@ void StepGrid::syncGhosts(juce::AudioProcessorValueTreeState& apvts, const juce:
 
 void StepGrid::refreshThemeColors()
 {
+    SpaceColours::ScopedContext ctxGuard(uiCtx);
     for (int ch = 0; ch < NUM_CH; ++ch)
     {
         const auto col = SpaceColours::channelColor(ch);
@@ -859,9 +860,10 @@ void StepGrid::syncFromSequencer()
 
 void StepGrid::rebuildStaticBackdrop()
 {
+    SpaceColours::ScopedContext ctxGuard(uiCtx);
     const int w = getWidth(), h = getHeight();
     if (w <= 0 || h <= 0) return;
-    lastBackdropTheme = SpaceColours::activeTheme();
+    lastBackdropGen = SpaceColours::currentThemeGeneration();
     staticBackdrop = juce::Image(juce::Image::RGB, w, h, true);
     juce::Graphics g(staticBackdrop);
     const auto& th = SpaceColours::theme();
@@ -1196,7 +1198,8 @@ void StepGrid::timerCallback()
 
 void StepGrid::paint(juce::Graphics& g)
 {
-    if (lastBackdropTheme != SpaceColours::activeTheme()
+    SpaceColours::ScopedContext ctxGuard(uiCtx);
+    if (lastBackdropGen != SpaceColours::currentThemeGeneration()
         || staticBackdrop.getWidth() != getWidth()
         || staticBackdrop.getHeight() != getHeight())
         rebuildStaticBackdrop();
@@ -1204,7 +1207,7 @@ void StepGrid::paint(juce::Graphics& g)
     if (staticBackdrop.isValid())
         g.drawImageAt(staticBackdrop, 0, 0);
     else
-        g.fillAll(SpaceColours::bg);
+        g.fillAll(SpaceColours::theme().bg);
 
     paintChannelStrips(g);
     paintCoreFrameAndStatus(g);
@@ -2216,7 +2219,7 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         const int absStep = pageOff + s;
         const bool isPlay = playing && (curStep == absStep);
         const bool beatHead = (s % 4 == 0);
-        g.setColour(isPlay ? juce::Colours::white : (beatHead ? chCol.withAlpha(0.90f) : SpaceColours::textDim));
+        g.setColour(isPlay ? juce::Colours::white : (beatHead ? chCol.withAlpha(0.90f) : SpaceColours::txtDim()));
         g.drawText(juce::String(s + 1), static_cast<int>(gridX + static_cast<float>(s) * colW),
                    static_cast<int>(oled.getY() + 31), static_cast<int>(colW), 12, juce::Justification::centred);
     }
@@ -2290,7 +2293,7 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
             const bool acc = sequencer.getBassAccent(ch - 6, absStep);
 
             g.setFont(SpaceArt::monoFont(7.0f, true));
-            g.setColour(on ? SpaceColours::textBright : SpaceColours::textDim);
+            g.setColour(on ? SpaceColours::textBright : SpaceColours::txtDim());
             g.drawText(noteNameFromOffset(sequencer.getBassNoteOffset(ch - 6, absStep)),
                        static_cast<int>(cx), static_cast<int>(midY + 2), static_cast<int>(colW), 14, juce::Justification::centred);
 
@@ -2335,7 +2338,7 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
                 g.drawLine(cx, centerY, cx, centerY + dy, 1.6f);
             }
             g.setColour(on ? (nudged ? SpaceColours::themed(SpaceColours::neonCyan).brighter(0.25f) : SpaceColours::themed(SpaceColours::neonCyan).withAlpha(0.85f))
-                           : SpaceColours::textDim.withAlpha(0.40f));
+                           : SpaceColours::txtDim().withAlpha(0.40f));
             g.fillEllipse(cx - 2.8f, centerY + dy - 2.8f, 5.6f, 5.6f);
         }
     }
@@ -2412,7 +2415,7 @@ void StepGrid::paintMatrixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         }
         else
         {
-            g.setColour(SpaceColours::textDim.withAlpha(0.55f));
+            g.setColour(SpaceColours::txtDim().withAlpha(0.55f));
             g.drawText(juce::String(s + 1), static_cast<int>(stepX(s)), static_cast<int>(oled.getY() + 24),
                        static_cast<int>(colW), 12, juce::Justification::centred);
         }
@@ -2489,7 +2492,7 @@ void StepGrid::paintMixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
                static_cast<int>(oled.getWidth() - 16), 15, juce::Justification::centred);
 
     g.setFont(SpaceArt::monoFont(8.5f, true));
-    g.setColour(SpaceColours::textMid);
+    g.setColour(SpaceColours::txtMid());
     g.drawText("KICK & BASS 303 SECONDARY", static_cast<int>(oled.getX() + 14), static_cast<int>(oled.getY() + 26), 220, 14, juce::Justification::centredLeft);
 
     static const char* secLabels[7] = { "K-PENV", "K-SUB", "K-RMBL", "B1-ACC", "B1-SC", "B2-ACC", "B2-SC" };
@@ -2508,7 +2511,7 @@ void StepGrid::paintMixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     g.drawHorizontalLine(static_cast<int>(oled.getY() + 104.0f), oled.getX() + 12.0f, oled.getRight() - 12.0f);
 
     g.setFont(SpaceArt::monoFont(8.5f, true));
-    g.setColour(SpaceColours::textMid);
+    g.setColour(SpaceColours::txtMid());
     g.drawText("STEREO PAN CONSOLE", static_cast<int>(oled.getX() + 14), static_cast<int>(oled.getY() + 110), 240, 14, juce::Justification::centredLeft);
 
     // Complete 4x2 Pan grid (all 8 channels) with flanking L / R micro-labels
@@ -2520,7 +2523,7 @@ void StepGrid::paintMixScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 
         // Micro L / R markers on either side of each bipolar Pan knob
         g.setFont(SpaceArt::silkFont(7.0f, true));
-        g.setColour(SpaceColours::textDim);
+        g.setColour(SpaceColours::txtDim());
         g.drawText("L", kb.getX() - 12, kb.getBottom() - 15, 11, 12, juce::Justification::centredRight);
         g.drawText("R", kb.getRight() + 1, kb.getBottom() - 15, 11, 12, juce::Justification::centredLeft);
 
@@ -2549,7 +2552,7 @@ void StepGrid::paintLfoScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     // Column headers (high contrast studio legibility)
     const float topY = oled.getY() + 30.0f;
     g.setFont(SpaceArt::silkFont(7.4f, true));
-    g.setColour(SpaceColours::textMid.brighter(0.15f));
+    g.setColour(SpaceColours::txtMid().brighter(0.15f));
     g.drawText("CH",     static_cast<int>(oled.getX() + 10),  static_cast<int>(topY), 48, 12, juce::Justification::centredLeft);
     g.drawText("ON",     static_cast<int>(oled.getX() + 62),  static_cast<int>(topY), 30, 12, juce::Justification::centred);
     g.drawText("TARGET", static_cast<int>(oled.getX() + 98),  static_cast<int>(topY), 58, 12, juce::Justification::centred);
@@ -2654,7 +2657,7 @@ void StepGrid::paintLfoScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     }
 
     g.setFont(SpaceArt::silkFont(7.2f, false));
-    g.setColour(SpaceColours::textMid);
+    g.setColour(SpaceColours::txtMid());
     g.drawText("CLICK CELLS TO TOGGLE / CYCLE   |   CLICK DEPTH BAR TO SET 0-50%",
                static_cast<int>(oled.getX() + 8), static_cast<int>(oled.getBottom() - 20),
                static_cast<int>(oled.getWidth() - 16), 14, juce::Justification::centred);
@@ -2891,7 +2894,7 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     }
 
     g.setFont(SpaceArt::monoFont(7.5f, false));
-    g.setColour(SpaceColours::textDim);
+    g.setColour(SpaceColours::txtDim());
     g.drawText("SWIPE STEPS TO PAINT  |  R-CLICK P1-P4: WAV / BANK / EUC / LOOP / REV / CLEAR",
                static_cast<int>(oled.getX() + 10), static_cast<int>(oled.getBottom() - 20),
                static_cast<int>(oled.getWidth() - 20), 13, juce::Justification::centred);
@@ -3058,7 +3061,7 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
                               bx + colW * 0.5f - 10.0f, specR.getBottom() - 34.0f - bh, 2, col, 0.16f);
 
         g.setFont(SpaceArt::monoFont(7.5f, true));
-        g.setColour(SpaceColours::textMid);
+        g.setColour(SpaceColours::txtMid());
         g.drawText(bandLbls[b], static_cast<int>(bx), static_cast<int>(specR.getBottom() - 14), static_cast<int>(colW), 12, juce::Justification::centred);
     }
 }

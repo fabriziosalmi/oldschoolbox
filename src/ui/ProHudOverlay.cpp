@@ -487,6 +487,7 @@ juce::String ProHudOverlay::noteNameFromOffset(int semis)
 
 void ProHudOverlay::paint(juce::Graphics& g)
 {
+    SpaceColours::ScopedContext ctxGuard(uiCtx);
     const auto& th = SpaceColours::theme();
     g.fillAll(th.bg.darker(0.18f));
     if (activeTab == Tab::Seq)
