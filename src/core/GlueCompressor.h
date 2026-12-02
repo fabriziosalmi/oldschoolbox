@@ -52,8 +52,10 @@ public:
     void process(float& L, float& R)
     {
         if (amount < 0.001f) return;
+        if (!std::isfinite(L)) L = 0.0f;
+        if (!std::isfinite(R)) R = 0.0f;
 
-        // 100 Hz 2-pole Butterworth Sidechain HPF on RMS body detector
+        // 90 Hz 2-pole Butterworth Sidechain HPF on RMS body detector
         const float hpL = tickScBiquad(L, scL);
         const float hpR = tickScBiquad(R, scR);
 
@@ -65,6 +67,13 @@ public:
 
         const float coef = (detector > envelope) ? attackCoeff : releaseCoeff;
         envelope = detector + (envelope - detector) * coef;
+
+        // Fast-path: below knee onset, zero gain reduction -> skip log10/pow completely
+        if (envelope <= kneeLowLin)
+        {
+            lastReductionDb = 0.0f;
+            return;
+        }
 
         const float envDb = 20.0f * std::log10(std::max(envelope, 1.0e-6f));
         const float overDb = envDb - thresholdDb;
@@ -120,6 +129,7 @@ private:
     float  thresholdDb     = -6.0f;
     float  kneeDb          = 5.0f;
     float  halfKnee        = 2.5f;
+    float  kneeLowLin      = 0.375f;
     float  ratioFactor     = 1.0f - 1.0f / 1.30f;
     float  makeupDb        = 0.0f;
 
@@ -135,6 +145,7 @@ private:
         const float ratio = 1.30f + amount * 3.30f;
         kneeDb      = 5.0f + amount * 5.0f;
         halfKnee    = kneeDb * 0.5f;
+        kneeLowLin  = std::pow(10.0f, (thresholdDb - halfKnee) / 20.0f);
         ratioFactor = 1.0f - 1.0f / ratio;
         makeupDb    = amount * 5.4f;
     }

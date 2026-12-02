@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <vector>
 
 #include "core/GlueCompressor.h"
@@ -203,6 +204,25 @@ int main()
         const float gr500 = measureGr(500.0);
         std::printf("glue SC HPF GR: 45Hz=%.2f dB  500Hz=%.2f dB\n", gr45, gr500);
         ok &= check(gr500 > gr45 + 1.5f, "glue 90Hz 2-pole SC HPF rejects sub pumping");
+    }
+
+    // 4. NaN / Inf hardening: corrupted input must never poison IIR/lookahead states
+    {
+        MasterDrive drv; GlueCompressor cmp; MasterLimiter lim;
+        drv.prepare(sampleRate); cmp.prepare(sampleRate); lim.prepare(sampleRate);
+        cmp.setAmount(0.75f);
+        float L = std::numeric_limits<float>::quiet_NaN();
+        float R = std::numeric_limits<float>::infinity();
+        drv.process(L, R, 0.8f); cmp.process(L, R); lim.process(L, R);
+        bool recovered = std::isfinite(L) && std::isfinite(R);
+        for (int i = 0; i < 200; ++i)
+        {
+            L = 0.4f * static_cast<float>(std::sin(2.0 * M_PI * 220.0 * i / sampleRate));
+            R = L;
+            drv.process(L, R, 0.8f); cmp.process(L, R); lim.process(L, R);
+            recovered = recovered && std::isfinite(L) && std::isfinite(R);
+        }
+        ok &= check(recovered, "master chain recovers cleanly from NaN/Inf");
     }
 
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;

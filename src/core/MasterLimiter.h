@@ -49,6 +49,9 @@ public:
 
     void process(float& L, float& R)
     {
+        if (!std::isfinite(L)) L = 0.0f;
+        if (!std::isfinite(R)) R = 0.0f;
+
         // Pre-gain (headroom)
         const float inL = L * headroomGain;
         const float inR = R * headroomGain;

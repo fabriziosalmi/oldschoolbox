@@ -657,7 +657,11 @@ public:
         if (!mainOn && !anyPadOn)
             return;
 
+        // Soft polyphony headroom so 4 simultaneous looped pads stay punchy without harsh clipping
+        if (anyPadOn && std::abs(padSum) > 0.75f)
+            padSum = fastTanh(padSum * 0.72f) * 1.38f;
         float s = mainRaw + padSum;
+        if (!std::isfinite(s)) s = 0.0f;
 
         // 1. Akai S950 Sample-Rate Reducer + 12-bit grit (#19)
         const int srDiv = 1 + static_cast<int>(grit * 7.0f);

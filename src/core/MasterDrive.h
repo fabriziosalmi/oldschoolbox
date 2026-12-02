@@ -32,6 +32,8 @@ public:
 
     void process(float& L, float& R, float amount)
     {
+        if (!std::isfinite(L)) L = 0.0f;
+        if (!std::isfinite(R)) R = 0.0f;
         amount = std::clamp(amount, 0.0f, 1.0f);
         if (amount < 0.001f)
         {

@@ -1531,30 +1531,34 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
                    72, 16, juce::Justification::centredRight);
     }
 
-    // ── Header 2 Active FX Badges (XY / ROLL / FILL / TIGHT / MONO / AUTO) ──
+    // ── Header 2 Active FX Badges (XY / ROLL / FILL / TIGHT / MONO / AUTO) — zero heap allocs ──
     {
-        struct FxBadge { juce::String txt; juce::Colour col; };
-        std::vector<FxBadge> badges;
+        struct FxBadge { const char* txt = nullptr; juce::Colour col; };
+        std::array<FxBadge, 6> badges {};
+        int badgeCount = 0;
+        auto pushBadge = [&](const char* txt, juce::Colour col) {
+            if (badgeCount < 6) badges[static_cast<size_t>(badgeCount++)] = { txt, col };
+        };
         if (chaosillatorRef.engaged.load(std::memory_order_relaxed))
-            badges.push_back({ "XY:" + juce::String(Chaosillator::targetName(chaosillatorRef.target.load(std::memory_order_relaxed))), SpaceColours::themed(SpaceColours::neonMagenta) });
+            pushBadge("XY", SpaceColours::themed(SpaceColours::neonMagenta));
         if (sequencer.fillHeld.load(std::memory_order_relaxed))
-            badges.push_back({ "ROLL", SpaceColours::themed(SpaceColours::neonCyan) });
+            pushBadge("ROLL", SpaceColours::themed(SpaceColours::neonCyan));
         else if (sequencer.fillStartBar.load(std::memory_order_relaxed) >= 0)
-            badges.push_back({ "FILL", SpaceColours::themed(SpaceColours::neonYellow) });
+            pushBadge("FILL", SpaceColours::themed(SpaceColours::neonYellow));
         if (apvtsRef.getRawParameterValue(ParamId::TIGHT)->load() > 0.5f)
-            badges.push_back({ "TIGHT", SpaceColours::themed(SpaceColours::neonOrange) });
+            pushBadge("TIGHT", SpaceColours::themed(SpaceColours::neonOrange));
         if (apvtsRef.getRawParameterValue(ParamId::MONO_SUB)->load() > 0.5f)
-            badges.push_back({ "MONO", greenCol });
+            pushBadge("MONO", greenCol);
         if (apvtsRef.getRawParameterValue(ParamId::AUTO_ENABLE)->load() > 0.5f)
-            badges.push_back({ "AUTO", SpaceColours::themed(SpaceColours::neonPurple) });
+            pushBadge("AUTO", SpaceColours::themed(SpaceColours::neonPurple));
 
         float rx = mainCard.getRight() - 8.0f;
         const float by = mainCard.getY() + 7.0f;
         g.setFont(SpaceArt::monoFont(7.6f, true));
-        for (int i = static_cast<int>(badges.size()) - 1; i >= 0; --i)
+        for (int i = badgeCount - 1; i >= 0; --i)
         {
             const auto& b = badges[static_cast<size_t>(i)];
-            const float bw = std::max(34.0f, static_cast<float>(b.txt.length()) * 5.6f + 10.0f);
+            const float bw = std::max(34.0f, static_cast<float>(std::strlen(b.txt)) * 5.6f + 10.0f);
             rx -= bw;
             if (rx < mainCard.getX() + 92.0f) break;
             const auto br = juce::Rectangle<float>(rx, by, bw, 16.0f);
