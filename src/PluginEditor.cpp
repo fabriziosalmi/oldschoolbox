@@ -411,7 +411,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
             applyThemeIdx((SpaceColours::activeTheme() + 1) % SpaceColours::NUM_THEMES);
         }
     };
-    addAndMakeVisible(themeButton);
+    addChildComponent(themeButton);
 
     vizButton.setComponentID("vizBtn");
     vizButton.setButtonText(SpaceColours::vizModeName(SpaceColours::vizMode()));
@@ -424,7 +424,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         stepGrid.repaint();
         repaint();
     };
-    addAndMakeVisible(vizButton);
+    addChildComponent(vizButton);
 
     syncButton.onClick = [this] {
         auto* param = processorRef.apvts.getRawParameterValue(ParamId::DELAY_SYNC);
@@ -527,8 +527,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     updateQntLabel();
     addAndMakeVisible(qntButton);
 
-    dragWavButton.setButtonText("WAV>");
-    dragWavButton.setTooltip("Drag & drop 4-bar 24-bit Master WAV into DAW (Left-drag) | Export Bus + Sampler Stems (Right-click)");
+    dragWavButton.setButtonText("EXPORT>");
+    dragWavButton.setTooltip("Left-drag: Drop 4-Bar 24-bit Master WAV into DAW | Right-click: Export WAV / MIDI / 10 Stems");
     dragWavButton.addMouseListener(this, false);
     dragWavButton.onGenerateFile = [this] {
         return processorRef.exportMasterWav4Bars(processorRef.getSampleRateSafe());
@@ -536,13 +536,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     addAndMakeVisible(dragWavButton);
 
     dragMidiButton.setButtonText("MID>");
-    dragMidiButton.setTooltip("Drag & drop 4-bar Drums + 303 MIDI into DAW");
-    dragMidiButton.onGenerateFile = [this] {
-        return LoopExporter::exportMidi4Bars(processorRef.sequencer,
-                                             processorRef.currentBpm.load(std::memory_order_relaxed),
-                                             processorRef.apvts.getRawParameterValue(ParamId::SWING)->load());
-    };
-    addAndMakeVisible(dragMidiButton);
+    dragMidiButton.setVisible(false);
+    addChildComponent(dragMidiButton);
 
     undoButton.setButtonText("UNDO");
     undoButton.setTooltip("Undo last sequencer edit (Cmd+Z)");
@@ -574,6 +569,87 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
             helpButton.getScreenBounds(), nullptr);
     };
     addAndMakeVisible(helpButton);
+
+    settingsButton.setComponentID("sysBtn");
+    settingsButton.setButtonText("");
+    settingsButton.setTooltip("System & View: MIDI Out, CC Presets, 13 Hardware Themes, Visual FX");
+    settingsButton.onClick = [this] {
+        juce::PopupMenu menu;
+        const bool midiOn = processorRef.apvts.getRawParameterValue(ParamId::MIDI_OUT)->load() > 0.5f;
+        menu.addSectionHeader("MIDI & HARDWARE");
+        menu.addItem(1, "MIDI Out (Sequence External Gear)", true, midiOn);
+
+        juce::PopupMenu ccMenu;
+        ccMenu.addItem(101, "Standard / Generic 16-Knob");
+        ccMenu.addItem(102, "Novation LaunchControl XL");
+        ccMenu.addItem(103, "Akai MidiMix");
+        ccMenu.addItem(104, "Live 303 + Master (Compact 16)");
+        ccMenu.addSeparator();
+        ccMenu.addItem(199, "Clear All MIDI CC Mappings");
+        menu.addSubMenu("MIDI Controller CC Presets", ccMenu);
+
+        menu.addSeparator();
+        menu.addSectionHeader("APPEARANCE");
+        juce::PopupMenu themeMenu;
+        const int curTheme = SpaceColours::activeTheme();
+        for (int i = 0; i < SpaceColours::NUM_THEMES; ++i)
+        {
+            SpaceColours::activeTheme() = i;
+            const juce::String nm = SpaceColours::theme().name;
+            themeMenu.addItem(200 + i, nm, true, i == curTheme);
+        }
+        SpaceColours::activeTheme() = curTheme;
+        menu.addSubMenu("Hardware Theme (" + juce::String(SpaceColours::theme().name) + ")", themeMenu);
+
+        juce::PopupMenu vizMenu;
+        const int curViz = SpaceColours::vizMode();
+        vizMenu.addItem(300, "OFF",    true, curViz == 0);
+        vizMenu.addItem(301, "SUBTLE", true, curViz == 1);
+        vizMenu.addItem(302, "RAVE",   true, curViz == 2);
+        menu.addSubMenu("Visual FX (" + juce::String(SpaceColours::vizModeName(curViz)) + ")", vizMenu);
+
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&settingsButton),
+            [this](int r)
+            {
+                if (r == 0) return;
+                if (r == 1)
+                {
+                    if (auto* p = processorRef.apvts.getParameter(ParamId::MIDI_OUT))
+                    {
+                        const bool cur = p->getValue() > 0.5f;
+                        p->setValueNotifyingHost(cur ? 0.0f : 1.0f);
+                    }
+                }
+                else if (r >= 101 && r <= 104)
+                {
+                    MidiControllerPresets::apply(processorRef.midiLearn,
+                        static_cast<MidiControllerPresets::PresetId>(r - 100));
+                }
+                else if (r == 199)
+                {
+                    processorRef.midiLearn.deserializeMappings("");
+                }
+                else if (r >= 200 && r < 200 + SpaceColours::NUM_THEMES)
+                {
+                    SpaceColours::activeTheme() = r - 200;
+                    const auto mCol = SpaceColours::theme().masterAccent;
+                    for (auto& mk : masterKnobs)
+                        if (mk.knob) mk.knob->setColour(juce::Slider::rotarySliderFillColourId, mCol);
+                    if (masterVolFader) masterVolFader->setColour(juce::Slider::trackColourId, mCol);
+                    stepGrid.refreshThemeColors();
+                    UserPrefs::saveTheme(SpaceColours::activeTheme());
+                    stepGrid.repaint();
+                }
+                else if (r >= 300 && r <= 302)
+                {
+                    SpaceColours::vizMode() = r - 300;
+                    UserPrefs::saveVizMode(SpaceColours::vizMode());
+                    stepGrid.repaint();
+                }
+                repaint();
+            });
+    };
+    addAndMakeVisible(settingsButton);
 
     updateDownloadUrl = UpdateChecker::kReleasesPageUrl;
     updateButton.setButtonText(juce::String("v") + ProjectInfo::versionString);
@@ -613,7 +689,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     };
     addAndMakeVisible(fillButton);
 
-    initButton.setButtonText("INIT");
+    initButton.setButtonText("PRESET");
     initButton.setTooltip("Init / User & Factory Presets");
     initButton.onClick = [this] {
         juce::PopupMenu menu;
@@ -760,7 +836,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     midiOutButton.addMouseListener(this, false);
     midiOutAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         p.apvts, ParamId::MIDI_OUT, midiOutButton);
-    addAndMakeVisible(midiOutButton);
+    addChildComponent(midiOutButton);
 
     tightButton.setButtonText("TIGHT");
     tightButton.setTooltip("Tight Bass — lower mono fold (150 Hz) + master low-cut HP @ 40 Hz");
@@ -1011,6 +1087,15 @@ void OldSchoolBoxView::timerCallback()
     undoButton.setEnabled(processorRef.sequencerUndo.canUndo());
     redoButton.setEnabled(processorRef.sequencerUndo.canRedo());
 
+    const bool autoOn = autoButton.getToggleState();
+    if (autoOn != lastAutoExpanded)
+    {
+        lastAutoExpanded = autoOn;
+        if (autoMutKnob)   autoMutKnob->setVisible(autoOn);
+        if (autoDriftKnob) autoDriftKnob->setVisible(autoOn);
+        repaint(0, 0, getWidth(), TITLE_H);
+    }
+
     if (!bootDone)
     {
         if (juce::Time::getMillisecondCounterHiRes() - bootStartMs >= 360.0)
@@ -1028,19 +1113,64 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
 {
     if (e.eventComponent == &dragWavButton && e.mods.isPopupMenu())
     {
-        ioChooser = std::make_unique<juce::FileChooser>(
-            "Export 8 Bus Stems (24-bit 4-Bar WAVs)",
-            juce::File::getSpecialLocation(juce::File::userDesktopDirectory));
-        ioChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-            [this](const juce::FileChooser& fc)
+        juce::PopupMenu menu;
+        menu.addSectionHeader("EXPORT 4-BAR LOOP");
+        menu.addItem(1, "Save 24-bit Master WAV...");
+        menu.addItem(2, "Save Drums + 303 MIDI (.mid)...");
+        menu.addItem(3, "Export 10 Bus + Sampler Stems (WAV)...");
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&dragWavButton),
+            [this](int r)
             {
-                const auto dir = fc.getResult();
-                if (dir == juce::File{}) return;
-                LoopExporter::exportStems4Bars(
-                    processorRef.sequencer, processorRef.apvts,
-                    processorRef.currentBpm.load(std::memory_order_relaxed),
-                    processorRef.getSampleRateSafe(), dir,
-                    &processorRef.chaosBus, &processorRef.chaosBusB, &processorRef.beatLfo);
+                if (r == 1)
+                {
+                    ioChooser = std::make_unique<juce::FileChooser>(
+                        "Save 4-Bar 24-bit Master WAV",
+                        juce::File::getSpecialLocation(juce::File::userDesktopDirectory)
+                            .getChildFile("OldSchoolBox_Master.wav"), "*.wav");
+                    ioChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                        [this](const juce::FileChooser& fc)
+                        {
+                            auto dst = fc.getResult();
+                            if (dst == juce::File{}) return;
+                            auto tmp = processorRef.exportMasterWav4Bars(processorRef.getSampleRateSafe());
+                            if (tmp.existsAsFile()) tmp.copyFileTo(dst);
+                        });
+                }
+                else if (r == 2)
+                {
+                    ioChooser = std::make_unique<juce::FileChooser>(
+                        "Save 4-Bar Drums + 303 MIDI",
+                        juce::File::getSpecialLocation(juce::File::userDesktopDirectory)
+                            .getChildFile("OldSchoolBox_Loop.mid"), "*.mid");
+                    ioChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                        [this](const juce::FileChooser& fc)
+                        {
+                            auto dst = fc.getResult();
+                            if (dst == juce::File{}) return;
+                            auto tmp = LoopExporter::exportMidi4Bars(
+                                processorRef.sequencer,
+                                processorRef.currentBpm.load(std::memory_order_relaxed),
+                                processorRef.apvts.getRawParameterValue(ParamId::SWING)->load());
+                            if (tmp.existsAsFile()) tmp.copyFileTo(dst);
+                        });
+                }
+                else if (r == 3)
+                {
+                    ioChooser = std::make_unique<juce::FileChooser>(
+                        "Export 10 Bus + Sampler Stems (24-bit 4-Bar WAVs)",
+                        juce::File::getSpecialLocation(juce::File::userDesktopDirectory));
+                    ioChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                        [this](const juce::FileChooser& fc)
+                        {
+                            const auto dir = fc.getResult();
+                            if (dir == juce::File{}) return;
+                            LoopExporter::exportStems4Bars(
+                                processorRef.sequencer, processorRef.apvts,
+                                processorRef.currentBpm.load(std::memory_order_relaxed),
+                                processorRef.getSampleRateSafe(), dir,
+                                &processorRef.chaosBus, &processorRef.chaosBusB, &processorRef.beatLfo);
+                        });
+                }
             });
         return;
     }
@@ -1420,31 +1550,31 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
     const auto& th = SpaceColours::theme();
     g.fillAll(th.bg);
 
-    // ── Symmetric 3-Pillar Top Studio Header Bar (Left 0..428 | Center 432..848 | Right 852..1280) ──
+    // ── Studio Minimal 3-Pillar Top Header Bar (Left 0..428 | Center 432..848 | Right 852..1280) ──
     {
         g.setColour(th.headerBg);
         g.fillRect(0, 0, getWidth(), TITLE_H);
 
-        // Left Pillar: Brand + Edit/Help group pill + Export group pill
+        // Left Pillar: Brand + version | PRESET | Undo/Redo pill
         g.setFont(SpaceArt::silkFont(8.5f, true));
         g.setColour(SpaceColours::txtDim());
-        g.drawText("OLDSCHOOLBOX MKII", 12, 6, 130, 14, juce::Justification::centredLeft);
+        g.drawText("OLDSCHOOLBOX", 12, 6, 96, 14, juce::Justification::centredLeft);
 
-        const auto topLay = UiLayout::TopBar::compute(StepGrid::CORE_X, StepGrid::CORE_W);
+        const bool autoOn = autoButton.getToggleState();
+        const auto topLay = UiLayout::TopBar::compute(StepGrid::CORE_X, StepGrid::CORE_W, autoOn);
         auto drawTopGroupPill = [&](juce::Rectangle<float> r) {
             g.setColour(SpaceColours::keyOffBg());
             g.fillRoundedRectangle(r, 3.0f);
             g.setColour(SpaceColours::borderSubtle());
             g.drawRoundedRectangle(r, 3.0f, 0.7f);
         };
-        drawTopGroupPill(topLay.editGroupPill);   // Edit & Help [↺ ↻ ?]
-        drawTopGroupPill(topLay.exportGroupPill); // Export [↓WAV ↓MID]
-        drawTopGroupPill(topLay.autoGroupPill);   // Auto [AUTO MUT DRF]
+        drawTopGroupPill(topLay.editGroupPill); // [↺ ↻]
+        drawTopGroupPill(topLay.autoGroupPill); // [AUTO] or [AUTO MUT DRF]
 
-        // Center Pillar (432..848 — pixel-exact alignment with Center Core CRT; right 62px reserved for version/update badge)
+        // Center Pillar (432..848 — pixel-exact alignment with Center Core CRT; clean hint bar)
         {
             const auto midR = juce::Rectangle<float>(static_cast<float>(StepGrid::CORE_X), 3.0f,
-                                                     static_cast<float>(StepGrid::CORE_W - 62), 20.0f);
+                                                     static_cast<float>(StepGrid::CORE_W), 20.0f);
             if (activeTopHint.isNotEmpty())
             {
                 g.setColour(SpaceColours::keyHoverBg());
@@ -1458,24 +1588,22 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             }
             else
             {
-                static const char* kSc[4] = { "A", "B", "C", "D" };
-                const int scIdx = std::clamp(processorRef.sequencer.activeScene.load(std::memory_order_relaxed), 0, 3);
-                const int bpmI  = static_cast<int>(std::round(processorRef.currentBpm.load(std::memory_order_relaxed)));
                 const double srK = processorRef.getSampleRateSafe() / 1000.0;
-                const juce::String status = "SCENE " + juce::String(kSc[scIdx])
-                                          + "   |   " + juce::String(bpmI) + " BPM"
-                                          + "   |   " + juce::String(srK, 1) + " kHz";
-                g.setFont(SpaceArt::monoFont(10.0f, true));
-                g.setColour(SpaceColours::txtMid());
+                const juce::String status = juce::String(srK, 1) + " kHz";
+                g.setFont(SpaceArt::monoFont(9.5f, true));
+                g.setColour(SpaceColours::txtDim());
                 g.drawText(status, midR.toNearestInt(), juce::Justification::centred);
             }
         }
 
-        // Right Pillar: Micro-labels for AUTO MUT & DRF mini-knobs inside Auto pill
-        g.setFont(SpaceArt::silkFont(7.0f, true));
-        g.setColour(SpaceColours::txtMid());
-        g.drawText("MUT", 1122, 6, 24, 14, juce::Justification::centredRight);
-        g.drawText("DRF", 1176, 6, 24, 14, juce::Justification::centredRight);
+        // Right Pillar: Micro-labels for AUTO MUT & DRF mini-knobs (only visible when AUTO is ON)
+        if (autoOn)
+        {
+            g.setFont(SpaceArt::silkFont(7.0f, true));
+            g.setColour(SpaceColours::txtMid());
+            g.drawText("MUT", 996, 6, 24, 14, juce::Justification::centredRight);
+            g.drawText("DRF", 1050, 6, 24, 14, juce::Justification::centredRight);
+        }
 
         SpaceArt::drawInvader(g, 0, animFrame, w - 26.0f, 6.0f, 2,
                               isClipping ? SpaceColours::neonRed : SpaceColours::themed(SpaceColours::neonGreen),
@@ -1829,24 +1957,24 @@ void OldSchoolBoxView::resized()
     stepGrid.setBounds(0, TITLE_H, getWidth(), masterY - TITLE_H);
     proHudOverlay.setBounds(0, TITLE_H, getWidth(), masterY - TITLE_H);
 
-    // ── Symmetric 3-Pillar Top Header Utility Controls (procedural UiLayout::TopBar) ──
-    const auto topLay = UiLayout::TopBar::compute(StepGrid::CORE_X, StepGrid::CORE_W);
+    // ── Studio Minimal 3-Pillar Top Header Utility Controls (procedural UiLayout::TopBar) ──
+    const bool autoOn = autoButton.getToggleState();
+    lastAutoExpanded = autoOn;
+    const auto topLay = UiLayout::TopBar::compute(StepGrid::CORE_X, StepGrid::CORE_W, autoOn);
+    updateButton.setBounds  (topLay.update);
+    initButton.setBounds    (topLay.init);
     undoButton.setBounds    (topLay.undo);
     redoButton.setBounds    (topLay.redo);
-    helpButton.setBounds    (topLay.help);
 
     dragWavButton.setBounds (topLay.wav);
-    dragMidiButton.setBounds(topLay.mid);
-    initButton.setBounds    (topLay.init);
-    updateButton.setBounds  (topLay.update);
-
-    midiOutButton.setBounds (topLay.midi);
-    themeButton.setBounds   (topLay.theme);
-    vizButton.setBounds     (topLay.viz);
-
     autoButton.setBounds    (topLay.autoBtn);
     autoMutKnob->setBounds  (topLay.autoMut);
     autoDriftKnob->setBounds(topLay.autoDrift);
+    autoMutKnob->setVisible  (autoOn);
+    autoDriftKnob->setVisible(autoOn);
+
+    settingsButton.setBounds(topLay.settings);
+    helpButton.setBounds    (topLay.help);
 
     // ── Center Core Transport Strip Overlay (all aligned on 28px row inside 3U Main HUD) ──
     const int ty = TITLE_H + 198;

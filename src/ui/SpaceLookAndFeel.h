@@ -1057,8 +1057,8 @@ public:
             return;
         }
 
-        // Export / Import arrows: WAV> / MID> / DROP WAV -> [↓ WAV] / [↓ MID]
-        if (text == "WAV>" || text == "MID>" || text == "DROP WAV")
+        // Export / Import arrows: WAV> / MID> / DROP WAV / EXPORT> -> [↓ WAV] / [↓ MID] / [↓ EXPORT]
+        if (text == "WAV>" || text == "MID>" || text == "DROP WAV" || text == "EXPORT>")
         {
             const bool isImport = (text == "DROP WAV");
             const auto col = isImport ? SpaceColours::themed(SpaceColours::neonMagenta).withAlpha(hover ? 1.0f : 0.90f)
@@ -1074,23 +1074,41 @@ public:
             g.strokePath(arr, juce::PathStrokeType(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             g.drawHorizontalLine(static_cast<int>(cy + 4.3f), ax - 3.6f, ax + 3.6f);
             g.setFont(SpaceArt::silkFont(8.0f, true));
-            const juce::String lbl = (text == "MID>") ? "MID" : (isImport ? "LOAD WAV" : "WAV");
+            const juce::String lbl = (text == "EXPORT>") ? "EXPORT"
+                                   : (text == "MID>") ? "MID" : (isImport ? "LOAD WAV" : "WAV");
             g.drawText(lbl, static_cast<int>(b.getX() + 18.0f), static_cast<int>(b.getY()),
                        static_cast<int>(b.getWidth() - 20.0f), static_cast<int>(b.getHeight()), juce::Justification::centred);
             return;
         }
 
-        // INIT / Presets -> [☰ INIT]
-        if (text == "INIT")
+        // PRESET / INIT menu -> [☰ PRESET] (neutral hardware style, no red danger border)
+        if (text == "INIT" || text == "PRESET")
         {
-            const auto col = hover ? (lightTheme ? juce::Colour(0xffb52332) : juce::Colour(0xfff5a5a5)) : SpaceColours::txtMid();
+            const auto col = hover ? SpaceColours::txtBright() : SpaceColours::txtMid();
             g.setColour(col);
-            const float lx = b.getX() + 7.5f;
+            const float lx = b.getX() + 8.0f;
             for (int i = -1; i <= 1; ++i)
                 g.drawHorizontalLine(static_cast<int>(cy + static_cast<float>(i) * 2.8f), lx, lx + 7.0f);
             g.setFont(SpaceArt::silkFont(8.0f, true));
-            g.drawText("INIT", static_cast<int>(b.getX() + 17.0f), static_cast<int>(b.getY()),
+            g.drawText(text, static_cast<int>(b.getX() + 17.0f), static_cast<int>(b.getY()),
                        static_cast<int>(b.getWidth() - 19.0f), static_cast<int>(b.getHeight()), juce::Justification::centred);
+            return;
+        }
+
+        // System / Settings Gear Icon -> [⚙] (crisp vector 6-tooth gear, cross-platform safe)
+        if (btn.getComponentID() == "sysBtn")
+        {
+            const auto col = hover ? SpaceColours::txtBright() : SpaceColours::txtMid();
+            g.setColour(col);
+            const float gx = b.getCentreX();
+            const float gy = b.getCentreY();
+            g.drawEllipse(gx - 3.2f, gy - 3.2f, 6.4f, 6.4f, 1.3f);
+            for (int t = 0; t < 6; ++t)
+            {
+                const float ang = static_cast<float>(t) * 1.04719755f;
+                const float cs = std::cos(ang), sn = std::sin(ang);
+                g.drawLine(gx + cs * 3.3f, gy + sn * 3.3f, gx + cs * 5.2f, gy + sn * 5.2f, 1.5f);
+            }
             return;
         }
 
