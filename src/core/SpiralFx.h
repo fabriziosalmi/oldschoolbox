@@ -35,6 +35,7 @@ public:
         // Filters & smoothers
         hpAlpha     = static_cast<float>(std::exp(-Dsp::TWO_PI * 300.0 / sampleRate));
         lpAlpha     = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 5800.0 / sampleRate));
+        dcAlpha     = static_cast<float>(std::exp(-Dsp::TWO_PI * 18.0 / sampleRate));
         sendAlpha   = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate)));
         gateAlpha   = 1.0f - static_cast<float>(std::exp(-1.0 / (0.0025 * sampleRate)));
         delayAlpha  = 1.0f - static_cast<float>(std::exp(-1.0 / (0.008 * sampleRate)));
@@ -48,6 +49,7 @@ public:
         hp1R = hp1PrevR = hp2R = hp2PrevR = 0.0f;
         fbHpL = fbHpPrevL = fbHpR = fbHpPrevR = 0.0f;
         fbLpL = fbLpR = 0.0f;
+        dcPrevL = dcOutL = dcPrevR = dcOutR = 0.0f;
         sendEnv = 0.0f;
         gateEnv = 1.0f;
         tailEnergy = 0.0f;
@@ -134,22 +136,30 @@ public:
             const float flDelL = (0.0006f + lfoL * 0.0056f) * static_cast<float>(sampleRate);
             const float flDelR = (0.0006f + lfoR * 0.0056f) * static_cast<float>(sampleRate);
 
-            auto readInterp = [](const std::vector<float>& buf, int wPos, int sz, float del) -> float {
+            auto readHermite = [](const std::vector<float>& buf, int wPos, int sz, float del) -> float {
                 const int di = static_cast<int>(del);
-                const float fr = del - static_cast<float>(di);
-                int r0 = wPos - di;
-                if (r0 < 0) r0 += sz;
-                int r1 = r0 - 1;
-                if (r1 < 0) r1 += sz;
-                return buf[static_cast<size_t>(r0)] * (1.0f - fr) + buf[static_cast<size_t>(r1)] * fr;
+                const float f = del - static_cast<float>(di);
+                int i1 = wPos - di;     if (i1 < 0)   i1 += sz;
+                int i0 = i1 + 1;        if (i0 >= sz) i0 -= sz;
+                int i2 = i1 - 1;        if (i2 < 0)   i2 += sz;
+                int i3 = i2 - 1;        if (i3 < 0)   i3 += sz;
+                const float y0 = buf[static_cast<size_t>(i0)];
+                const float y1 = buf[static_cast<size_t>(i1)];
+                const float y2 = buf[static_cast<size_t>(i2)];
+                const float y3 = buf[static_cast<size_t>(i3)];
+                const float c0 = y1;
+                const float c1 = 0.5f * (y2 - y0);
+                const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+                const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+                return ((c3 * f + c2) * f + c1) * f + c0;
             };
 
-            const float flTapL = readInterp(flangeL, flangeWrite, flangeSize, flDelL);
-            const float flTapR = readInterp(flangeR, flangeWrite, flangeSize, flDelR);
+            const float flTapL = readHermite(flangeL, flangeWrite, flangeSize, flDelL);
+            const float flTapR = readHermite(flangeR, flangeWrite, flangeSize, flDelR);
 
             // Resonant metallic jet flange feedback (soft-limited + NaN/Inf safe)
-            const float flWrL = std::tanh(hp2L + flTapL * 0.64f);
-            const float flWrR = std::tanh(hp2R + flTapR * 0.64f);
+            const float flWrL = fastTanh(hp2L + flTapL * 0.64f);
+            const float flWrR = fastTanh(hp2R + flTapR * 0.64f);
             flangeL[static_cast<size_t>(flangeWrite)] = std::isfinite(flWrL) ? flWrL : 0.0f;
             flangeR[static_cast<size_t>(flangeWrite)] = std::isfinite(flWrR) ? flWrR : 0.0f;
             if (++flangeWrite >= flangeSize) flangeWrite = 0;
@@ -157,19 +167,19 @@ public:
             float fL = (hp2L + flTapL * 0.85f) * 0.65f;
             float fR = (hp2R + flTapR * 0.85f) * 0.65f;
 
-            // 3. Distortion / Grit range (0..100%, asymmetric analog clip + subtle fold)
+            // 3. Distortion / Grit range (0..100%, asymmetric analog clip)
             if (drv > 0.002f)
             {
                 const float bL = fL * driveGain + driveBias;
                 const float bR = fR * driveGain + driveBias;
-                fL = (std::tanh(bL) - driveBiasTanh) * driveComp;
-                fR = (std::tanh(bR) - driveBiasTanh) * driveComp;
+                fL = (fastTanh(bL) - driveBiasTanh) * driveComp;
+                fR = (fastTanh(bR) - driveBiasTanh) * driveComp;
             }
 
             // 4. Beat-synced 3/16 Decaying Dub Delay with 300 Hz HPF + 5.8 kHz LP damping in feedback
             smoothedDelay += delayAlpha * (targetDelay - smoothedDelay);
-            const float dL = readInterp(delayL, delayWrite, delaySize, smoothedDelay);
-            const float dR = readInterp(delayR, delayWrite, delaySize, smoothedDelay);
+            const float dL = readHermite(delayL, delayWrite, delaySize, smoothedDelay);
+            const float dR = readHermite(delayR, delayWrite, delaySize, smoothedDelay);
 
             const float fbAmt = isLatch ? 0.80f : 0.76f; // clean progressive volume decay
             const float fbInL = fL + dL * fbAmt;
@@ -180,8 +190,8 @@ public:
             fbLpL += lpAlpha * (fbHpL - fbLpL);
             fbLpR += lpAlpha * (fbHpR - fbLpR);
 
-            const float dlWrL = std::tanh(fbLpL * 1.05f);
-            const float dlWrR = std::tanh(fbLpR * 1.05f);
+            const float dlWrL = fastTanh(fbLpL * 1.05f);
+            const float dlWrR = fastTanh(fbLpR * 1.05f);
             delayL[static_cast<size_t>(delayWrite)] = std::isfinite(dlWrL) ? dlWrL : 0.0f;
             delayR[static_cast<size_t>(delayWrite)] = std::isfinite(dlWrR) ? dlWrR : 0.0f;
             if (++delayWrite >= delaySize) delayWrite = 0;
@@ -191,8 +201,11 @@ public:
             const float targetGate = (gatePhase < 0.56f) ? 1.0f : 0.08f; // deep rhythmic chop (leaves tiny air)
             gateEnv += gateAlpha * (targetGate - gateEnv);
 
-            const float wetL = (fL * 0.45f + dL * 0.92f) * gateEnv;
-            const float wetR = (fR * 0.45f + dR * 0.92f) * gateEnv;
+            float wetL = (fL * 0.45f + dL * 0.92f) * gateEnv;
+            float wetR = (fR * 0.45f + dR * 0.92f) * gateEnv;
+            // 18 Hz DC blocker on spiral wet return (clears any asymmetric grit offset)
+            dcOutL = (wetL - dcPrevL) + dcAlpha * dcOutL; dcPrevL = wetL; wetL = dcOutL;
+            dcOutR = (wetR - dcPrevR) + dcAlpha * dcOutR; dcPrevR = wetR; wetR = dcOutR;
 
             // Balanced mono-leaning return (Mid + 35% Side) + subtle kick ducking
             const float mid  = 0.5f * (wetL + wetR);
@@ -222,13 +235,14 @@ private:
     int delaySize = 128, delayWrite = 0;
     float smoothedDelay = 6000.0f;
 
-    float hpAlpha = 0.95f, lpAlpha = 0.45f;
+    float hpAlpha = 0.95f, lpAlpha = 0.45f, dcAlpha = 0.997f;
     float sendAlpha = 0.004f, gateAlpha = 0.01f, delayAlpha = 0.003f;
 
     float hp1L = 0.0f, hp1PrevL = 0.0f, hp2L = 0.0f, hp2PrevL = 0.0f;
     float hp1R = 0.0f, hp1PrevR = 0.0f, hp2R = 0.0f, hp2PrevR = 0.0f;
     float fbHpL = 0.0f, fbHpPrevL = 0.0f, fbHpR = 0.0f, fbHpPrevR = 0.0f;
     float fbLpL = 0.0f, fbLpR = 0.0f;
+    float dcPrevL = 0.0f, dcOutL = 0.0f, dcPrevR = 0.0f, dcOutR = 0.0f;
 
     float sendEnv = 0.0f;
     float gateEnv = 1.0f;

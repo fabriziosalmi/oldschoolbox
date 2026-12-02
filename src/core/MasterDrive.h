@@ -92,8 +92,10 @@ private:
 
     static float saturateMackie(float x, float amount) noexcept
     {
+        // Smooth 0..1 engagement across amount in [0, 0.05] so engaging drive from 0 never jumps to 20% wet
+        const float engage = std::min(1.0f, amount * 20.0f);
         const float driveGain = 1.0f + amount * 7.5f;
-        const float wet = 0.20f + amount * 0.68f;
+        const float wet = (0.20f + amount * 0.68f) * engage;
         const float bias = amount * 0.065f;
         const float pre = x + x * x * amount * 0.055f + bias;
         const float shaped = fastTanh(pre * driveGain) - fastTanh(bias * driveGain);
@@ -120,7 +122,8 @@ private:
         // Post-saturation DC blocker (~14 Hz)
         dcOut = (y - dcPrev) + dcAlpha * dcOut;
         dcPrev = y;
-        return dcOut;
+        const float engage = std::min(1.0f, amount * 20.0f);
+        return x + engage * (dcOut - x);
     }
 
     double sampleRate = 44100.0;

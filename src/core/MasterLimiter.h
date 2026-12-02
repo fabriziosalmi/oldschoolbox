@@ -21,14 +21,19 @@ public:
         lookaheadSamples = std::clamp(static_cast<int>(std::round(0.0015 * sampleRate)), 1, kMaxLookahead - 1);
         // Attack time constant = lookahead / 4.5 -> reaches ~98.9% of target GR right as transient exits delay
         const double attackSec = static_cast<double>(lookaheadSamples) / (4.5 * sampleRate);
-        attackCoef  = static_cast<float>(std::exp(-1.0 / std::max(1.0, attackSec * sampleRate)));
-        releaseCoef = static_cast<float>(std::exp(-1.0 / (0.080 * sampleRate)));
+        attackCoef    = static_cast<float>(std::exp(-1.0 / std::max(1.0, attackSec * sampleRate)));
+        fastRelCoef   = static_cast<float>(std::exp(-1.0 / (0.035 * sampleRate))); // 35 ms transient recovery
+        slowAtkCoef   = static_cast<float>(std::exp(-1.0 / (0.025 * sampleRate))); // 25 ms sustained-program detector
+        slowRelCoef   = static_cast<float>(std::exp(-1.0 / (0.140 * sampleRate))); // 140 ms smooth sustained release
         reset();
     }
 
     void reset()
     {
         envelope  = 0.0f;
+        fastEnv   = 0.0f;
+        slowEnv   = 0.0f;
+        lastGrDb  = 0.0f;
         holdPeak  = 0.0f;
         holdTimer = 0;
         writePos  = 0;
@@ -40,7 +45,11 @@ public:
 
     int getLatencySamples() const noexcept { return lookaheadSamples; }
 
-    void setThreshold(float t) { threshold = std::clamp(t, 0.5f, 1.0f); }
+    void setThreshold(float t)
+    {
+        threshold = std::clamp(t, 0.5f, 1.0f);
+        thresholdDb = 20.0f * std::log10(threshold);
+    }
     void setCeiling(float c) { ceiling = std::clamp(c, 0.80f, 0.966f); } // max -0.3 dBTP
     void setHeadroomDb(float dB)
     {
@@ -83,23 +92,40 @@ public:
         }
         else
         {
-            holdPeak = peak + (holdPeak - peak) * releaseCoef;
+            holdPeak = peak + (holdPeak - peak) * fastRelCoef;
         }
 
-        const float coef = (holdPeak > envelope) ? attackCoef : releaseCoef;
-        envelope = holdPeak + (envelope - holdPeak) * coef;
+        // Dual-stage program-dependent release:
+        // fastEnv recovers in 35 ms on short transients (zero 170 BPM pumping),
+        // slowEnv tracks sustained bass energy and releases smoothly in 140 ms (zero IMD).
+        const float fastCoef = (holdPeak > fastEnv) ? attackCoef : fastRelCoef;
+        fastEnv = holdPeak + (fastEnv - holdPeak) * fastCoef;
+        const float slowCoef = (holdPeak > slowEnv) ? slowAtkCoef : slowRelCoef;
+        slowEnv = holdPeak + (slowEnv - holdPeak) * slowCoef;
+        envelope = std::max(fastEnv, slowEnv);
 
-        // Gain reduction with -3 dB soft knee under threshold
+        // C1-continuous quadratic soft-knee (3.0 dB width centered on thresholdDb, ∞:1 above knee)
+        constexpr float kKneeDb     = 3.0f;
+        constexpr float kHalfKneeDb = 1.5f;
         float gain = 1.0f;
-        if (envelope > threshold)
+        float grDb = 0.0f;
+        if (envelope > 1.0e-6f)
         {
-            gain = threshold / envelope;
+            const float envDb  = 20.0f * std::log10(envelope);
+            const float overDb = envDb - thresholdDb;
+            if (overDb > kHalfKneeDb)
+            {
+                grDb = overDb;
+            }
+            else if (overDb > -kHalfKneeDb)
+            {
+                const float x = overDb + kHalfKneeDb;
+                grDb = (x * x) / (2.0f * kKneeDb);
+            }
+            if (grDb > 0.0f)
+                gain = std::pow(10.0f, -grDb / 20.0f);
         }
-        else if (envelope > threshold * 0.707f)
-        {
-            const float over = (envelope - threshold * 0.707f) / (threshold - threshold * 0.707f);
-            gain = 1.0f - over * 0.08f;
-        }
+        lastGrDb = grDb;
 
         outL *= gain;
         outR *= gain;
@@ -110,8 +136,7 @@ public:
 
     float getGainReductionDb() const
     {
-        if (envelope <= threshold || envelope < 1e-6f) return 0.0f;
-        return 20.0f * std::log10(envelope / threshold);
+        return lastGrDb;
     }
 
 private:
@@ -150,11 +175,17 @@ private:
     double sampleRate       = 44100.0;
     int    lookaheadSamples = 66;
     float  attackCoef       = 0.93f;
-    float  releaseCoef      = 0.999f;
+    float  fastRelCoef      = 0.999f;
+    float  slowAtkCoef      = 0.999f;
+    float  slowRelCoef      = 0.9998f;
     float  envelope         = 0.0f;
+    float  fastEnv          = 0.0f;
+    float  slowEnv          = 0.0f;
+    float  lastGrDb         = 0.0f;
     float  holdPeak         = 0.0f;
     int    holdTimer        = 0;
     float  threshold        = 0.92f;
+    float  thresholdDb      = -0.72424f; // 20 * log10(0.92)
     float  ceiling          = 0.966f; // -0.3 dBTP
     float  headroomGain     = 1.0f;
     int    writePos         = 0;

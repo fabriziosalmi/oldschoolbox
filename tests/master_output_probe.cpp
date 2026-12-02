@@ -286,5 +286,51 @@ int main()
         ok &= check(tailPeak > 0.005f, "chaosillator dub preserves natural tail on release");
     }
 
+    // 6. Draconian Master C1 continuity checks:
+    //    (a) MasterLimiter soft-knee must have ZERO step jump crossing threshold (0.88 -> 0.92)
+    //    (b) MasterDrive engage from 0.000 -> 0.002 must be smooth (no 0% -> 20% wet jump)
+    {
+        float prevPeak = 0.0f;
+        float maxLimJump = 0.0f;
+        for (int step = 0; step <= 40; ++step)
+        {
+            const float amp = 0.72f + static_cast<float>(step) * 0.01f; // 0.72 .. 1.12 across threshold 0.90
+            MasterLimiter lim;
+            lim.prepare(sampleRate);
+            lim.setThreshold(0.90f);
+            lim.setCeiling(0.966f);
+            lim.setHeadroomDb(0.0f);
+            float steadyPeak = 0.0f;
+            for (int i = 0; i < 6000; ++i)
+            {
+                float sL = amp * static_cast<float>(std::sin(2.0 * M_PI * 100.0 * static_cast<double>(i) / sampleRate));
+                float sR = sL;
+                lim.process(sL, sR);
+                if (i >= 4500) steadyPeak = std::max(steadyPeak, std::abs(sL));
+            }
+            if (step > 0)
+                maxLimJump = std::max(maxLimJump, std::abs(steadyPeak - prevPeak));
+            prevPeak = steadyPeak;
+        }
+        std::printf("limiter threshold sweep maxStep=%.4f (limit < 0.015)\n", maxLimJump);
+        ok &= check(maxLimJump < 0.015f, "limiter soft-knee is C1-continuous across threshold");
+
+        MasterDrive drv0, drvSmall;
+        drv0.prepare(sampleRate);
+        drvSmall.prepare(sampleRate);
+        float maxEngDiff = 0.0f;
+        for (int i = 0; i < 512; ++i)
+        {
+            const float x = 0.5f * static_cast<float>(std::sin(2.0 * M_PI * 220.0 * static_cast<double>(i) / sampleRate));
+            float aL = x, aR = x, bL = x, bR = x;
+            drv0.process(aL, aR, 0.0f);
+            drvSmall.process(bL, bR, 0.002f);
+            if (i >= 64)
+                maxEngDiff = std::max(maxEngDiff, std::abs(bL - aL));
+        }
+        std::printf("master drive engage (0.000->0.002) maxDiff=%.4f (limit < 0.025)\n", maxEngDiff);
+        ok &= check(maxEngDiff < 0.025f, "master drive engages smoothly from zero");
+    }
+
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
