@@ -117,7 +117,7 @@ private:
     juce::TextButton xyTargetBtn, xyModeBtn, xyHoldBtn;
     juce::TextButton smplDeckBtn;
     bool xyDragging = false;
-    juce::TextButton hubVarBtn, hubRndBtn, hubClrBtn;
+    juce::TextButton hubVarBtn, hubRotLBtn, hubRotRBtn, hubEucBtn, hubRndBtn, hubClrBtn;
     juce::TextButton corePrevPageBtn, coreNextPageBtn;
     juce::TextButton coreCopyBtn, corePasteBtn;
     juce::TextButton acidRndBtn, acidScaleBtn;
@@ -144,8 +144,8 @@ private:
     // Dedicated mirror knobs for the MIX screen (stay 1:1 with Strip Face B via APVTS without stealing strip knobs)
     std::array<std::unique_ptr<DjKnob>, NUM_CH>                                               mixPanKnobs;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, NUM_CH> mixPanAttachments;
-    std::array<std::unique_ptr<DjKnob>, 6>                                                    mixSecKnobs;
-    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 6>      mixSecAttachments;
+    std::array<std::unique_ptr<DjKnob>, 7>                                                    mixSecKnobs;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 7>      mixSecAttachments;
     std::array<ParamKnobGroup, NUM_CH>                                                        channelParams;
 
     // Per-channel view page & 4-slot quick jam pattern presets (owned by processor)

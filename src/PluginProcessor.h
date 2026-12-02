@@ -105,10 +105,18 @@ public:
         }
     }
 
+    static void stripSeqChildren(juce::ValueTree& vt)
+    {
+        for (auto oldSeq = vt.getChildWithName("SEQ"); oldSeq.isValid(); oldSeq = vt.getChildWithName("SEQ"))
+            vt.removeChild(oldSeq, nullptr);
+    }
+
     void captureSceneParams(int slot)
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
-        sceneParams[idx(slot)] = apvts.copyState();
+        auto cleanState = apvts.copyState();
+        stripSeqChildren(cleanState);
+        sceneParams[idx(slot)] = std::move(cleanState);
         auto& snap = sceneParamSnapshots[idx(slot)];
         const size_t n = sceneParamEntries.size();
         for (size_t i = 0; i < n; ++i)
@@ -141,7 +149,9 @@ public:
         if (slot < 0 || slot >= Scenes::COUNT) return;
         if (sceneParams[idx(slot)].isValid())
         {
-            apvts.replaceState(sceneParams[idx(slot)].createCopy());
+            auto cleanState = sceneParams[idx(slot)].createCopy();
+            stripSeqChildren(cleanState);
+            apvts.replaceState(cleanState);
             auto& snap = sceneParamSnapshots[idx(slot)];
             const size_t n = sceneParamEntries.size();
             for (size_t i = 0; i < n; ++i)

@@ -35,9 +35,18 @@ public:
         // 1.8 ms retrigger de-click
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
         declickTail = lastOut = 0.0f;
+        prevPreSat = 0.0f;
+        decA.reset();
+        decB.reset();
     }
 
-    void setParams(const Params& p) { params = p; }
+    void setParams(const Params& p)
+    {
+        params.tune  = std::clamp(p.tune,  120.0f, 2400.0f);
+        params.decay = std::clamp(p.decay, 0.02f,  0.60f);
+        params.noise = std::clamp(p.noise, 0.0f,   1.0f);
+        params.pitch = std::clamp(p.pitch, 0.0f,   1.0f);
+    }
 
     void trigger(float velocity = 1.0f)
     {
@@ -47,11 +56,14 @@ public:
         vel = std::clamp(velocity, 0.0f, 1.0f);
         durationSamples  = static_cast<int>(sampleRate * params.decay * 3.5);
         samplesRemaining = durationSamples;
-        phase = 0.0;
+        phase = phase2 = 0.0;
         pitchFast = pitchSlow = 1.0f;
         noiseGen.reset(31337u ^ (++hitCounter * 2654435761u));
-        noiseHpState = noiseLpState = bodyLpState = outLpState = 0.0f;
+        noiseHpState = noiseHpState2 = noiseLpState = bodyLpState = outLpState = 0.0f;
         dcX1 = dcY1 = 0.0f;
+        prevPreSat = 0.0f;
+        decA.reset();
+        decB.reset();
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
 
@@ -80,25 +92,34 @@ public:
         const float sweep = (pitchFast * 0.5f + pitchSlow * 0.5f) * (0.6f + 0.4f * vel);
         const double freq = static_cast<double>(params.tune * (1.0f + params.pitch * 2.5f * sweep));
 
-        phase += Dsp::TWO_PI * freq / sampleRate;
-        if (phase >= Dsp::TWO_PI) phase -= Dsp::TWO_PI;
+        phase  += Dsp::TWO_PI * freq / sampleRate;
+        phase2 += Dsp::TWO_PI * (freq * 1.482) / sampleRate; // 808 cowbell/clave inharmonic pair
+        if (phase  >= Dsp::TWO_PI) phase  -= Dsp::TWO_PI;
+        if (phase2 >= Dsp::TWO_PI) phase2 -= Dsp::TWO_PI;
 
         const float velAmp = 0.55f + 0.45f * vel;
-        float tone = fastSinD(phase) * (1.0f - params.noise * 0.6f) * envState * velAmp;
+        float tone = (fastSinD(phase) + fastSinD(phase2) * 0.42f) * (1.0f - params.noise * 0.55f) * envState * velAmp;
 
         // LP filter on tone body
         bodyLpState += bodyLpAlpha * (tone - bodyLpState);
         tone = bodyLpState;
 
-        // Band-passed noise (HP@1kHz + LP@8kHz)
+        // 2-pole (12 dB/oct) HP@1kHz + LP@8kHz band-passed noise (tighter clave/rimshot snap)
         float raw = noiseGen.tick();
-        noiseHpState += noiseHpAlpha * (raw - noiseHpState);
-        float hp = raw - noiseHpState;
-        noiseLpState += noiseLpAlpha * (hp - noiseLpState);
+        noiseHpState  += noiseHpAlpha * (raw - noiseHpState);
+        const float hp1 = raw - noiseHpState;
+        noiseHpState2 += noiseHpAlpha * (hp1 - noiseHpState2);
+        const float hp = hp1 - noiseHpState2;
+        noiseLpState  += noiseLpAlpha * (hp - noiseLpState);
         float n = noiseLpState * params.noise * noiseEnvState * velAmp;
 
-        // Mix + saturation + out LP + 28 Hz DC blocker
-        float out = fastTanh((tone + n) * 1.3f) * 0.8f;
+        // Mix + 2x oversampled polyphase half-band saturation + out LP + 28 Hz DC blocker
+        const float preSat = tone + n;
+        const float midSat = 0.5f * (prevPreSat + preSat);
+        prevPreSat = preSat;
+        const float s0 = fastTanh(midSat * 1.3f);
+        const float s1 = fastTanh(preSat * 1.3f);
+        float out = 0.5f * (decB.tick(s0, 0.28382934f) + decA.tick(s1, 0.07986643f)) * 0.8f;
         outLpState += outLpAlpha * (out - outLpState);
         out = outLpState;
         dcY1 = out - dcX1 + dcCoeff * dcY1;
@@ -124,17 +145,24 @@ private:
     float    vel = 1.0f;
     double   sampleRate = 44100.0;
     int      samplesRemaining = 0, durationSamples = 0;
-    double   phase = 0.0;
+    double   phase = 0.0, phase2 = 0.0;
     float    pitchFast = 1.0f, pitchFastCoeff = 0.999f;
     float    pitchSlow = 1.0f, pitchSlowCoeff = 0.9999f;
     float    envCoeff = 0.999f, envState = 1.0f;
     float    noiseEnvCoeff = 0.999f, noiseEnvState = 1.0f;
-    float    noiseHpState = 0.0f, noiseHpAlpha = 0.1f;
+    float    noiseHpState = 0.0f, noiseHpState2 = 0.0f, noiseHpAlpha = 0.1f;
     float    noiseLpState = 0.0f, noiseLpAlpha = 0.1f;
     float    bodyLpState = 0.0f, bodyLpAlpha = 0.1f;
     float    outLpState = 0.0f, outLpAlpha = 0.1f;
     float    dcCoeff = 0.996f, dcX1 = 0.0f, dcY1 = 0.0f;
     float    declickCoeff = 0.985f, declickTail = 0.0f, lastOut = 0.0f;
+    float    prevPreSat = 0.0f;
+    struct Ap1 {
+        float x1 = 0.0f, y1 = 0.0f;
+        inline float tick(float x, float c) noexcept { const float y = c * (x - y1) + x1; x1 = x; y1 = y; return y; }
+        void reset() noexcept { x1 = y1 = 0.0f; }
+    };
+    Ap1      decA {}, decB {};
     NoiseGen noiseGen { 31337 };
     uint32_t hitCounter = 0;
     int      attackSamples = 22, attackCounter = 22;

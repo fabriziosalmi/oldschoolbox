@@ -29,9 +29,17 @@ public:
         dcX1 = dcY1 = 0.0f;
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
         declickTail = lastOut = 0.0f;
+        decA.reset();
+        decB.reset();
     }
 
-    void setParams(const Params& p) { params = p; }
+    void setParams(const Params& p)
+    {
+        params.tune   = std::clamp(p.tune,   120.0f, 3200.0f);
+        params.decay  = std::clamp(p.decay,  0.02f,  0.60f);
+        params.detune = std::clamp(p.detune, 0.0f,   1.0f);
+        params.drive  = std::clamp(p.drive,  0.0f,   1.0f);
+    }
 
     void trigger(float velocity = 1.0f)
     {
@@ -47,6 +55,8 @@ public:
         bpHpState = bpLpState = 0.0f;
         outLpState = 0.0f;
         dcX1 = dcY1 = 0.0f;
+        decA.reset();
+        decB.reset();
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
 

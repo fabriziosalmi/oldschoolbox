@@ -8,6 +8,8 @@
 #include "core/GlueCompressor.h"
 #include "core/MasterDrive.h"
 #include "core/MasterLimiter.h"
+#include "core/Chaosillator.h"
+#include "core/PlateReverb.h"
 
 namespace
 {
@@ -223,6 +225,131 @@ int main()
             recovered = recovered && std::isfinite(L) && std::isfinite(R);
         }
         ok &= check(recovered, "master chain recovers cleanly from NaN/Inf");
+    }
+
+    // 5. Chaosillator XY FX studio quality: center-cross click-free filter, bounded resonance, dub tail, continuous crush
+    {
+        Chaosillator xy;
+        xy.prepare(sampleRate);
+        xy.engaged.store(true);
+        xy.mode.store(Chaosillator::ModeFilter);
+        xy.padY.store(1.0f); // max resonance!
+
+        constexpr int kN = 128;
+        float bufL[kN], bufR[kN];
+        float maxFiltPeak = 0.0f;
+        float maxStepDiff = 0.0f;
+        float prevS = 0.0f;
+        bool allFinite = true;
+        double ph = 0.0;
+
+        // Sweep X across center 0.45 -> 0.55 at max resonance (must not pop or explode!)
+        for (int b = 0; b < 40; ++b)
+        {
+            xy.padX.store(0.42f + static_cast<float>(b) * 0.004f);
+            for (int i = 0; i < kN; ++i)
+            {
+                ph += 2.0 * M_PI * 180.0 / sampleRate;
+                bufL[i] = 0.45f * static_cast<float>(std::sin(ph));
+                bufR[i] = bufL[i];
+            }
+            xy.processBlock(bufL, bufR, kN, 150.0f, 0.0);
+            for (int i = 0; i < kN; ++i)
+            {
+                allFinite = allFinite && std::isfinite(bufL[i]) && std::isfinite(bufR[i]);
+                maxFiltPeak = std::max(maxFiltPeak, std::abs(bufL[i]));
+                if (b > 2) maxStepDiff = std::max(maxStepDiff, std::abs(bufL[i] - prevS));
+                prevS = bufL[i];
+            }
+        }
+        std::printf("chaosillator filter sweep: peak=%.3f maxStep=%.4f\n", maxFiltPeak, maxStepDiff);
+        ok &= check(allFinite && maxFiltPeak < 1.5f && maxStepDiff < 0.08f, "chaosillator filter sweep click-free & bounded");
+
+        // Dub mode: release finger and verify natural tail continues decaying
+        xy.mode.store(Chaosillator::ModeDub);
+        xy.padX.store(0.35f);
+        xy.padY.store(0.75f);
+        xy.engaged.store(true);
+        for (int b = 0; b < 60; ++b)
+        {
+            for (int i = 0; i < kN; ++i)
+            {
+                ph += 2.0 * M_PI * 620.0 / sampleRate;
+                bufL[i] = (b < 20) ? (0.5f * static_cast<float>(std::sin(ph))) : 0.0f;
+                bufR[i] = bufL[i];
+            }
+            if (b == 22) xy.engaged.store(false);
+            xy.processBlock(bufL, bufR, kN, 150.0f, 0.0);
+        }
+        float tailPeak = 0.0f;
+        for (int i = 0; i < kN; ++i) tailPeak = std::max(tailPeak, std::abs(bufL[i]));
+        std::printf("chaosillator dub tail after release=%.4f\n", tailPeak);
+        ok &= check(tailPeak > 0.005f, "chaosillator dub preserves natural tail on release");
+    }
+
+    // 6. Draconian Master C1 continuity checks:
+    //    (a) MasterLimiter soft-knee must have ZERO step jump crossing threshold (0.88 -> 0.92)
+    //    (b) MasterDrive engage from 0.000 -> 0.002 must be smooth (no 0% -> 20% wet jump)
+    {
+        float prevPeak = 0.0f;
+        float maxLimJump = 0.0f;
+        for (int step = 0; step <= 40; ++step)
+        {
+            const float amp = 0.72f + static_cast<float>(step) * 0.01f; // 0.72 .. 1.12 across threshold 0.90
+            MasterLimiter lim;
+            lim.prepare(sampleRate);
+            lim.setThreshold(0.90f);
+            lim.setCeiling(0.966f);
+            lim.setHeadroomDb(0.0f);
+            float steadyPeak = 0.0f;
+            for (int i = 0; i < 6000; ++i)
+            {
+                float sL = amp * static_cast<float>(std::sin(2.0 * M_PI * 100.0 * static_cast<double>(i) / sampleRate));
+                float sR = sL;
+                lim.process(sL, sR);
+                if (i >= 4500) steadyPeak = std::max(steadyPeak, std::abs(sL));
+            }
+            if (step > 0)
+                maxLimJump = std::max(maxLimJump, std::abs(steadyPeak - prevPeak));
+            prevPeak = steadyPeak;
+        }
+        std::printf("limiter threshold sweep maxStep=%.4f (limit < 0.015)\n", maxLimJump);
+        ok &= check(maxLimJump < 0.015f, "limiter soft-knee is C1-continuous across threshold");
+
+        MasterDrive drv0, drvSmall;
+        drv0.prepare(sampleRate);
+        drvSmall.prepare(sampleRate);
+        float maxEngDiff = 0.0f;
+        for (int i = 0; i < 512; ++i)
+        {
+            const float x = 0.5f * static_cast<float>(std::sin(2.0 * M_PI * 220.0 * static_cast<double>(i) / sampleRate));
+            float aL = x, aR = x, bL = x, bR = x;
+            drv0.process(aL, aR, 0.0f);
+            drvSmall.process(bL, bR, 0.002f);
+            if (i >= 64)
+                maxEngDiff = std::max(maxEngDiff, std::abs(bL - aL));
+        }
+        std::printf("master drive engage (0.000->0.002) maxDiff=%.4f (limit < 0.025)\n", maxEngDiff);
+        ok &= check(maxEngDiff < 0.025f, "master drive engages smoothly from zero");
+
+        // (c) Dattorro Modulated PlateReverb: bounded at max size, decorrelated stereo, finite
+        PlateReverb rev;
+        rev.prepare(sampleRate);
+        rev.setParams(1.0f, 0.35f);
+        float revPeak = 0.0f, stereoDiff = 0.0f;
+        bool revFinite = true;
+        for (int i = 0; i < 16000; ++i)
+        {
+            const float in = (i < 64) ? (0.8f * static_cast<float>(std::sin(2.0 * M_PI * 1000.0 * static_cast<double>(i) / sampleRate))) : 0.0f;
+            float wL = 0.0f, wR = 0.0f;
+            rev.process(in, in, wL, wR);
+            revFinite = revFinite && std::isfinite(wL) && std::isfinite(wR);
+            revPeak = std::max(revPeak, std::max(std::abs(wL), std::abs(wR)));
+            stereoDiff = std::max(stereoDiff, std::abs(wL - wR));
+        }
+        std::printf("dattorro plate reverb: peak=%.4f stereoDiff=%.4f\n", revPeak, stereoDiff);
+        ok &= check(revFinite && revPeak > 0.02f && revPeak < 1.5f && stereoDiff > 0.01f,
+                    "dattorro plate reverb bounded, finite, and decorrelated stereo");
     }
 
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;

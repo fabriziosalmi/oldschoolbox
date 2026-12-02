@@ -49,7 +49,7 @@ struct BeatLfoBank
     struct Channel
     {
         std::atomic<bool>  enabled   { false };
-        std::atomic<int>   rateIdx   { 6 };     // default: 32B (128 beats)
+        std::atomic<int>   rateIdx   { 3 };     // default: 4B (16 beats — immediately musical when enabled)
         std::atomic<int>   waveIdx   { 0 };     // default: SIN
         std::atomic<int>   targetIdx { 0 };     // default: primary target (CUTOFF / TUNE / DECAY)
         std::atomic<float> depth     { 0.35f }; // 0.0 .. 0.50 (max 50% of param range)

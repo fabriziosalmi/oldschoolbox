@@ -619,8 +619,9 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             if (!std::isfinite(delLpL)) delLpL = 0.0f;
             if (!std::isfinite(delLpR)) delLpR = 0.0f;
 
-            dl.bufL[static_cast<size_t>(dl.writePos)] = std::clamp(delLpL, -3.5f, 3.5f);
-            dl.bufR[static_cast<size_t>(dl.writePos)] = std::clamp(delLpR, -3.5f, 3.5f);
+            // Soft analog tape saturation inside feedback loop (replaces digital ±3.5 hard clamp)
+            dl.bufL[static_cast<size_t>(dl.writePos)] = fastTanh(delLpL * 0.42f) * 2.38f;
+            dl.bufR[static_cast<size_t>(dl.writePos)] = fastTanh(delLpR * 0.42f) * 2.38f;
 
             // Balanced mono-leaning wet return (mid + 30% side) — rock-solid phase & club-safe
             const float wetMid  = 0.5f * (dL + dR);
@@ -779,7 +780,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                     const float v3 = x - st.ic2;
                     const float v1 = a1 * st.ic1 + a2 * v3;
                     const float v2 = st.ic2 + a2 * st.ic1 + a3 * v3;
-                    st.ic1 = 2.0f * v1 - st.ic1;
+                    const float nextIc1 = 2.0f * v1 - st.ic1;
+                    st.ic1 = fastTanh(nextIc1 * 0.85f) * 1.176f;
                     st.ic2 = 2.0f * v2 - st.ic2;
                     return isHp ? (x - k * v1 - v2) : v2;
                 };
@@ -787,6 +789,12 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                 const float wetR = procSvf(mainR[offset + i], djSvfR);
                 mainL[offset + i] = mainL[offset + i] * (1.0f - mix) + wetL * mix;
                 mainR[offset + i] = mainR[offset + i] * (1.0f - mix) + wetR * mix;
+            }
+            else
+            {
+                // Clean state reset inside center detent so fast LP <-> HP sweeps never pop
+                djSvfL = {};
+                djSvfR = {};
             }
         }
     }
@@ -849,6 +857,7 @@ juce::AudioProcessorEditor* OldSchoolBoxProcessor::createEditor()
 void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    stripSeqChildren(state);
     auto seqNode = juce::ValueTree("SEQ");
 
     for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
@@ -948,7 +957,9 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
         if (sceneParams[idx(i)].isValid())
         {
             juce::ValueTree spWrapper("SCENE_PARAMS");
-            spWrapper.addChild(sceneParams[idx(i)].createCopy(), -1, nullptr);
+            auto spCopy = sceneParams[idx(i)].createCopy();
+            stripSeqChildren(spCopy);
+            spWrapper.addChild(spCopy, -1, nullptr);
             scNode.addChild(spWrapper, -1, nullptr);
         }
 
@@ -1048,9 +1059,23 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
     auto xml = getXmlFromBinary(data, sizeInBytes);
     if (!xml || !xml->hasTagName(apvts.state.getType())) return;
     auto tree = juce::ValueTree::fromXml(*xml);
+
+    // Extract the most recent SEQ node (if legacy bloated state had multiple SEQ nodes,
+    // the last one is the newest) and strip ALL SEQ children before passing tree to APVTS
+    // so APVTS never retains nested SEQ copies across save/load cycles!
+    juce::ValueTree seq;
+    for (int i = tree.getNumChildren() - 1; i >= 0; --i)
+    {
+        if (tree.getChild(i).hasType("SEQ"))
+        {
+            seq = tree.getChild(i).createCopy();
+            break;
+        }
+    }
+    stripSeqChildren(tree);
     apvts.replaceState(tree);
 
-    if (auto seq = tree.getChildWithName("SEQ"); seq.isValid())
+    if (seq.isValid())
     {
         for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
         {
@@ -1188,7 +1213,11 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
             }
             scenes[idx(si)] = sc;
             if (auto spWrapper = scNode.getChildWithName("SCENE_PARAMS"); spWrapper.isValid() && spWrapper.getNumChildren() > 0)
-                sceneParams[idx(si)] = spWrapper.getChild(0).createCopy();
+            {
+                auto spCopy = spWrapper.getChild(0).createCopy();
+                stripSeqChildren(spCopy);
+                sceneParams[idx(si)] = std::move(spCopy);
+            }
             else
                 sceneParams[idx(si)] = apvts.copyState();
             anySceneLoaded = true;

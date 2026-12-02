@@ -36,9 +36,18 @@ public:
         snapEnvCoeff    = static_cast<float>(std::exp(-1.0 / (0.014 * sr)));
         bodyPunchCoeff  = static_cast<float>(std::exp(-1.0 / (0.006 * sr)));
         noiseFastCoeff  = static_cast<float>(std::exp(-1.0 / (0.010 * sr)));
+        prevPreSat = 0.0f;
+        decA.reset();
+        decB.reset();
     }
 
-    void setParams(const Params& p) { params = p; }
+    void setParams(const Params& p)
+    {
+        params.tune  = std::clamp(p.tune,  80.0f, 450.0f);
+        params.decay = std::clamp(p.decay, 0.03f, 0.80f);
+        params.snap  = std::clamp(p.snap,  0.0f,  1.0f);
+        params.noise = std::clamp(p.noise, 0.0f,  1.0f);
+    }
 
     void trigger(float velocity = 1.0f)
     {
@@ -48,12 +57,15 @@ public:
         vel = std::clamp(velocity, 0.0f, 1.0f);
         durationSamples  = static_cast<int>(sampleRate * params.decay * 3.5);
         samplesRemaining = durationSamples;
-        phase1 = phase2 = 0.0;
+        phase1 = phase2 = phase3 = 0.0;
         // Deterministic per-hit seed rotation to prevent machine-gunning on fast rolls
         noiseGen.reset(99991u ^ (++hitCounter * 2654435761u));
         noiseHpState = noiseHpState2 = noiseLpState = 0.0f;
         outLpState = 0.0f;
         dcX1 = dcY1 = 0.0f;
+        prevPreSat = 0.0f;
+        decA.reset();
+        decB.reset();
         pitchSweepEnv = 1.0f;
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
@@ -85,13 +97,15 @@ public:
         // Pitch sweep: brief upward at attack (adds punch)
         const float sweepFreq = params.tune * (1.0f + pitchSweepEnv * 1.5f);
 
-        // Two-tone body (inharmonic partials — classic snare)
+        // Three-mode snare shell body (fundamental + 1.47x + fast 2.13x modal shell partial)
         phase1 += Dsp::TWO_PI * static_cast<double>(sweepFreq)        / sampleRate;
         phase2 += Dsp::TWO_PI * static_cast<double>(sweepFreq * 1.47f) / sampleRate;
+        phase3 += Dsp::TWO_PI * static_cast<double>(sweepFreq * 2.13f) / sampleRate;
         if (phase1 >= Dsp::TWO_PI) phase1 -= Dsp::TWO_PI;
         if (phase2 >= Dsp::TWO_PI) phase2 -= Dsp::TWO_PI;
+        if (phase3 >= Dsp::TWO_PI) phase3 -= Dsp::TWO_PI;
 
-        float body = (fastSinD(phase1) + fastSinD(phase2) * 0.6f)
+        float body = (fastSinD(phase1) + fastSinD(phase2) * 0.6f + fastSinD(phase3) * 0.24f * bodyPunchEnv)
                      * bodyEnvState * (1.0f - params.noise * 0.5f);
         body *= 1.0f + bodyPunchEnv * (0.25f + 0.65f * params.snap) * (0.55f + 0.45f * vel);   // snap- + velocity-driven attack thwack
 
@@ -110,9 +124,13 @@ public:
         // Velocity → snap crack (vel=1 unchanged; soft hits crack less).
         float snap = hp * params.snap * snapEnvState * 1.15f * (0.45f + 0.55f * vel);
 
-        // Mix + soft saturation, then 0.85x for headroom
-        float out = body * 0.5f + n * 0.7f + snap;
-        out = fastTanh(out * 1.3f) * 0.85f;
+        // Mix + 2x oversampled polyphase half-band soft saturation (eliminates HF wire intermodulation)
+        const float preSat = body * 0.5f + n * 0.7f + snap;
+        const float midSat = 0.5f * (prevPreSat + preSat);
+        prevPreSat = preSat;
+        const float s0 = fastTanh(midSat * 1.3f);
+        const float s1 = fastTanh(preSat * 1.3f);
+        float out = 0.5f * (decB.tick(s0, 0.28382934f) + decA.tick(s1, 0.07986643f)) * 0.85f;
 
         // Output LP + DC blocker
         outLpState += outLpAlpha * (out - outLpState);
@@ -145,7 +163,14 @@ private:
     double   sampleRate       = 44100.0;
     int      samplesRemaining = 0;
     int      durationSamples  = 0;
-    double   phase1 = 0.0, phase2 = 0.0;
+    double   phase1 = 0.0, phase2 = 0.0, phase3 = 0.0;
+    float    prevPreSat = 0.0f;
+    struct Ap1 {
+        float x1 = 0.0f, y1 = 0.0f;
+        inline float tick(float x, float c) noexcept { const float y = c * (x - y1) + x1; x1 = x; y1 = y; return y; }
+        void reset() noexcept { x1 = y1 = 0.0f; }
+    };
+    Ap1      decA {}, decB {};
     float    bodyEnvCoeff = 0.999f, noiseEnvCoeff = 0.999f, snapEnvCoeff = 0.99f;
     float    bodyEnvState = 1.0f, noiseEnvState = 1.0f, snapEnvState = 1.0f;
     float    bodyPunchEnv = 0.0f, bodyPunchCoeff = 0.99f;   // fast attack thwack

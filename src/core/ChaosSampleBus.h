@@ -67,6 +67,7 @@ public:
         float  cachedPitchSemis = 0.0f;
         double cachedPlayRate   = 1.0;
         float  peakLocal        = 0.0f;
+        float  attackEnv        = 1.0f;
         float  declickTail      = 0.0f;
         float  lastRaw          = 0.0f;
         const std::vector<float>* activeBuf = nullptr;
@@ -107,14 +108,16 @@ public:
         outLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 13500.0 / sampleRate));
         dcAlpha  = static_cast<float>(std::exp(-Dsp::TWO_PI * 20.0  / sampleRate));
         gateAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.004 * sampleRate)));
+        attackInc = 1.0f / static_cast<float>(std::max(1.0, 0.0015 * sampleRate)); // 1.5 ms anti-click fade-in
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sampleRate)));
         declickTail = lastRawSample = 0.0f;
+        mainAttackEnv = 1.0f;
         hp1State = hp1Prev = hp2State = hp2Prev = 0.0f;
         bpLp = bpBp = 0.0f;
         outLpState = 0.0f;
         dcPrev = dcOut = 0.0f;
         srHold = 0.0f;
-        srCounter = 0;
+        srPhase = 0.0f;
         active = false;
         playPos = 0.0;
         playRate = 1.0;
@@ -639,11 +642,12 @@ public:
             }
             else
             {
-                const int idx1 = std::min(idx0 + 1, len - 1);
-                const float frac = static_cast<float>(playPos - idx0);
-                float s = (*activeBuf)[static_cast<size_t>(idx0)] * (1.0f - frac)
-                        + (*activeBuf)[static_cast<size_t>(idx1)] * frac;
-
+                float s = readHermiteSample(*activeBuf, playPos);
+                if (mainAttackEnv < 1.0f)
+                {
+                    mainAttackEnv = std::min(1.0f, mainAttackEnv + attackInc);
+                    s *= mainAttackEnv;
+                }
                 if (loopMode.load(std::memory_order_relaxed) == 0)
                 {
                     const double distToEnd = reversePlay ? playPos : (static_cast<double>(len - 1) - playPos);
@@ -665,8 +669,10 @@ public:
             playheadNorm.store(-1.0f, std::memory_order_relaxed);
         }
 
-        // Polyphonic 4-Pad Mini-Sampler voices
+        // Polyphonic 4-Pad Mini-Sampler voices (4-pt Hermite + 1.5 ms anti-click + per-pad stereo pan)
         float padSum = 0.0f;
+        float padPanWeighted = 0.0f;
+        float padEnergy = 0.0f;
         bool anyPadOn = false;
         for (int p = 0; p < NUM_PADS; ++p)
         {
@@ -683,6 +689,7 @@ public:
                         const double sStart = static_cast<double>(pad.sliceStart.load(std::memory_order_relaxed)) * static_cast<double>(len - 1);
                         pad.playPos = pad.revPlay ? static_cast<double>(len - 1) : sStart;
                         pad.declickTail = pad.lastRaw;
+                        pad.attackEnv = 0.0f;
                     }
                     else
                     {
@@ -693,10 +700,12 @@ public:
                 }
                 else
                 {
-                    const int idx1 = std::min(idx0 + 1, len - 1);
-                    const float frac = static_cast<float>(pad.playPos - idx0);
-                    ps = (*pad.activeBuf)[static_cast<size_t>(idx0)] * (1.0f - frac)
-                       + (*pad.activeBuf)[static_cast<size_t>(idx1)] * frac;
+                    ps = readHermiteSample(*pad.activeBuf, pad.playPos);
+                    if (pad.attackEnv < 1.0f)
+                    {
+                        pad.attackEnv = std::min(1.0f, pad.attackEnv + attackInc);
+                        ps *= pad.attackEnv;
+                    }
                     if (!pad.loopEnabled.load(std::memory_order_relaxed))
                     {
                         const double distToEnd = pad.revPlay ? pad.playPos : (static_cast<double>(len - 1) - pad.playPos);
@@ -731,6 +740,9 @@ public:
             pad.peakLocal = (aPs > pad.peakLocal) ? aPs : (pad.peakLocal * 0.9992f);
             pad.peakOut.store(pad.peakLocal, std::memory_order_relaxed);
             padSum += ps;
+            const float pPan = std::clamp(pad.pan.load(std::memory_order_relaxed), 0.0f, 1.0f);
+            padPanWeighted += aPs * pPan;
+            padEnergy += aPs;
         }
 
         if (!mainOn && !anyPadOn)
@@ -742,11 +754,12 @@ public:
         float s = mainRaw + padSum;
         if (!std::isfinite(s)) s = 0.0f;
 
-        // 1. Akai S950 Sample-Rate Reducer + 12-bit grit (#19)
-        const int srDiv = 1 + static_cast<int>(grit * 7.0f);
-        if (++srCounter >= srDiv)
+        // 1. Continuous fractional Akai S950 Sample-Rate Reducer + 12-bit grit (zero integer step jumps)
+        const float srStep = std::pow(0.12f, std::clamp(grit, 0.0f, 1.0f));
+        srPhase += srStep;
+        if (srPhase >= 1.0f)
         {
-            srCounter = 0;
+            srPhase -= std::floor(srPhase);
             srHold = s;
         }
         s = s * (1.0f - grit * 0.65f) + srHold * (grit * 0.65f);
@@ -783,9 +796,12 @@ public:
         const float duck = 0.30f + 0.70f * kickDuckGain;
         s *= gateEnv * duck * vol * 0.72f;
 
-        // 6. Auto-panning (#20)
-        const float panR = fastSin(panPos * Dsp::HALF_PI_F);
-        const float panL = fastSin((1.0f - panPos) * Dsp::HALF_PI_F);
+        // 6. Auto-panning + per-pad stereo pan blending (#20)
+        const float effPan = (padEnergy > 1.0e-5f && !mainOn)
+            ? std::clamp(padPanWeighted / padEnergy, 0.0f, 1.0f)
+            : (padEnergy > 1.0e-5f ? std::clamp(0.5f * panPos + 0.5f * (padPanWeighted / padEnergy), 0.0f, 1.0f) : panPos);
+        const float panR = fastSin(effPan * Dsp::HALF_PI_F);
+        const float panL = fastSin((1.0f - effPan) * Dsp::HALF_PI_F);
         outL = s * panL;
         outR = s * panR;
     }
@@ -814,6 +830,25 @@ public:
     }
 
 private:
+    static float readHermiteSample(const std::vector<float>& buf, double pos) noexcept
+    {
+        const int len = static_cast<int>(buf.size());
+        const int i1 = std::clamp(static_cast<int>(pos), 0, len - 1);
+        const float f = static_cast<float>(pos - static_cast<double>(i1));
+        const int i0 = std::max(0, i1 - 1);
+        const int i2 = std::min(len - 1, i1 + 1);
+        const int i3 = std::min(len - 1, i1 + 2);
+        const float y0 = buf[static_cast<size_t>(i0)];
+        const float y1 = buf[static_cast<size_t>(i1)];
+        const float y2 = buf[static_cast<size_t>(i2)];
+        const float y3 = buf[static_cast<size_t>(i3)];
+        const float c0 = y1;
+        const float c1 = 0.5f * (y2 - y0);
+        const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+        const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+        return ((c3 * f + c2) * f + c1) * f + c0;
+    }
+
     static uint32_t nextRng(uint32_t r)
     {
         r ^= r << 13; r ^= r >> 17; r ^= r << 5;
@@ -847,6 +882,7 @@ private:
         const double len = static_cast<double>(nextBuf->size());
         const double sOff = static_cast<double>(std::clamp(pad.sliceStart.load(std::memory_order_relaxed), 0.0f, 0.95f)) * (len - 1.0);
         pad.playPos = pad.revPlay ? (len - 1.0) : sOff;
+        pad.attackEnv = 0.0f;
         pad.active  = true;
         pad.playing.store(true, std::memory_order_relaxed);
     }
@@ -874,6 +910,7 @@ private:
         panPos = pan;
         const int len = static_cast<int>(activeBuf->size());
         playPos = rev ? static_cast<double>(len - 2) : (startNorm * static_cast<double>(len));
+        mainAttackEnv = 0.0f;
         active = true;
     }
 
@@ -1016,7 +1053,9 @@ private:
     float outLpAlpha = 0.7f, outLpState = 0.0f;
     float dcAlpha = 0.997f, dcPrev = 0.0f, dcOut = 0.0f;
     float srHold = 0.0f;
-    int   srCounter = 0;
+    float srPhase = 0.0f;
+    float attackInc = 1.0f / 66.0f;
+    float mainAttackEnv = 1.0f;
     float declickCoeff = 0.985f, declickTail = 0.0f, lastRawSample = 0.0f;
     float cachedGrit = -1.0f, cachedBpG = 0.0f, cachedBpDamp = 0.45f;
 

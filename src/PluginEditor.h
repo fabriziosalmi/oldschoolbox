@@ -122,6 +122,7 @@ private:
     juce::TextButton undoButton;
     juce::TextButton redoButton;
     juce::TextButton helpButton;
+    juce::TextButton settingsButton;
     juce::TextButton updateButton;
     juce::String     updateDownloadUrl;
     juce::TextButton fillButton;
@@ -144,6 +145,7 @@ private:
     int lastDrawnSyncDiv = -1;
     int lastDrawnChaosBank = -1;
     int lastDrawnChaosBBank = -1;
+    bool lastAutoExpanded = false;
     int activeSamplerDeck = 0; // 0 = SAMPLER A, 1 = SAMPLER B
     ChaosSampleBus& activeSamplerBus() { return activeSamplerDeck == 1 ? processorRef.chaosBusB : processorRef.chaosBus; }
     const char* activeSamplerBankId() const { return activeSamplerDeck == 1 ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK; }

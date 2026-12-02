@@ -985,6 +985,31 @@ int main(int argc, char** argv)
                     CHECK(pSmp2->chaosBusB.pads[3].bankIdx.load() == 1);
                     CHECK(pSmp2->chaosBusB.pads[3].loopEnabled.load());
                     std::printf("PASS: 4-Pad Mini-Sampler A+B (peak=%.3f, loop, stop, rev, pitch, pan, XML round-trip)\n", padPeak);
+
+                    // 23. State XML bloat regression test: 10 cycles of save -> load -> scene capture/apply
+                    //     must keep blob size constant (< 64 KB) and never leave nested <SEQ> inside APVTS!
+                    {
+                        auto pBloat = std::make_unique<OldSchoolBoxProcessor>();
+                        pBloat->prepareToPlay(44100.0, 256);
+                        for (int s = 0; s < Scenes::COUNT; ++s)
+                            pBloat->captureSceneParams(s);
+                        size_t firstSize = 0, lastSize = 0;
+                        for (int cycle = 0; cycle < 10; ++cycle)
+                        {
+                            juce::MemoryBlock blob;
+                            pBloat->getStateInformation(blob);
+                            if (cycle == 0) firstSize = blob.getSize();
+                            lastSize = blob.getSize();
+                            pBloat->setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+                            CHECK(!pBloat->apvts.state.getChildWithName("SEQ").isValid());
+                            pBloat->captureSceneParams(cycle % Scenes::COUNT);
+                            pBloat->applySceneParams((cycle + 1) % Scenes::COUNT);
+                        }
+                        CHECK(firstSize > 1000 && lastSize < 65536);
+                        CHECK(lastSize <= firstSize + 512);
+                        std::printf("PASS: State XML zero-bloat (10 cycles: %zu B -> %zu B, no nested SEQ)\n",
+                                    firstSize, lastSize);
+                    }
                 }
             }
         }

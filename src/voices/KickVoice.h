@@ -42,6 +42,8 @@ public:
         // Split-band crossover @ 85 Hz running at 2x oversampled rate
         splitLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 85.0 / (2.0 * sampleRate)));
         splitLpState = 0.0f;
+        decA.reset();
+        decB.reset();
         // DC blocker — removes asymmetry from drive saturation
         dcBlockerAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 20.0 / sampleRate));
         dcInPrev = dcOut = 0.0f;
@@ -92,6 +94,8 @@ public:
         beaterPhase      = 0.0;
         knockPhase       = 0.0;
         splitLpState     = 0.0f;
+        decA.reset();
+        decB.reset();
         pitchEnvState    = 1.0f;
         // K2: deterministic per-hit click seed rotation (reproducible across loads, zero mechanical repetition)
         ++hitCounter;
@@ -213,7 +217,10 @@ public:
         if (phase >= Dsp::TWO_PI) phase -= Dsp::TWO_PI;
         const float bodyEnd = evalBody(phase);
 
-        float body = (bodyMid + bodyEnd) * 0.5f * bodyEnv;
+        // 2x polyphase half-band IIR decimation (suppresses Valve A/B HF aliasing far better than boxcar)
+        const float d0 = decB.tick(bodyMid, 0.28382934f);
+        const float d1 = decA.tick(bodyEnd, 0.07986643f);
+        float body = 0.5f * (d0 + d1) * bodyEnv;
 
         // ── K2: Phase-locked sub oscillator (half-rate locked to body sweep, 34 Hz floor) ──
         subFade = std::min(1.0f, subFade + subFadeInc);
@@ -308,12 +315,18 @@ public:
         {
             declickTail = 0.0f;
         }
-        lastOut = finalOut;
-        return finalOut;
+        lastOut = std::isfinite(finalOut) ? finalOut : 0.0f;
+        return lastOut;
     }
 
 private:
     static constexpr size_t NUM_RUMBLE_TAPS = 4;
+    struct Ap1 {
+        float x1 = 0.0f, y1 = 0.0f;
+        inline float tick(float x, float c) noexcept { const float y = c * (x - y1) + x1; x1 = x; y1 = y; return y; }
+        void reset() noexcept { x1 = y1 = 0.0f; }
+    };
+    Ap1 decA {}, decB {};
 
     Params   params;
     float    vel              = 1.0f;

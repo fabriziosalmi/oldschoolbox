@@ -5,9 +5,18 @@
 #include <vector>
 #include "../voices/DspConstants.h"
 
-// Kaoss-style X-Y live performance FX processor with exclusive routing
-// (MASTER, DRUMS, BASS, CHAOS, or single channel KICK..BASS2) and 10 ms
-// click-free engage/release ramps.
+// Studio-grade Kaoss-style X-Y live performance FX processor with exclusive routing
+// (MASTER, DRUMS, BASS, CHAOS, or single channel KICK..BASS2).
+//
+// Audio quality engineering:
+//   - ModeFilter: Xone/DJM-style dual LP/HP SVF with click-free center deadzone crossfade,
+//     soft-saturated resonance feedback, and auto-gain compensation (no +22 dB explosions or center pops)
+//   - ModeDub: 4-point Hermite cubic tape delay with 45 ms pitch-glide smoothing, 250 Hz HPF +
+//     5.5 kHz LPF inside the feedback loop, and natural dub tail decay after finger release
+//   - ModeCrush: Continuous fractional phase-accumulator SR decimator (zero integer step jumps) +
+//     continuous bit-depth quantizer + resonant SVF low-pass shaper
+//   - ModeGate: Sample-rate-invariant 3.5 ms anti-click beat-synced trance gate + 2x oversampled drive
+//   - Global 18 Hz DC blocker, NaN/Inf sanitizer, and clean state reset on mode switches
 class Chaosillator
 {
 public:
@@ -23,10 +32,10 @@ public:
 
     enum Mode : int
     {
-        ModeFilter = 0, // X: LP->HP cutoff sweep, Y: SVF resonance
-        ModeDub    = 1, // X: delay time (1/32..1/4), Y: feedback + saturation
-        ModeCrush  = 2, // X: SR decimator, Y: resonant LP filter
-        ModeGate   = 3, // X: rhythmic chopper (1/8..1/32), Y: overdrive
+        ModeFilter = 0, // X: LP -> dry -> HP sweep, Y: SVF resonance
+        ModeDub    = 1, // X: tape delay time (1/32..1/4), Y: feedback + tape sat
+        ModeCrush  = 2, // X: continuous SR/bit crush, Y: resonant LP filter
+        ModeGate   = 3, // X: rhythmic chopper (1/4..1/32), Y: 2x overdrive
         ModeCount  = 4
     };
 
@@ -43,6 +52,18 @@ public:
     {
         static const char* kNames[ModeCount] = { "FILT", "DUB", "CRUSH", "GATE" };
         return kNames[std::clamp(m, 0, ModeCount - 1)];
+    }
+
+    static const char* axisXName(int m)
+    {
+        static const char* kX[ModeCount] = { "CUTOFF", "TIME", "CRUSH", "RATE" };
+        return kX[std::clamp(m, 0, ModeCount - 1)];
+    }
+
+    static const char* axisYName(int m)
+    {
+        static const char* kY[ModeCount] = { "RESO", "FDBK", "LPF", "DRIVE" };
+        return kY[std::clamp(m, 0, ModeCount - 1)];
     }
 
     // UI -> Audio atomics
@@ -74,10 +95,16 @@ public:
 
     void prepare(double sr)
     {
-        sampleRate = std::max(8000.0, sr);
-        rampStep   = static_cast<float>(1.0 / (0.010 * sampleRate)); // 10 ms anti-click
-        smAlpha    = 1.0f - static_cast<float>(std::exp(-1.0 / (0.012 * sampleRate)));
-        delaySize  = std::max(16, static_cast<int>(std::ceil(sampleRate * 1.2)) + 4);
+        sampleRate     = std::max(8000.0, sr);
+        rampStep       = static_cast<float>(1.0 / (0.010 * sampleRate)); // 10 ms anti-click wet ramp
+        smAlpha        = 1.0f - static_cast<float>(std::exp(-1.0 / (0.014 * sampleRate))); // 14 ms XY smoothing
+        delSmoothAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.045 * sampleRate))); // 45 ms tape glide
+        gateAlpha      = 1.0f - static_cast<float>(std::exp(-1.0 / (0.0035 * sampleRate))); // 3.5 ms gate edge
+        dubHpAlpha     = static_cast<float>(std::exp(-Dsp::TWO_PI * 250.0 / sampleRate));
+        dubLpAlpha     = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 5500.0 / sampleRate));
+        dcAlpha        = static_cast<float>(std::exp(-Dsp::TWO_PI * 18.0 / sampleRate));
+
+        delaySize = std::max(16, static_cast<int>(std::ceil(sampleRate * 1.2)) + 8);
         delayL.assign(static_cast<size_t>(delaySize), 0.0f);
         delayR.assign(static_cast<size_t>(delaySize), 0.0f);
         delayWrite = 0;
@@ -87,143 +114,292 @@ public:
     void reset()
     {
         wetMix = 0.0f;
+        sendEnv = 0.0f;
+        dubTailPeak = 0.0f;
+        dubTailHoldSamples = 0;
         smX = 0.5f;
         smY = 0.5f;
-        svfL = {}; svfR = {};
-        crushHoldL = crushHoldR = 0.0f;
-        crushCounter = 0;
-        gateEnv = 1.0f;
-        std::fill(delayL.begin(), delayL.end(), 0.0f);
-        std::fill(delayR.begin(), delayR.end(), 0.0f);
-        delayWrite = 0;
+        smDelaySmp = static_cast<float>(sampleRate * 0.125);
+        lastMode = -1;
+        resetFilterAndFxStates();
     }
 
     void processBlock(float* L, float* R, int numSamples, float bpm, double startPpq)
     {
         const bool want = isLiveActive();
-        if (!want && wetMix <= 0.0f)
+        const int  m    = std::clamp(mode.load(std::memory_order_relaxed), 0, ModeCount - 1);
+        const bool dubTailAlive = (m == ModeDub && (dubTailPeak > 0.0005f || dubTailHoldSamples > 0));
+
+        if (!want && wetMix <= 0.0f && !dubTailAlive)
             return;
+
+        if (m != lastMode)
+        {
+            resetFilterAndFxStates();
+            lastMode = m;
+        }
 
         const float tx = std::clamp(padX.load(std::memory_order_relaxed), 0.0f, 1.0f);
         const float ty = std::clamp(padY.load(std::memory_order_relaxed), 0.0f, 1.0f);
-        const int   m  = std::clamp(mode.load(std::memory_order_relaxed), 0, ModeCount - 1);
         const float srF = static_cast<float>(sampleRate);
         const float safeBpm = std::clamp(bpm, 40.0f, 240.0f);
         const double beatSec = 60.0 / static_cast<double>(safeBpm);
         const double ppqPerSample = static_cast<double>(safeBpm) / (60.0 * sampleRate);
 
+        // Memoized filter coeffs updated every 4 samples for clean sweep + low CPU
+        float lpA1 = 0.5f, lpA2 = 0.2f, lpA3 = 0.1f, lpK = 1.0f;
+        float hpA1 = 0.5f, hpA2 = 0.2f, hpA3 = 0.1f, hpK = 1.0f;
+        float crA1 = 0.5f, crA2 = 0.2f, crA3 = 0.1f;
+        float blockDubPeak = 0.0f;
+
+        auto updateFilterCoeffs = [&](float x, float y) {
+            const float k = std::max(0.22f, 1.38f - y * 1.12f); // musical Q up to ~4.5 (never self-destructs)
+            // LP cutoff: x=0 -> 60 Hz, x=0.5 -> 18 kHz
+            const float lpNorm = std::clamp(x * 2.0f, 0.0f, 1.0f);
+            const float lpFc = std::clamp(60.0f * std::pow(300.0f, lpNorm), 35.0f, srF * 0.43f);
+            const float gLp = std::tan(Dsp::PI_F * lpFc / srF);
+            lpK  = k;
+            lpA1 = 1.0f / (1.0f + gLp * (gLp + k));
+            lpA2 = gLp * lpA1;
+            lpA3 = gLp * lpA2;
+
+            // HP cutoff: x=0.5 -> 35 Hz, x=1.0 -> 10.5 kHz
+            const float hpNorm = std::clamp((x - 0.5f) * 2.0f, 0.0f, 1.0f);
+            const float hpFc = std::clamp(35.0f * std::pow(300.0f, hpNorm), 25.0f, srF * 0.43f);
+            const float gHp = std::tan(Dsp::PI_F * hpFc / srF);
+            hpK  = k;
+            hpA1 = 1.0f / (1.0f + gHp * (gHp + k));
+            hpA2 = gHp * hpA1;
+            hpA3 = gHp * hpA2;
+        };
+
+        auto updateCrushCoeffs = [&](float y) {
+            const float fc = std::clamp(180.0f * std::pow(90.0f, y), 60.0f, srF * 0.43f);
+            const float g  = std::tan(Dsp::PI_F * fc / srF);
+            constexpr float k = 0.68f;
+            crA1 = 1.0f / (1.0f + g * (g + k));
+            crA2 = g * crA1;
+            crA3 = g * crA2;
+        };
+
+        auto readHermite = [](const std::vector<float>& buf, int wPos, int sz, float del) -> float {
+            const int di = static_cast<int>(del);
+            const float f = del - static_cast<float>(di);
+            int i1 = wPos - di;     if (i1 < 0)   i1 += sz;
+            int i0 = i1 + 1;        if (i0 >= sz) i0 -= sz;
+            int i2 = i1 - 1;        if (i2 < 0)   i2 += sz;
+            int i3 = i2 - 1;        if (i3 < 0)   i3 += sz;
+            const float y0 = buf[static_cast<size_t>(i0)];
+            const float y1 = buf[static_cast<size_t>(i1)];
+            const float y2 = buf[static_cast<size_t>(i2)];
+            const float y3 = buf[static_cast<size_t>(i3)];
+            const float c0 = y1;
+            const float c1 = 0.5f * (y2 - y0);
+            const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+            const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+            return ((c3 * f + c2) * f + c1) * f + c0;
+        };
+
+        if (m == ModeFilter)      updateFilterCoeffs(smX, smY);
+        else if (m == ModeCrush)  updateCrushCoeffs(smY);
+
         for (int i = 0; i < numSamples; ++i)
         {
-            wetMix = want ? std::min(1.0f, wetMix + rampStep)
-                          : std::max(0.0f, wetMix - rampStep);
+            const float dryL = std::isfinite(L[i]) ? L[i] : 0.0f;
+            const float dryR = std::isfinite(R[i]) ? R[i] : 0.0f;
+
+            const bool keepWet = want || (m == ModeDub && (dubTailPeak > 0.0005f || dubTailHoldSamples > 0));
+            wetMix  = keepWet ? std::min(1.0f, wetMix + rampStep) : std::max(0.0f, wetMix - rampStep);
+            sendEnv = want    ? std::min(1.0f, sendEnv + rampStep) : std::max(0.0f, sendEnv - rampStep);
+
             smX += smAlpha * (tx - smX);
             smY += smAlpha * (ty - smY);
 
-            const float dryL = L[i];
-            const float dryR = R[i];
+            if ((i & 3) == 0)
+            {
+                if (m == ModeFilter)     updateFilterCoeffs(smX, smY);
+                else if (m == ModeCrush) updateCrushCoeffs(smY);
+            }
+
             float fxL = dryL;
             float fxR = dryR;
 
             if (m == ModeFilter)
             {
-                // X: 0..0.5 = LP (16k -> 80 Hz), 0.5..1.0 = HP (60 Hz -> 9k)
-                const bool isHp = (smX >= 0.5f);
-                const float amt = std::abs(smX - 0.5f) * 2.0f;
-                const float fc = isHp
-                    ? (60.0f * std::pow(150.0f, amt))
-                    : (16000.0f * std::pow(80.0f / 16000.0f, 1.0f - amt * 0.95f));
-                const float g  = std::tan(Dsp::PI_F * std::clamp(fc, 30.0f, srF * 0.44f) / srF);
-                const float k  = std::max(0.08f, 1.35f - smY * 1.25f);
-                const float a1 = 1.0f / (1.0f + g * (g + k));
-                const float a2 = g * a1;
-                const float a3 = g * a2;
-                auto runSvf = [&](float x, Svf& s) {
+                // Dual parallel SVF (LP + HP) with smooth deadzone crossfade around X=0.5 (zero center click!)
+                auto tickSvf = [](float x, Svf& s, float a1, float a2, float a3, float k, bool isHp, float satAmt) -> float {
                     const float v3 = x - s.ic2;
                     const float v1 = a1 * s.ic1 + a2 * v3;
                     const float v2 = s.ic2 + a2 * s.ic1 + a3 * v3;
-                    s.ic1 = 2.0f * v1 - s.ic1;
+                    // Gentle resonance saturation prevents harsh digital peaks at high Y
+                    const float nextIc1 = 2.0f * v1 - s.ic1;
+                    s.ic1 = (satAmt > 0.01f) ? (fastTanh(nextIc1 * (1.0f + satAmt)) / (1.0f + satAmt)) : nextIc1;
                     s.ic2 = 2.0f * v2 - s.ic2;
                     return isHp ? (x - k * v1 - v2) : v2;
                 };
-                fxL = runSvf(dryL, svfL);
-                fxR = runSvf(dryR, svfR);
+
+                const float satAmt = smY * 0.45f;
+                const float lpL = tickSvf(dryL, svfLpL, lpA1, lpA2, lpA3, lpK, false, satAmt);
+                const float lpR = tickSvf(dryR, svfLpR, lpA1, lpA2, lpA3, lpK, false, satAmt);
+                const float hpL = tickSvf(dryL, svfHpL, hpA1, hpA2, hpA3, hpK, true,  satAmt);
+                const float hpR = tickSvf(dryR, svfHpR, hpA1, hpA2, hpA3, hpK, true,  satAmt);
+
+                // Smooth blend: 0..0.44 = LP, 0.44..0.56 = smooth LP->DRY->HP crossfade, 0.56..1.0 = HP
+                const float lpMix = std::clamp((0.50f - smX) / 0.08f, 0.0f, 1.0f);
+                const float hpMix = std::clamp((smX - 0.50f) / 0.08f, 0.0f, 1.0f);
+                const float dryMix = std::max(0.0f, 1.0f - lpMix - hpMix);
+                const float resComp = 1.0f / (1.0f + smY * 0.32f * (lpMix + hpMix));
+                fxL = (dryL * dryMix + lpL * lpMix + hpL * hpMix) * resComp;
+                fxR = (dryR * dryMix + lpR * lpMix + hpR * hpMix) * resComp;
             }
             else if (m == ModeDub)
             {
-                // X: delay time 1/32 .. 1/4 beat, Y: feedback 0.15 .. 0.88
-                const float mul = 0.125f + smX * 0.875f;
-                const float delSmp = std::clamp(static_cast<float>(beatSec * mul * sampleRate),
-                                                4.0f, static_cast<float>(delaySize - 3));
-                const int di = static_cast<int>(delSmp);
-                const float fr = delSmp - static_cast<float>(di);
-                int r0 = delayWrite - di;     if (r0 < 0) r0 += delaySize;
-                int r1 = r0 - 1;              if (r1 < 0) r1 += delaySize;
-                const float dL = delayL[static_cast<size_t>(r0)] * (1.0f - fr) + delayL[static_cast<size_t>(r1)] * fr;
-                const float dR = delayR[static_cast<size_t>(r0)] * (1.0f - fr) + delayR[static_cast<size_t>(r1)] * fr;
-                const float fb = 0.15f + smY * 0.73f;
-                delayL[static_cast<size_t>(delayWrite)] = std::tanh(dryL + dL * fb);
-                delayR[static_cast<size_t>(delayWrite)] = std::tanh(dryR + dR * fb);
+                // 4-pt Hermite Tape Dub Delay: 1/32 .. 1/2 beat, 45 ms tape glide, 250 Hz HPF + 5.5 kHz LPF in loop
+                const float mul = 0.125f * std::pow(4.0f, smX); // 1/32 -> 1/2 beat smoothly
+                const float targetDel = std::clamp(static_cast<float>(beatSec * mul * sampleRate),
+                                                   4.0f, static_cast<float>(delaySize - 4));
+                smDelaySmp += delSmoothAlpha * (targetDel - smDelaySmp);
+
+                const float dL = readHermite(delayL, delayWrite, delaySize, smDelaySmp);
+                const float dR = readHermite(delayR, delayWrite, delaySize, smDelaySmp);
+
+                const float fb = 0.18f + smY * 0.68f; // max 0.86 — musical dub regeneration without runaway
+                const float fbInL = dryL * sendEnv + dL * fb;
+                const float fbInR = dryR * sendEnv + dR * fb;
+
+                // 250 Hz HPF + 5.5 kHz LPF tape tone inside feedback loop
+                dubHpL = dubHpAlpha * (dubHpL + fbInL - dubHpPrevL); dubHpPrevL = fbInL;
+                dubHpR = dubHpAlpha * (dubHpR + fbInR - dubHpPrevR); dubHpPrevR = fbInR;
+                dubLpL += dubLpAlpha * (dubHpL - dubLpL);
+                dubLpR += dubLpAlpha * (dubHpR - dubLpR);
+
+                delayL[static_cast<size_t>(delayWrite)] = fastTanh(dubLpL * 1.15f) * 0.92f;
+                delayR[static_cast<size_t>(delayWrite)] = fastTanh(dubLpR * 1.15f) * 0.92f;
                 if (++delayWrite >= delaySize) delayWrite = 0;
-                fxL = dryL * 0.75f + dL * 0.75f;
-                fxR = dryR * 0.75f + dR * 0.75f;
+
+                blockDubPeak = std::max(blockDubPeak, std::max(std::abs(dL), std::abs(dR)));
+                const float wetReturn = 0.68f;
+                fxL = dryL + dL * wetReturn;
+                fxR = dryR + dR * wetReturn;
             }
             else if (m == ModeCrush)
             {
-                const int div = 1 + static_cast<int>(smX * 22.0f);
-                if (++crushCounter >= div)
+                // Continuous fractional SR decimator (zero integer step jumps!) + continuous bit-depth reduction
+                const float srStep = std::pow(0.035f, smX); // 1.0 (full SR) -> 0.035 (~1.5 kHz) smoothly
+                crushPhase += srStep;
+                if (crushPhase >= 1.0f)
                 {
-                    crushCounter = 0;
-                    crushHoldL = dryL;
-                    crushHoldR = dryR;
+                    crushPhase -= std::floor(crushPhase);
+                    const float bits  = 16.0f - smX * 12.2f; // 16-bit -> 3.8-bit continuously
+                    const float steps = std::pow(2.0f, bits - 1.0f);
+                    crushHoldL = std::round(dryL * steps) / steps;
+                    crushHoldR = std::round(dryR * steps) / steps;
                 }
-                const float fc = 250.0f * std::pow(60.0f, smY);
-                const float g  = std::tan(Dsp::PI_F * std::clamp(fc, 60.0f, srF * 0.44f) / srF);
-                const float k  = 0.55f;
-                const float a1 = 1.0f / (1.0f + g * (g + k));
-                const float a2 = g * a1;
-                const float a3 = g * a2;
-                auto lpSvf = [&](float x, Svf& s) {
+
+                auto lpSvf = [&](float x, Svf& s) -> float {
                     const float v3 = x - s.ic2;
-                    const float v1 = a1 * s.ic1 + a2 * v3;
-                    const float v2 = s.ic2 + a2 * s.ic1 + a3 * v3;
+                    const float v1 = crA1 * s.ic1 + crA2 * v3;
+                    const float v2 = s.ic2 + crA2 * s.ic1 + crA3 * v3;
                     s.ic1 = 2.0f * v1 - s.ic1;
                     s.ic2 = 2.0f * v2 - s.ic2;
                     return v2;
                 };
-                fxL = lpSvf(crushHoldL, svfL);
-                fxR = lpSvf(crushHoldR, svfR);
+                fxL = lpSvf(crushHoldL, svfLpL);
+                fxR = lpSvf(crushHoldR, svfLpR);
             }
             else // ModeGate
             {
+                // Beat-synced 3.5 ms anti-click trance gate (1/4, 1/8, 1/16, 1/32) + 2x oversampled warm drive
                 const double curPpq = startPpq + static_cast<double>(i) * ppqPerSample;
-                const double mult = (smX < 0.33f) ? 2.0 : (smX < 0.66f ? 4.0 : 8.0); // 1/8, 1/16, 1/32
-                const float ph = static_cast<float>(std::fmod(curPpq * mult, 1.0));
-                const float targetG = (ph < 0.52f) ? 1.0f : 0.04f;
-                gateEnv += 0.015f * (targetG - gateEnv);
-                const float drv = 1.0f + smY * 6.5f;
-                const float comp = 1.0f / (1.0f + smY * 0.55f);
-                fxL = std::tanh(dryL * drv) * comp * gateEnv;
-                fxR = std::tanh(dryR * drv) * comp * gateEnv;
+                const double mult = (smX < 0.25f) ? 1.0 : (smX < 0.50f ? 2.0 : (smX < 0.75f ? 4.0 : 8.0));
+                const float ph = static_cast<float>(std::fmod(std::max(0.0, curPpq * mult), 1.0));
+                const float targetG = (ph < 0.52f) ? 1.0f : 0.03f;
+                gateEnv += gateAlpha * (targetG - gateEnv);
+
+                const float drv  = 1.0f + smY * 5.5f;
+                const float comp = 1.0f / (1.0f + smY * 0.48f);
+                const float midL = 0.5f * (prevDryL + dryL);
+                const float midR = 0.5f * (prevDryR + dryR);
+                prevDryL = dryL;
+                prevDryR = dryR;
+                const float satL = 0.5f * (fastTanh(midL * drv) + fastTanh(dryL * drv)) * comp;
+                const float satR = 0.5f * (fastTanh(midR * drv) + fastTanh(dryR * drv)) * comp;
+                fxL = satL * gateEnv;
+                fxR = satR * gateEnv;
             }
+
+            // 18 Hz DC blocker + soft safety ceiling on wet path
+            dcOutL = (fxL - dcPrevL) + dcAlpha * dcOutL; dcPrevL = fxL;
+            dcOutR = (fxR - dcPrevR) + dcAlpha * dcOutR; dcPrevR = fxR;
+            fxL = std::isfinite(dcOutL) ? std::clamp(dcOutL, -2.5f, 2.5f) : 0.0f;
+            fxR = std::isfinite(dcOutR) ? std::clamp(dcOutR, -2.5f, 2.5f) : 0.0f;
 
             L[i] = dryL + wetMix * (fxL - dryL);
             R[i] = dryR + wetMix * (fxR - dryR);
+        }
+
+        if (m == ModeDub)
+        {
+            dubTailPeak = blockDubPeak;
+            if (want)
+                dubTailHoldSamples = static_cast<int>(smDelaySmp) + static_cast<int>(sampleRate * 0.15);
+            else if (dubTailHoldSamples > 0)
+                dubTailHoldSamples = std::max(0, dubTailHoldSamples - numSamples);
+        }
+        else
+        {
+            dubTailPeak = 0.0f;
+            dubTailHoldSamples = 0;
         }
     }
 
 private:
     struct Svf { float ic1 = 0.0f, ic2 = 0.0f; };
 
-    double sampleRate = 44100.0;
-    float  rampStep   = 1.0f / 441.0f;
-    float  smAlpha    = 0.002f;
-    float  wetMix     = 0.0f;
-    float  smX = 0.5f, smY = 0.5f;
+    void resetFilterAndFxStates()
+    {
+        svfLpL = {}; svfLpR = {};
+        svfHpL = {}; svfHpR = {};
+        crushHoldL = crushHoldR = 0.0f;
+        crushPhase = 0.0f;
+        gateEnv = 1.0f;
+        prevDryL = prevDryR = 0.0f;
+        dubHpL = dubHpPrevL = dubHpR = dubHpPrevR = 0.0f;
+        dubLpL = dubLpR = 0.0f;
+        dcPrevL = dcOutL = dcPrevR = dcOutR = 0.0f;
+        dubTailPeak = 0.0f;
+        dubTailHoldSamples = 0;
+        std::fill(delayL.begin(), delayL.end(), 0.0f);
+        std::fill(delayR.begin(), delayR.end(), 0.0f);
+        delayWrite = 0;
+    }
 
-    Svf svfL {}, svfR {};
+    double sampleRate     = 44100.0;
+    float  rampStep       = 1.0f / 441.0f;
+    float  smAlpha        = 0.002f;
+    float  delSmoothAlpha = 0.0005f;
+    float  gateAlpha      = 0.006f;
+    float  dubHpAlpha     = 0.96f;
+    float  dubLpAlpha     = 0.50f;
+    float  dcAlpha        = 0.997f;
+
+    float  wetMix = 0.0f;
+    float  sendEnv = 0.0f;
+    float  dubTailPeak = 0.0f;
+    int    dubTailHoldSamples = 0;
+    float  smX = 0.5f, smY = 0.5f;
+    float  smDelaySmp = 5512.0f;
+    int    lastMode = -1;
+
+    Svf svfLpL {}, svfLpR {};
+    Svf svfHpL {}, svfHpR {};
     float crushHoldL = 0.0f, crushHoldR = 0.0f;
-    int   crushCounter = 0;
+    float crushPhase = 0.0f;
     float gateEnv = 1.0f;
+    float prevDryL = 0.0f, prevDryR = 0.0f;
+    float dubHpL = 0.0f, dubHpPrevL = 0.0f, dubHpR = 0.0f, dubHpPrevR = 0.0f;
+    float dubLpL = 0.0f, dubLpR = 0.0f;
+    float dcPrevL = 0.0f, dcOutL = 0.0f, dcPrevR = 0.0f, dcOutR = 0.0f;
 
     std::vector<float> delayL, delayR;
     int delaySize = 16, delayWrite = 0;

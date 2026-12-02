@@ -19,35 +19,32 @@ namespace UiLayout
         static constexpr int pillY = 4;
         static constexpr int pillH = 20;
 
-        juce::Rectangle<int> undo, redo, help;
-        juce::Rectangle<int> wav, mid, init, update;
-        juce::Rectangle<int> midi, theme, viz, autoBtn;
-        juce::Rectangle<int> autoMut, autoDrift;
-        juce::Rectangle<float> editGroupPill, exportGroupPill, autoGroupPill;
+        juce::Rectangle<int> update, init, undo, redo;
+        juce::Rectangle<int> wav, autoBtn, autoMut, autoDrift;
+        juce::Rectangle<int> settings, help;
+        juce::Rectangle<float> editGroupPill, autoGroupPill;
 
-        static TopBar compute(int coreX, int coreW) noexcept
+        static TopBar compute(int /*coreX*/, int /*coreW*/, bool autoExpanded = false) noexcept
         {
             TopBar t {};
-            t.undo    = { 148, pillY, 24, pillH };
-            t.redo    = { t.undo.getRight() + 4, pillY, 24, pillH };
-            t.help    = { t.redo.getRight() + 4, pillY, 24, pillH };
-            t.editGroupPill = { 146.0f, 3.0f, 80.0f, static_cast<float>(pillH) };
+            // Left Pillar (0..428): Brand + version | PRESET | Undo/Redo
+            t.update = { 108, pillY, 50, pillH };
+            t.init   = { 168, pillY, 72, pillH };
+            t.undo   = { 250, pillY, 24, pillH };
+            t.redo   = { t.undo.getRight() + 4, pillY, 24, pillH };
+            t.editGroupPill = { 248.0f, 3.0f, 56.0f, static_cast<float>(pillH) };
 
-            t.wav     = { 236, pillY, 60, pillH };
-            t.mid     = { t.wav.getRight() + 4, pillY, 60, pillH };
-            t.exportGroupPill = { 234.0f, 3.0f, 128.0f, static_cast<float>(pillH) };
+            // Right Pillar (852..1280): EXPORT | AUTO (expands MUT/DRF only when ON) | SYS | ? | Invader
+            t.wav       = { 860, pillY, 76, pillH };
+            t.autoBtn   = { 948, pillY, 46, pillH };
+            t.autoMut   = { 1024, pillY, 20, pillH };
+            t.autoDrift = { 1078, pillY, 20, pillH };
+            t.autoGroupPill = autoExpanded
+                ? juce::Rectangle<float>(946.0f, 3.0f, 160.0f, static_cast<float>(pillH))
+                : juce::Rectangle<float>(946.0f, 3.0f,  50.0f, static_cast<float>(pillH));
 
-            t.init    = { 368, pillY, 56, pillH };
-            t.update  = { coreX + coreW - 60, pillY, 60, pillH };
-
-            t.midi    = { 856, pillY, 62, pillH };
-            t.theme   = { t.midi.getRight() + 6, pillY, 84, pillH };
-            t.viz     = { t.theme.getRight() + 6, pillY, 60, pillH };
-
-            t.autoBtn   = { 1084, pillY, 42, pillH };
-            t.autoMut   = { 1152, pillY, 20, pillH };
-            t.autoDrift = { 1206, pillY, 20, pillH };
-            t.autoGroupPill = { 1082.0f, 3.0f, 158.0f, static_cast<float>(pillH) };
+            t.settings = { 1184, pillY, 28, pillH };
+            t.help     = { 1218, pillY, 26, pillH };
             return t;
         }
     };

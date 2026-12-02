@@ -26,11 +26,21 @@ public:
         noiseLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 16000.0 / sr));
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
         declickTail = lastOut = 0.0f;
+        dcCoeff = static_cast<float>(std::exp(-Dsp::TWO_PI * 20.0 / sr));
+        dcX1 = dcY1 = 0.0f;
+        prevPreSat = 0.0f;
+        decA.reset();
+        decB.reset();
         cachedTone = -1.0f;
         cachedDynHpAlpha = hpAlpha;
     }
 
-    void setParams(const Params& p) { params = p; }
+    void setParams(const Params& p)
+    {
+        params.decay = std::clamp(p.decay, 0.015f, 0.65f);
+        params.tone  = std::clamp(p.tone,  0.0f,   1.0f);
+        params.body  = std::clamp(p.body,  0.0f,   1.0f);
+    }
 
     void trigger(float velocity = 1.0f)
     {
@@ -43,6 +53,10 @@ public:
         noiseGen.reset(77777u ^ (++hitCounter * 2654435761u));
         hpState = hpState2 = 0.0f;
         noiseHpState = noiseLpState = 0.0f;
+        dcX1 = dcY1 = 0.0f;
+        prevPreSat = 0.0f;
+        decA.reset();
+        decB.reset();
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
 
@@ -78,6 +92,7 @@ public:
         const float nyq = static_cast<float>(sampleRate) * 0.5f;
 
         float metallic = 0.0f;
+        float sqs[6] = {};
         for (int i = 0; i < 6; ++i)
         {
             const double f = baseHz * ratios[i];
@@ -91,8 +106,12 @@ public:
             sq += polyBlep(t, dt);
             float t2 = t + 0.5f; if (t2 >= 1.0f) t2 -= 1.0f;
             sq -= polyBlep(t2, dt);
+            sqs[i] = sq;
             metallic += sq * gains[i];
         }
+        // Authentic TR-808 XOR/ring-pair metallic shimmer (continuous analog product of band-limited squares)
+        const float xorShimmer = (sqs[0] * sqs[1] + sqs[2] * sqs[3] + sqs[4] * sqs[5]) * 0.11f;
+        metallic = metallic * 0.78f + xorShimmer * 0.34f;
         // Velocity → brightness (vel=1 leaves the sound unchanged; softer hits
         // pull back the metallic ring so they read as lighter taps).
         metallic *= params.body * ringState * (0.70f + 0.30f * vel);
@@ -117,8 +136,16 @@ public:
         hpState2 += hpAlpha * (hp1 - hpState2);
         float out = (hp1 - hpState2) * 0.78f;
 
-        // Soft saturation, with 0.8x for headroom (hats spike on transients)
-        out = fastTanh(out * 1.4f) * 0.80f;
+        // 2x oversampled polyphase half-band soft saturation + 20 Hz DC blocker
+        // (keeps 6-osc metallic highs crystal clear with zero HF intermodulation foldback)
+        const float midSat = 0.5f * (prevPreSat + out);
+        prevPreSat = out;
+        const float s0 = fastTanh(midSat * 1.4f);
+        const float s1 = fastTanh(out    * 1.4f);
+        out = 0.5f * (decB.tick(s0, 0.28382934f) + decA.tick(s1, 0.07986643f)) * 0.80f;
+        dcY1 = out - dcX1 + dcCoeff * dcY1;
+        dcX1 = out;
+        out = dcY1;
 
         // Anti-click attack + 1.8 ms retrigger de-click tail
         if (attackCounter < attackSamples)
@@ -149,4 +176,12 @@ private:
     uint32_t hitCounter = 0;
     int      attackSamples = 22, attackCounter = 22;
     float    declickCoeff = 0.985f, declickTail = 0.0f, lastOut = 0.0f;
+    float    dcCoeff = 0.997f, dcX1 = 0.0f, dcY1 = 0.0f;
+    float    prevPreSat = 0.0f;
+    struct Ap1 {
+        float x1 = 0.0f, y1 = 0.0f;
+        inline float tick(float x, float c) noexcept { const float y = c * (x - y1) + x1; x1 = x; y1 = y; return y; }
+        void reset() noexcept { x1 = y1 = 0.0f; }
+    };
+    Ap1      decA {}, decB {};
 };
