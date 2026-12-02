@@ -73,16 +73,85 @@ public:
     // 1-click MIDI CC Learn manager
     MidiLearnManager midiLearn;
 
-    void captureSceneParams(int slot)
+    // Live Standalone DJ BPM pitch-bend nudge (-6.0% .. +6.0%, momentary spring-back to 0)
+    std::atomic<float> bpmNudgePercent { 0.0f };
+
+    // Lock-free audio-thread parameter snapshot for sample-accurate quantized scene switching
+    static constexpr size_t MAX_SCENE_PARAMS = 160;
+    struct SceneParamEntry
     {
-        if (slot >= 0 && slot < Scenes::COUNT)
-            sceneParams[idx(slot)] = apvts.copyState();
+        juce::RangedAudioParameter* param = nullptr;
+        std::atomic<float>*         raw   = nullptr;
+    };
+    struct SceneParamSnapshot
+    {
+        std::atomic<bool> valid { false };
+        std::array<std::atomic<float>, MAX_SCENE_PARAMS> normValues {};
+        std::array<std::atomic<float>, MAX_SCENE_PARAMS> rawValues {};
+    };
+    std::vector<SceneParamEntry> sceneParamEntries;
+    std::array<SceneParamSnapshot, Scenes::COUNT> sceneParamSnapshots {};
+
+    void initSceneParamPtrs()
+    {
+        sceneParamEntries.clear();
+        for (auto* p : getParameters())
+        {
+            if (auto* rp = dynamic_cast<juce::RangedAudioParameter*>(p))
+            {
+                if (sceneParamEntries.size() < MAX_SCENE_PARAMS)
+                    sceneParamEntries.push_back({ rp, apvts.getRawParameterValue(rp->getParameterID()) });
+            }
+        }
     }
 
+    void captureSceneParams(int slot)
+    {
+        if (slot < 0 || slot >= Scenes::COUNT) return;
+        sceneParams[idx(slot)] = apvts.copyState();
+        auto& snap = sceneParamSnapshots[idx(slot)];
+        const size_t n = sceneParamEntries.size();
+        for (size_t i = 0; i < n; ++i)
+        {
+            snap.normValues[i].store(sceneParamEntries[i].param->getValue(), std::memory_order_relaxed);
+            if (sceneParamEntries[i].raw != nullptr)
+                snap.rawValues[i].store(sceneParamEntries[i].raw->load(std::memory_order_relaxed), std::memory_order_relaxed);
+        }
+        snap.valid.store(true, std::memory_order_release);
+    }
+
+    // Audio-thread RT-safe (zero allocs, zero locks) scene parameter apply on bar boundary
+    void applySceneParamsAudioThread(int slot) noexcept
+    {
+        if (slot < 0 || slot >= Scenes::COUNT) return;
+        const auto& snap = sceneParamSnapshots[idx(slot)];
+        if (!snap.valid.load(std::memory_order_acquire)) return;
+        const size_t n = sceneParamEntries.size();
+        for (size_t i = 0; i < n; ++i)
+        {
+            sceneParamEntries[i].param->setValue(snap.normValues[i].load(std::memory_order_relaxed));
+            if (sceneParamEntries[i].raw != nullptr)
+                sceneParamEntries[i].raw->store(snap.rawValues[i].load(std::memory_order_relaxed), std::memory_order_relaxed);
+        }
+    }
+
+    // Message-thread full sync (notifies DAW host & UI listeners after audio-thread switch or manual load)
     void applySceneParams(int slot)
     {
-        if (slot >= 0 && slot < Scenes::COUNT && sceneParams[idx(slot)].isValid())
+        if (slot < 0 || slot >= Scenes::COUNT) return;
+        if (sceneParams[idx(slot)].isValid())
+        {
             apvts.replaceState(sceneParams[idx(slot)].createCopy());
+            auto& snap = sceneParamSnapshots[idx(slot)];
+            const size_t n = sceneParamEntries.size();
+            for (size_t i = 0; i < n; ++i)
+            {
+                snap.normValues[i].store(sceneParamEntries[i].param->getValue(), std::memory_order_relaxed);
+                if (sceneParamEntries[i].raw != nullptr)
+                    snap.rawValues[i].store(sceneParamEntries[i].raw->load(std::memory_order_relaxed), std::memory_order_relaxed);
+            }
+            snap.valid.store(true, std::memory_order_release);
+        }
     }
 
     double getSampleRateSafe() const { return currentSampleRate > 1000.0 ? currentSampleRate : 44100.0; }

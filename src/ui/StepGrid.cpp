@@ -1372,6 +1372,10 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
 
         // Quick Jam 4-Slot Pattern Preset Pill (1 | 2 | 3 | 4) right next to FLIP
         {
+            const int8_t applied = sequencer.appliedQuickSlot[idx(ch)].exchange(-1, std::memory_order_acq_rel);
+            if (applied >= 0 && applied < 4)
+                activeQuickSlot[idx(ch)] = applied;
+            const int queuedSlot = sequencer.queuedQuickSlot[idx(ch)].load(std::memory_order_relaxed);
             const auto qr = stripQuickSlotRect(ch).toFloat();
             const float segW = qr.getWidth() / 4.0f;
             const int actSlot = activeQuickSlot[idx(ch)];
@@ -1381,11 +1385,21 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
             for (int s = 0; s < 4; ++s)
             {
                 const auto cell = juce::Rectangle<float>(qr.getX() + static_cast<float>(s) * segW, qr.getY(), segW, qr.getHeight());
-                const bool isAct = (s == actSlot);
+                const bool isAct    = (s == actSlot);
+                const bool isQueued = (s == queuedSlot);
                 if (isAct)
                 {
                     g.setColour(chCol.withAlpha(th.isLight ? 0.28f : 0.34f));
                     g.fillRoundedRectangle(cell.reduced(0.8f), 2.0f);
+                }
+                if (isQueued)
+                {
+                    const auto qCol = SpaceColours::themed(SpaceColours::neonYellow);
+                    const bool blink = ((juce::Time::getMillisecondCounter() / 220u) & 1u) != 0;
+                    g.setColour(qCol.withAlpha(blink ? 0.52f : 0.24f));
+                    g.fillRoundedRectangle(cell.reduced(0.8f), 2.0f);
+                    g.setColour(qCol);
+                    g.drawRoundedRectangle(cell.reduced(0.8f), 2.0f, 1.0f);
                 }
                 if (s > 0)
                 {
@@ -1393,7 +1407,8 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
                     g.drawVerticalLine(static_cast<int>(cell.getX()), qr.getY() + 2.0f, qr.getBottom() - 2.0f);
                 }
                 g.setFont(SpaceArt::monoFont(7.6f, true));
-                g.setColour(isAct ? (th.isLight ? chCol.darker(0.25f) : juce::Colours::white) : SpaceColours::txtDim());
+                g.setColour(isQueued ? SpaceColours::themed(SpaceColours::neonYellow)
+                                     : (isAct ? (th.isLight ? chCol.darker(0.25f) : juce::Colours::white) : SpaceColours::txtDim()));
                 g.drawText(juce::String(s + 1), cell.toNearestInt(), juce::Justification::centred);
 
                 // Tiny custom-saved indicator dot at top-right if user Shift+Clicked to store custom groove
@@ -1755,26 +1770,65 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
         }
     }
 
-    // Right: BPM Digital Readout + BAR counter (borderless — clean vertical divider already separates it!)
+    // Right: BPM Digital Readout + BAR counter + Standalone Tap Tempo / Nudge (±1.5%)
     {
         const auto bpmBox = juce::Rectangle<float>(crt.getRight() - 114.0f, iy + 2.0f, 104.0f, 62.0f);
-        g.setFont(SpaceArt::monoFont(9.0f, true));
+        const bool isHost = hostPlayingRef.load(std::memory_order_relaxed);
+        const float nudge = (!isHost && bpmNudgePtr != nullptr) ? bpmNudgePtr->load(std::memory_order_relaxed) : 0.0f;
+        const int barNum  = static_cast<int>((std::max<int64_t>(0, sequencer.currentBar.load(std::memory_order_relaxed)) % 64) + 1);
+
+        g.setFont(SpaceArt::monoFont(8.2f, true));
         g.setColour(greenCol.withAlpha(0.85f));
-        g.drawText("BPM", static_cast<int>(bpmBox.getX() + 6), static_cast<int>(bpmBox.getY() + 4), 30, 12, juce::Justification::centredLeft);
+        g.drawText("BPM", static_cast<int>(bpmBox.getX() + 5), static_cast<int>(bpmBox.getY() + 2), 26, 11, juce::Justification::centredLeft);
 
-        const int bpmInt = static_cast<int>(std::round(bpmRef.load(std::memory_order_relaxed)));
-        g.setFont(SpaceArt::monoFont(24.0f, true));
-        g.setColour(yellowCol);
-        g.drawText(juce::String(bpmInt), static_cast<int>(bpmBox.getX() + 6), static_cast<int>(bpmBox.getY() + 14),
-                   static_cast<int>(bpmBox.getWidth() - 12), 26, juce::Justification::centredRight);
+        g.setFont(SpaceArt::monoFont(7.2f, true));
+        g.setColour(SpaceColours::themed(SpaceColours::neonCyan).withAlpha(0.88f));
+        g.drawText("B" + juce::String(barNum) + "/64",
+                   static_cast<int>(bpmBox.getX() + 34), static_cast<int>(bpmBox.getY() + 2),
+                   static_cast<int>(bpmBox.getWidth() - 39), 11, juce::Justification::centredRight);
 
-        const int barNum = static_cast<int>((std::max<int64_t>(0, sequencer.currentBar.load(std::memory_order_relaxed)) % 64) + 1);
-        const char* clkSrc = hostPlayingRef.load(std::memory_order_relaxed) ? "HOST" : "INT";
-        g.setFont(SpaceArt::monoFont(7.5f, true));
-        g.setColour(SpaceColours::themed(SpaceColours::neonCyan).withAlpha(0.90f));
-        g.drawText("BAR " + juce::String(barNum) + "/64  " + clkSrc,
-                   static_cast<int>(bpmBox.getX() + 6), static_cast<int>(bpmBox.getBottom() - 14),
-                   static_cast<int>(bpmBox.getWidth() - 12), 11, juce::Justification::centred);
+        const float rawBpm = bpmRef.load(std::memory_order_relaxed);
+        const float effBpm = rawBpm * (1.0f + nudge * 0.01f);
+        g.setFont(SpaceArt::monoFont(22.0f, true));
+        g.setColour(std::abs(nudge) > 0.05f ? SpaceColours::themed(SpaceColours::neonCyan) : yellowCol);
+        g.drawText(juce::String(effBpm, std::abs(nudge) > 0.05f ? 1 : 0),
+                   static_cast<int>(bpmBox.getX() + 4), static_cast<int>(bpmBox.getY() + 14),
+                   static_cast<int>(bpmBox.getWidth() - 8), 24, juce::Justification::centred);
+
+        if (isHost)
+        {
+            g.setFont(SpaceArt::monoFont(7.5f, true));
+            g.setColour(SpaceColours::themed(SpaceColours::neonCyan).withAlpha(0.90f));
+            g.drawText("HOST SYNC", static_cast<int>(bpmBox.getX() + 6), static_cast<int>(bpmBox.getBottom() - 14),
+                       static_cast<int>(bpmBox.getWidth() - 12), 11, juce::Justification::centred);
+        }
+        else
+        {
+            // Standalone DJ controls: [-] [TAP] [+]
+            const float rowY = bpmBox.getBottom() - 16.0f;
+            const float rowH = 14.0f;
+            const float x0   = bpmBox.getX() + 4.0f;
+            const float wAll = bpmBox.getWidth() - 8.0f;
+            const float btnW = 22.0f;
+            const float tapW = wAll - btnW * 2.0f - 6.0f;
+            const auto rMinus = juce::Rectangle<float>(x0, rowY, btnW, rowH);
+            const auto rTap   = juce::Rectangle<float>(x0 + btnW + 3.0f, rowY, tapW, rowH);
+            const auto rPlus  = juce::Rectangle<float>(rTap.getRight() + 3.0f, rowY, btnW, rowH);
+
+            auto drawMicro = [&](juce::Rectangle<float> r, const char* txt, bool lit) {
+                g.setColour(lit ? SpaceColours::themed(SpaceColours::neonCyan).withAlpha(0.32f)
+                                : greenCol.withAlpha(0.10f));
+                g.fillRoundedRectangle(r, 2.5f);
+                g.setColour(lit ? SpaceColours::themed(SpaceColours::neonCyan) : greenCol.withAlpha(0.45f));
+                g.drawRoundedRectangle(r, 2.5f, 0.8f);
+                g.setFont(SpaceArt::monoFont(7.5f, true));
+                g.setColour(lit ? juce::Colours::white : yellowCol.withAlpha(0.92f));
+                g.drawText(txt, r.toNearestInt(), juce::Justification::centred);
+            };
+            drawMicro(rMinus, "-", nudge < -0.05f);
+            drawMicro(rTap,   "TAP", false);
+            drawMicro(rPlus,  "+", nudge > 0.05f);
+        }
     }
 
     // Bottom status bar inside CRT: Live parameter HUD or real hardware telemetry (zero slop!)
@@ -2623,11 +2677,83 @@ std::pair<int,int> StepGrid::hitMatrixCell(int x, int y) const
     return { ch, grp * 4 + inGrp };
 }
 
+void StepGrid::recordTapTempo()
+{
+    if (hostPlayingRef.load(std::memory_order_relaxed))
+        return;
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    if (tapCount > 0 && (nowMs - tapTimesMs[static_cast<size_t>(tapCount - 1)]) > 2000.0)
+        tapCount = 0;
+
+    if (tapCount < 4)
+    {
+        tapTimesMs[static_cast<size_t>(tapCount++)] = nowMs;
+    }
+    else
+    {
+        for (int i = 0; i < 3; ++i)
+            tapTimesMs[static_cast<size_t>(i)] = tapTimesMs[static_cast<size_t>(i + 1)];
+        tapTimesMs[3] = nowMs;
+    }
+
+    if (tapCount >= 2)
+    {
+        double sumMs = 0.0;
+        for (int i = 1; i < tapCount; ++i)
+            sumMs += (tapTimesMs[static_cast<size_t>(i)] - tapTimesMs[static_cast<size_t>(i - 1)]);
+        const double avgMs = sumMs / static_cast<double>(tapCount - 1);
+        if (avgMs >= 220.0 && avgMs <= 1600.0)
+        {
+            const float newBpm = std::clamp(static_cast<float>(60000.0 / avgMs), 40.0f, 240.0f);
+            bpmRef.store(newBpm, std::memory_order_relaxed);
+            MusicalUnits::hud().text = "TAP TEMPO  " + juce::String(newBpm, 1) + " BPM";
+            MusicalUnits::hud().activeParamId.clear();
+            MusicalUnits::hud().lastUpdateMs = nowMs;
+            repaint();
+        }
+    }
+    else
+    {
+        MusicalUnits::hud().text = "TAP TEMPO  (TAP AGAIN...)";
+        MusicalUnits::hud().activeParamId.clear();
+        MusicalUnits::hud().lastUpdateMs = nowMs;
+        repaint();
+    }
+}
+
 void StepGrid::mouseDown(const juce::MouseEvent& e)
 {
-    // 1a. Drag BPM box inside top CRT to adjust Standalone BPM (40..240)
-    if (bpmBoxRect().contains(e.x, e.y))
+    // 1a. BPM box inside top CRT: Standalone [-] [TAP] [+] or vertical drag (40..240)
+    const auto bBox = bpmBoxRect();
+    if (bBox.contains(e.x, e.y))
     {
+        if (!hostPlayingRef.load(std::memory_order_relaxed) && e.y >= bBox.getBottom() - 18)
+        {
+            const int relX = e.x - (bBox.getX() + 4);
+            const int wAll = bBox.getWidth() - 8;
+            if (relX < 24)
+            {
+                if (bpmNudgePtr != nullptr)
+                {
+                    bpmNudgePtr->store(-1.5f, std::memory_order_relaxed);
+                    bpmNudgeActive = true;
+                    repaint();
+                }
+                return;
+            }
+            if (relX > wAll - 24)
+            {
+                if (bpmNudgePtr != nullptr)
+                {
+                    bpmNudgePtr->store(1.5f, std::memory_order_relaxed);
+                    bpmNudgeActive = true;
+                    repaint();
+                }
+                return;
+            }
+            recordTapTempo();
+            return;
+        }
         dragMode = DragMode::BpmDrag;
         dragStartY = e.y;
         dragStartBpm = bpmRef.load(std::memory_order_relaxed);
@@ -2695,11 +2821,22 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
             else
             {
                 undoRef.push(sequencer);
-                ChannelPatternPresets::apply(quickSlots[idx(ch)][static_cast<size_t>(slotIdx)], sequencer, ch);
-                activeQuickSlot[idx(ch)] = slotIdx;
                 const char* nm = quickSlots[idx(ch)][static_cast<size_t>(slotIdx)].isCustom
                     ? "CUSTOM" : ChannelPatternPresets::slotTooltip(ch, slotIdx);
-                MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  P" + juce::String(slotIdx + 1) + "  " + nm;
+                const int qnt = sequencer.quantizeMode.load(std::memory_order_relaxed);
+                if (sequencer.isPlaying.load(std::memory_order_relaxed) && qnt > 0)
+                {
+                    sequencer.queuedQuickSlot[idx(ch)].store(static_cast<int8_t>(slotIdx), std::memory_order_release);
+                    MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  P" + juce::String(slotIdx + 1)
+                        + " QUEUED (" + (qnt == 1 ? "1/4" : "1B") + ")";
+                }
+                else
+                {
+                    sequencer.queuedQuickSlot[idx(ch)].store(-1, std::memory_order_release);
+                    ChannelPatternPresets::apply(quickSlots[idx(ch)][static_cast<size_t>(slotIdx)], sequencer, ch);
+                    activeQuickSlot[idx(ch)] = slotIdx;
+                    MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  P" + juce::String(slotIdx + 1) + "  " + nm;
+                }
                 MusicalUnits::hud().activeParamId.clear();
                 MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
             }
@@ -3018,6 +3155,13 @@ void StepGrid::mouseDrag(const juce::MouseEvent& e)
 
 void StepGrid::mouseUp(const juce::MouseEvent&)
 {
+    if (bpmNudgeActive)
+    {
+        bpmNudgeActive = false;
+        if (bpmNudgePtr != nullptr)
+            bpmNudgePtr->store(0.0f, std::memory_order_relaxed);
+        repaint();
+    }
     if (xyDragging)
     {
         xyDragging = false;

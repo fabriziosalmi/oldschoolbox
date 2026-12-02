@@ -38,6 +38,8 @@ public:
     ~StepGrid() override;
 
     void triggerMuteToggle(int ch);
+    void setBpmNudgePtr(std::atomic<float>* p) { bpmNudgePtr = p; }
+    void recordTapTempo();
     void syncGhosts(juce::AudioProcessorValueTreeState& apvts, const juce::ValueTree& savedState);
 
     int  getSelectedChannel() const { return selectedChannel; }
@@ -178,6 +180,12 @@ private:
     int      dragStartY   = 0;
     int      dragStartVal = 0;
     float    dragStartBpm = 155.0f;
+
+    // Standalone Tap Tempo + momentary BPM Nudge (±1.5%)
+    std::atomic<float>* bpmNudgePtr = nullptr;
+    bool bpmNudgeActive = false;
+    std::array<double, 4> tapTimesMs {};
+    int tapCount = 0;
 
     // Layout rects
     juce::Rectangle<int> stripRect(int ch) const;

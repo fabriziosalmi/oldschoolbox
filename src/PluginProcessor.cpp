@@ -41,10 +41,11 @@ OldSchoolBoxProcessor::OldSchoolBoxProcessor()
     midiLearn.init(apvts);
     midiFlushTimer.startTimerHz(60);
     voiceBank.setLfoBank(&beatLfo);
+    initSceneParamPtrs();
     for (int s = 0; s < Scenes::COUNT; ++s)
     {
         Scenes::capture(scenes[idx(s)], sequencer);
-        sceneParams[idx(s)] = apvts.copyState();
+        captureSceneParams(s);
     }
 }
 
@@ -203,7 +204,9 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     }
     hostPlaying.store(isHostPlaying, std::memory_order_relaxed);
 
-    const float activeBpm = std::clamp(currentBpm.load(std::memory_order_relaxed), 40.0f, 240.0f);
+    const float baseBpm   = std::clamp(currentBpm.load(std::memory_order_relaxed), 40.0f, 240.0f);
+    const float nudgePct  = isHostPlaying ? 0.0f : std::clamp(bpmNudgePercent.load(std::memory_order_relaxed), -6.0f, 6.0f);
+    const float activeBpm = std::clamp(baseBpm * (1.0f + nudgePct * 0.01f), 40.0f, 240.0f);
     const bool  intPlay   = internalPlay.load(std::memory_order_acquire);
 
     const bool  chaosOn    = apvts.getRawParameterValue(ParamId::CHAOS_ENABLE)->load() > 0.5f;
@@ -228,13 +231,16 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     bool autoDubThrow = false;
 
     outMidiBuffer.clear();
+    auto applySceneAudioCb = [](void* ctx, int slot) {
+        static_cast<OldSchoolBoxProcessor*>(ctx)->applySceneParamsAudioThread(slot);
+    };
     TransportSync::process(getPlayHead(), sequencer, voiceBank, lastSteps, prevBar, swing,
                             scenes.data(), preFillSnapshot, audioRng,
                             midiOut ? &outMidiBuffer : nullptr, pendingMidiNotes,
                             visualState,
                             autoEnabled ? &autoMode : nullptr, autoMut, autoDr,
                             intPlay, internalPpq, activeBpm, currentSampleRate, buffer.getNumSamples(),
-                            &subBlockEvents);
+                            &subBlockEvents, &quickSlots, applySceneAudioCb, this);
 
     // Ensure incoming MIDI events are sorted even when sequencer transport is stopped
     subBlockEvents.sortByOffset();

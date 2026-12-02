@@ -75,6 +75,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                                                 BinaryData::space_invaders_logo_pngSize);
     noiseTile = SpaceArt::makeNoiseTile(128);
     addAndMakeVisible(stepGrid);
+    stepGrid.setBpmNudgePtr(&p.bpmNudgePercent);
     addChildComponent(proHudOverlay);
 
     stepGrid.onSelectedChannelChanged = [this](int ch) {
@@ -491,7 +492,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         const int m = std::clamp(processorRef.sequencer.quantizeMode.load(std::memory_order_relaxed), 0, 2);
         qntButton.setButtonText(kQnt[m]);
     };
-    qntButton.setTooltip("Live Quantize for Scene switches & Mutes: 1B / 1/4 / OFF");
+    qntButton.setTooltip("Live Quantize for Scenes, Mutes & Quick-Slots: 1B / 1/4 / OFF | Right-Click: Mute Groups");
+    qntButton.addMouseListener(this, false);
     qntButton.onClick = [this, updateQntLabel] {
         const int cur = processorRef.sequencer.quantizeMode.load(std::memory_order_relaxed);
         processorRef.sequencer.quantizeMode.store((cur + 1) % 3, std::memory_order_release);
@@ -576,7 +578,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     }
 
     fillButton.setButtonText("FILL");
-    fillButton.setTooltip("Fill — 1-bar fill on next bar, then restores pattern (F)");
+    fillButton.setTooltip("Fill — Click/F: 1-bar Smart Fill (4 variants, respects mutes) | Right-Click: Roll Mode | Shift+F: Hold Roll");
+    fillButton.addMouseListener(this, false);
     fillButton.onClick = [this] {
         auto& seq = processorRef.sequencer;
         Scenes::capture(processorRef.preFillSnapshot, seq);
@@ -1012,6 +1015,67 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
+    if (e.eventComponent == &qntButton && e.mods.isPopupMenu())
+    {
+        juce::PopupMenu menu;
+        menu.addSectionHeader("QUANTIZED MUTE GROUPS");
+        menu.addItem(1, "ALL ON (Unmute All)       [Shift+1]");
+        menu.addItem(2, "NO KICK (Drop Kick)       [Shift+2]");
+        menu.addItem(3, "DRUMS ONLY (Mute 303s)    [Shift+3]");
+        menu.addItem(4, "ACID ONLY (303s Only)     [Shift+4]");
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&qntButton),
+            [this](int r)
+            {
+                auto& seq = processorRef.sequencer;
+                if (r == 1)      seq.queueMuteGroup(0x00u);
+                else if (r == 2) seq.queueMuteGroup(0x01u); // bit 0 = KICK muted
+                else if (r == 3) seq.queueMuteGroup(0xC0u); // bits 6,7 = BASS1,BASS2 muted
+                else if (r == 4) seq.queueMuteGroup(0x3Fu); // bits 0..5 = DRUMS muted
+                if (r >= 1 && r <= 4)
+                {
+                    static const char* kNames[4] = { "ALL ON", "NO KICK", "DRUMS ONLY", "ACID ONLY" };
+                    MusicalUnits::hud().text = juce::String("MUTE GROUP  ") + kNames[r - 1];
+                    MusicalUnits::hud().activeParamId.clear();
+                    MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+                    stepGrid.repaint();
+                }
+            });
+        return;
+    }
+
+    if (e.eventComponent == &fillButton && e.mods.isPopupMenu())
+    {
+        const int curMode = processorRef.sequencer.fillRollMode.load(std::memory_order_relaxed);
+        const bool held   = processorRef.sequencer.fillHeld.load(std::memory_order_relaxed);
+        juce::PopupMenu menu;
+        menu.addSectionHeader("DYNAMIC FILL / ROLL MODE");
+        menu.addItem(1, "1B Smart Fill (4 variants)", true, curMode == 0);
+        menu.addItem(2, "1/8 Roll",                   true, curMode == 1);
+        menu.addItem(3, "1/16 Roll",                  true, curMode == 2);
+        menu.addItem(4, "1/32 Stutter Roll",          true, curMode == 3);
+        menu.addSeparator();
+        menu.addItem(10, held ? "Stop Live Roll Hold [Shift+F]" : "Latch Live Roll Hold [Shift+F]", true, held);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&fillButton),
+            [this](int r)
+            {
+                if (r >= 1 && r <= 4)
+                {
+                    processorRef.sequencer.fillRollMode.store(r - 1, std::memory_order_release);
+                    static const char* kModes[4] = { "1B SMART", "1/8 ROLL", "1/16 ROLL", "1/32 STUTTER" };
+                    MusicalUnits::hud().text = juce::String("FILL MODE  ") + kModes[r - 1];
+                    MusicalUnits::hud().activeParamId.clear();
+                    MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+                }
+                else if (r == 10)
+                {
+                    const bool cur = processorRef.sequencer.fillHeld.load(std::memory_order_relaxed);
+                    processorRef.sequencer.fillHeld.store(!cur, std::memory_order_release);
+                }
+                stepGrid.repaint();
+            });
+        return;
+    }
+
     if (e.eventComponent == &midiOutButton && e.mods.isPopupMenu())
     {
         juce::PopupMenu menu;
@@ -1151,14 +1215,49 @@ bool OldSchoolBoxView::keyPressed(const juce::KeyPress& key)
         return true;
     }
 
+    // Shift+1..4 -> Quantized Mute Groups (ALL ON / NO KICK / DRUMS ONLY / ACID ONLY)
+    if (mods.isShiftDown() && (code == '1' || code == '2' || code == '3' || code == '4'
+                               || code == '!' || code == '@' || code == '#' || code == '$'))
+    {
+        int grp = 0;
+        if (code == '2' || code == '@') grp = 1;
+        else if (code == '3' || code == '#') grp = 2;
+        else if (code == '4' || code == '$') grp = 3;
+        static constexpr uint8_t kMasks[4] = { 0x00u, 0x01u, 0xC0u, 0x3Fu };
+        static const char* kNames[4] = { "ALL ON", "NO KICK", "DRUMS ONLY", "ACID ONLY" };
+        processorRef.sequencer.queueMuteGroup(kMasks[grp]);
+        MusicalUnits::hud().text = juce::String("MUTE GROUP  ") + kNames[grp];
+        MusicalUnits::hud().activeParamId.clear();
+        MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+        stepGrid.repaint();
+        return true;
+    }
+
     if (code >= '1' && code <= '8') { stepGrid.triggerMuteToggle(code - '1'); return true; }
+    if (code == 't' || code == 'T') { stepGrid.recordTapTempo(); return true; }
     if (code == juce::KeyPress::spaceKey)
     {
         const bool cur = processorRef.internalPlay.load(std::memory_order_acquire);
         processorRef.internalPlay.store(!cur, std::memory_order_release);
         return true;
     }
-    if (code == 'f' || code == 'F') { fillButton.triggerClick(); return true; }
+    if (code == 'f' || code == 'F')
+    {
+        if (mods.isShiftDown())
+        {
+            const bool cur = processorRef.sequencer.fillHeld.load(std::memory_order_relaxed);
+            processorRef.sequencer.fillHeld.store(!cur, std::memory_order_release);
+            MusicalUnits::hud().text = !cur ? "FILL ROLL  LIVE HOLD ON" : "FILL ROLL  OFF";
+            MusicalUnits::hud().activeParamId.clear();
+            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+            stepGrid.repaint();
+        }
+        else
+        {
+            fillButton.triggerClick();
+        }
+        return true;
+    }
     if (code == 'q' || code == 'Q') { sceneButtons[0].triggerClick(); return true; }
     if (code == 'w' || code == 'W') { sceneButtons[1].triggerClick(); return true; }
     if (code == 'e' || code == 'E') { sceneButtons[2].triggerClick(); return true; }
