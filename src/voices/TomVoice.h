@@ -30,9 +30,18 @@ public:
         declickTail = lastOut = 0.0f;
         attackCoeff = static_cast<float>(std::exp(-1.0 / (0.008 * sr)));
         clickCoeff  = static_cast<float>(std::exp(-1.0 / (0.005 * sr)));
+        prevPreSat  = 0.0f;
+        decA.reset();
+        decB.reset();
     }
 
-    void setParams(const Params& p) { params = p; }
+    void setParams(const Params& p)
+    {
+        params.tune     = std::clamp(p.tune,     45.0f, 320.0f);
+        params.decay    = std::clamp(p.decay,    0.04f, 0.90f);
+        params.pitchEnv = std::clamp(p.pitchEnv, 0.0f,  1.0f);
+        params.attack   = std::clamp(p.attack,   0.0f,  1.0f);
+    }
 
     void trigger(float velocity = 1.0f)
     {
@@ -42,12 +51,16 @@ public:
         durationSamples  = static_cast<int>(sampleRate * params.decay * 3.0);
         samplesRemaining = durationSamples;
         phase      = 0.0;
+        phaseMem   = 0.0;
         pitchFast  = 1.0f;
         pitchSlow  = 1.0f;
         noiseGen.reset(55555u ^ (++hitCounter * 2654435761u));
         bodyLpState = 0.0f;
         clickHpState = 0.0f;
         dcX1 = dcY1 = 0.0f;
+        prevPreSat = 0.0f;
+        decA.reset();
+        decB.reset();
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
 
@@ -79,12 +92,15 @@ public:
 
         phase += Dsp::TWO_PI * freq / sampleRate;
         if (phase >= Dsp::TWO_PI) phase -= Dsp::TWO_PI;
+        phaseMem += Dsp::TWO_PI * (freq * 1.58) / sampleRate; // 1.58x inharmonic drumhead overtone
+        if (phaseMem >= Dsp::TWO_PI) phaseMem -= Dsp::TWO_PI;
 
         float body = fastSinD(phase) * bodyEnv;
         const float velPunch = 0.6f + 0.4f * vel;
         body *= 1.0f + attackEnv * (0.35f + 0.45f * params.attack) * velPunch; // attack- + velocity-driven punch
         double h2 = phase * 2.0; if (h2 >= Dsp::TWO_PI) h2 -= Dsp::TWO_PI;
         body += fastSinD(h2) * bodyEnv * attackEnv * (0.12f + 0.14f * params.attack) * velPunch;  // 2nd-harmonic thunk at attack
+        body += fastSinD(phaseMem) * bodyEnv * attackEnv * 0.18f * velPunch;                       // 909/808 membrane modal overtone
 
         // LP filter on body @ 8kHz (warm analog tone)
         bodyLpState += bodyLpAlpha * (body - bodyLpState);
@@ -100,8 +116,13 @@ public:
             clickEnv *= clickCoeff;
         }
 
-        // Output saturation + 0.9x for headroom + 28 Hz DC/sub guard
-        float out = fastTanh((body * 0.85f + click) * 1.2f) * 0.90f;
+        // 2x oversampled polyphase half-band saturation + 0.9x headroom + 28 Hz DC/sub guard
+        const float preSat = body * 0.85f + click;
+        const float midSat = 0.5f * (prevPreSat + preSat);
+        prevPreSat = preSat;
+        const float s0 = fastTanh(midSat * 1.2f);
+        const float s1 = fastTanh(preSat * 1.2f);
+        float out = 0.5f * (decB.tick(s0, 0.28382934f) + decA.tick(s1, 0.07986643f)) * 0.90f;
         dcY1 = out - dcX1 + dcCoeff * dcY1;
         dcX1 = out;
         out = dcY1;
@@ -123,7 +144,14 @@ private:
     float    vel = 1.0f;
     double   sampleRate = 44100.0;
     int      samplesRemaining = 0, durationSamples = 0;
-    double   phase = 0.0;
+    double   phase = 0.0, phaseMem = 0.0;
+    float    prevPreSat = 0.0f;
+    struct Ap1 {
+        float x1 = 0.0f, y1 = 0.0f;
+        inline float tick(float x, float c) noexcept { const float y = c * (x - y1) + x1; x1 = x; y1 = y; return y; }
+        void reset() noexcept { x1 = y1 = 0.0f; }
+    };
+    Ap1      decA {}, decB {};
     float    pitchFast = 1.0f, pitchFastCoeff = 0.999f;
     float    pitchSlow = 1.0f, pitchSlowCoeff = 0.9999f;
     float    bodyEnv = 0.0f, bodyEnvCoeff = 0.999f;

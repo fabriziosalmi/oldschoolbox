@@ -51,6 +51,7 @@ struct BassVoice
         sqrHpState = 0.0f;
         subCompLpState = 0.0f;
         outHpPrev = outHpState = outHpPrev2 = outHpState2 = 0.0f;
+        dcBlockerAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 18.0 / std::max(8000.0, sr)));
         dcBlock = dcPrev = 0.0f;
         decimator.prepare(osRate);
         decimator.reset();
@@ -271,8 +272,8 @@ struct BassVoice
             filtered = hp2;
         }
 
-        // DC blocker
-        const float dc = filtered - dcPrev + 0.9975f * dcBlock;
+        // Sample-rate-invariant 18 Hz DC blocker (prevents sub loss at 96/192 kHz)
+        const float dc = filtered - dcPrev + dcBlockerAlpha * dcBlock;
         dcPrev = filtered; dcBlock = dc; filtered = dc;
 
         // 0.5 ms anti-click attack micro-ramp
@@ -313,7 +314,7 @@ private:
     float glideAlphaUp = 0.03f, glideAlphaDown = 0.01f;
     float filterEnvCoeff = 0.999f;
     float clickEnv = 0.0f, clickCoeff = 0.0f;
-    float dcPrev = 0.0f, dcBlock = 0.0f;
+    float dcBlockerAlpha = 0.9974f, dcPrev = 0.0f, dcBlock = 0.0f;
     float thermalPhase = 0.0f, thermalInc = 0.0f;  // thermal drift LFO
     int samplesRemaining = 0;
     bool releasing = false, active = false;
