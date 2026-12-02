@@ -1136,8 +1136,8 @@ int main(int argc, char** argv)
                                 juce::Graphics g(img);
                                 lnf.drawRotarySlider(g, 4, 4, 56, 56, 0.65f, -2.35f, 2.35f, testKnob);
                             }
-                            // Verify 12-Level Visual FX & NegativeInvertEffect pixel inversion
-                            CHECK(SpaceColours::NUM_VIZ_MODES == 12);
+                            // Verify 7-Level Visual FX & NegativeInvertEffect pixel inversion
+                            CHECK(SpaceColours::NUM_VIZ_MODES == 7);
                             {
                                 juce::Image srcImg(juce::Image::ARGB, 16, 16, true);
                                 {
@@ -1155,7 +1155,7 @@ int main(int argc, char** argv)
                                 CHECK(invPx.getRed() > 200);
                                 CHECK(invPx.getBlue() < 150);
                             }
-                            std::printf("PASS: Theme System (#30/#31/#32) + 3 Knob Styles + 12 Visual FX (per-instance XML + .osbtheme JSON + Negative FX)\n");
+                            std::printf("PASS: Theme System (#30/#31/#32) + 3 Knob Styles + 7 Visual FX (per-instance XML + .osbtheme JSON + Negative FX)\n");
                         }
                     }
                 }

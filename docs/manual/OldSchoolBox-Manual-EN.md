@@ -84,7 +84,7 @@ By default, OldSchoolBox opens at **160 BPM with Kick soloed** for immediate sou
 
 ## 3.1 Layout Zones
 
-- **Studio Minimal Top Bar:** `OLDSCHOOLBOX` + clickable version badge, `PRESET` (12 Factory Presets + `.osb` User Presets), Undo/Redo (`[↺ ↻]`), centered Telemetry / Hover Hint Bar (`48.0 kHz` / live control description), unified `EXPORT>` (left-drag 4-bar WAV, click menu for WAV Loop / MIDI Clip / All Stems), auto-collapsing `AUTO` (`MUT`/`DRF` appear only when active), Settings Gear (`[⚙]` for 18 Themes + `.osbtheme`, 3 Knob Styles, 12 Visual FX modes, Zoom `65%..200%`, 10 MIDI CC Presets, MIDI Out, `PRO HUD`), and Help (`?`).
+- **Studio Minimal Top Bar:** `OLDSCHOOLBOX` + clickable version badge, `PRESET` (12 Factory Presets + `.osb` User Presets), Undo/Redo (`[↺ ↻]`), centered Telemetry / Hover Hint Bar (`48.0 kHz` / live control description), unified `EXPORT>` (left-drag 4-bar WAV, click menu for WAV Loop / MIDI Clip / All Stems), auto-collapsing `AUTO` (`MUT`/`DRF` appear only when active), Settings Gear (`[⚙]` for 18 Themes + `.osbtheme`, 3 Knob Styles, 7 Visual FX modes, Zoom `65%..200%`, 10 MIDI CC Presets, MIDI Out, `PRO HUD`), and Help (`?`).
 - **8 Channel Strips (4 Left + 4 Right):** Left column holds `KICK`, `SNARE`, `HATS`, `TOM`; right column holds `PERC 1`, `PERC 2`, `BASS`, `ACID`. Each strip contains a vertical Volume fader, optical Peak-Hold meter, `M` (Mute), `S` (Solo), 2 icon-only header Insert FX toggles (`FX1` / `FX2`) before `LFO`, `FLIP` (Face A synth knobs / Face B Pan & secondary parameters), 4 Quick-Jam slots (`1 | 2 | 3 | 4`), and 4 main rotary knobs.
 - **Center Command Core (1U Status + 3U Screen):** Transport (`PLAY/STOP`, BPM, `QNT: 1B / 1/4 / OFF`, Scenes `A / B / C / D`, `REVERT`, `FILL`) and switchable screens: `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL` (4x16 Pad-Sequenced Sampler A/B), `CHAOS` (X-Y pad), and `SCOPE`.
 - **Bottom Bar (3x416 px Symmetric Bays):** `SAMPLER A` (left), `MASTER` FX + `OUT` fader + GR/L/R meters (center), `SAMPLER B` (right).
@@ -104,13 +104,13 @@ By default, OldSchoolBox opens at **160 BPM with Kick soloed** for immediate sou
 | `Right-Click` on Strip Header | Open Euclidean Rhythm Generator popup for that channel |
 | Click Gear (`[⚙]`) | Open Themes (18), Visual FX (6), Zoom, MIDI CC Presets (10), MIDI Out, Pro HUD |
 
-## 3.3 Hardware Themes (18 Skins + Custom `.osbtheme`), 3 Knob Styles & Visual FX (12 Modes)
+## 3.3 Hardware Themes (18 Skins + Custom `.osbtheme`), 3 Knob Styles & Visual FX (7 Modes)
 
 Available built-in themes: `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIANO LED`, `PORCELAIN`, `GAMEBOY`, `MIAMI 84`, `AMBER 82`, `TOXIC BIO`, `SAKURA`, `GOLD MK2`, `TEKNIVAL 23`, `ELECTRIBE EMX`, `MACKIE 1202`, `ACID PHOSPHOR`, `RUST BUNKER`. Custom JSON themes (`.osbtheme`) can be imported, exported, or placed in `~/Documents/OldSchoolBox/Themes/` via the Settings Gear (`[⚙]`). Each plugin instance stores its own theme and knob style independently and persists them in DAW project XML and `.osb` presets.
 
-**Knob Styles (independent of Theme):** `CLASSIC (NOTCH)` (satin-aluminum knurled), `METALLIC (DOT)` (CNC brushed bezel with recessed glowing dot), and `VINTAGE MOOG (FLUTED)` (6-lobed scalloped skirted knob with brushed silver cap).
+**Knob Styles (independent of Theme):** `CLASSIC (NOTCH)` (satin-aluminum knurled), `METALLIC (DOT)` (CNC brushed bezel with recessed glowing dot), and `VINTAGE (FLUTED)` (6-lobed scalloped skirted knob with brushed silver cap).
 
-Visual FX (`VIZ`) runs 100% on the UI thread at 60 FPS with zero audio-thread cost across 12 incremental modes in 3 tiers: Studio & Live (`0. OFF`, `1. SUBTLE`, `2. CRT SCAN`, `3. ACID PULSE`, `4. RAVE`), Sound System (`5. LASER WALL`, `6. STROBE`, `7. HYPNO SPIRAL`, `8. VHS GLITCH`), and Controller-Only Delirium (`9. NEGATIVE KICK`, `10. NEGATIVE ACID`, `11. TEKNIVAL OVERDRIVE` with full-console photographic negative inversion). Default **Theme**, **Knob Style**, **VIZ**, and **Window Zoom** (`65%..200%`) are saved globally to `OldSchoolBox/OldSchoolBox.settings` for new instances.
+Visual FX (`VIZ`) runs 100% on the UI thread at 60 FPS with zero audio-thread cost across 7 incremental modes in 3 tiers: Studio & Live (`0. OFF`, `1. SUBTLE`, `2. RAVE`), Sound System (`3. STROBE`, `4. HYPNO SPIRAL`), and Controller-Only Delirium (`5. NEGATIVE KICK`, `6. TEKNIVAL OVERDRIVE` with full-console photographic negative inversion). Default **Theme**, **Knob Style**, **VIZ**, and **Window Zoom** (`65%..200%`) are saved globally to `OldSchoolBox/OldSchoolBox.settings` for new instances.
 
 ## 3.4 Per-Channel Header Insert FX (8x2 Icon Toggles)
 

@@ -42,7 +42,7 @@ public:
             { "QWERTY T (Standalone)",    "Tap Tempo (4-tap rolling average)" },
             { "QWERTY [ / ]",             "Rotate selected channel pattern Left / Right" },
             { "Drag / Click EXPORT>",     "4-bar WAV loop, MIDI clip, or All Stems" },
-            { "Settings Gear [⚙]",        "Themes, .osbtheme, 3 Knobs, 12 Visual FX, MIDI" },
+            { "Settings Gear [⚙]",        "Themes, .osbtheme, 3 Knobs, 7 Visual FX, MIDI" },
             { "Cmd+Z / Shift+Cmd+Z",      "Undo / Redo sequencer edits" },
         };
 
@@ -570,7 +570,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     settingsButton.setComponentID("sysBtn");
     settingsButton.setButtonText("");
-    settingsButton.setTooltip("System & View: MIDI Out, 10 CC Presets, 18 Themes + Custom .osbtheme, 3 Knob Styles, 12 Visual FX");
+    settingsButton.setTooltip("System & View: MIDI Out, 10 CC Presets, 18 Themes + Custom .osbtheme, 3 Knob Styles, 7 Visual FX");
     settingsButton.onClick = [this] {
         juce::PopupMenu menu;
         const bool midiOn = processorRef.apvts.getRawParameterValue(ParamId::MIDI_OUT)->load() > 0.5f;
@@ -629,7 +629,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
             vizMenu.addItem(300 + v, SpaceColours::vizModeName(v), true, curViz == v);
         vizMenu.addSeparator();
         vizMenu.addSectionHeader("SOUND SYSTEM (INTENSE)");
-        for (int v = SpaceColours::VIZ_LASER_WALL; v <= SpaceColours::VIZ_VHS_GLITCH; ++v)
+        for (int v = SpaceColours::VIZ_STROBE; v <= SpaceColours::VIZ_HYPNO_SPIRAL; ++v)
             vizMenu.addItem(300 + v, SpaceColours::vizModeName(v), true, curViz == v);
         vizMenu.addSeparator();
         vizMenu.addSectionHeader("CONTROLLER-ONLY DELIRIUM");
@@ -1103,18 +1103,15 @@ void OldSchoolBoxView::timerCallback()
         const int vizM = SpaceColours::vizMode();
         const float kp = processorRef.visualState.kickPulse.load(std::memory_order_relaxed);
         const float sust = processorRef.visualState.sustainedIntensity.load(std::memory_order_relaxed);
-        const int64_t curBar = seq.currentBar.load(std::memory_order_relaxed);
         const int step0  = std::max(0, seq.currentSteps[0].load(std::memory_order_relaxed));
         const bool playing = seq.isPlaying.load(std::memory_order_relaxed);
 
-        if (vizM >= SpaceColours::VIZ_CRT_SCAN)
+        if (vizM >= SpaceColours::VIZ_STROBE)
             vizPhase = std::fmod(vizPhase + (playing ? (0.045f + kp * 0.08f) : 0.015f), 628.318f);
 
         float negStr = 0.0f;
         if (vizM == SpaceColours::VIZ_NEG_KICK)
             negStr = (kp > 0.35f) ? std::clamp((kp - 0.25f) * 1.65f, 0.0f, 1.0f) : 0.0f;
-        else if (vizM == SpaceColours::VIZ_NEG_ACID)
-            negStr = ((curBar & 1) == 1) ? 0.96f : (kp > 0.55f ? 0.85f : 0.0f);
         else if (vizM == SpaceColours::VIZ_OVERDRIVE)
             negStr = (kp > 0.42f || (sust > 0.45f && (step0 & 3) == 2 && playing)) ? 1.0f : 0.0f;
 
@@ -1125,7 +1122,7 @@ void OldSchoolBoxView::timerCallback()
             setComponentEffect(wantAttach ? &negativeFx : nullptr);
             negativeEffectAttached = wantAttach;
         }
-        if (vizM >= SpaceColours::VIZ_LASER_WALL && (playing || kp > 0.05f || wantAttach))
+        if (vizM >= SpaceColours::VIZ_STROBE && (playing || kp > 0.05f || wantAttach))
             repaint();
     }
     const int active = seq.activeScene.load(std::memory_order_acquire);
@@ -2104,9 +2101,9 @@ void OldSchoolBoxView::paintOverChildren(juce::Graphics& g)
     g.drawText("CH" + juce::String(selCh + 1) + ": " + juce::String(curLen) + "S",
                pBox.getRight() + 8, pBox.getY(), 110, pBox.getHeight(), juce::Justification::centredLeft);
 
-    // ── Full-Console Incremental Visual FX Post-Overlays (Modes 2..11, 100% UI thread) ──
+    // ── Full-Console Incremental Visual FX Post-Overlays (Modes 3..6, 100% UI thread) ──
     const int vizM = SpaceColours::vizMode();
-    if (vizM < SpaceColours::VIZ_CRT_SCAN)
+    if (vizM < SpaceColours::VIZ_STROBE)
         return;
 
     const float w = static_cast<float>(getWidth());
@@ -2120,61 +2117,7 @@ void OldSchoolBoxView::paintOverChildren(juce::Graphics& g)
     const float hiE  = std::clamp((processorRef.analyzer.getBand(6) + processorRef.analyzer.getBand(7)) * 1.5f, 0.0f, 1.0f);
     const int step0  = std::max(0, processorRef.sequencer.currentSteps[0].load(std::memory_order_relaxed));
 
-    // Mode 2: CRT SCAN — subtle full-chassis scanlines + rolling phosphor beam + edge vignette
-    if (vizM == SpaceColours::VIZ_CRT_SCAN)
-    {
-        g.setColour(juce::Colours::black.withAlpha(0.11f));
-        for (float sy = 0.0f; sy < h; sy += 3.0f)
-            g.fillRect(0.0f, sy, w, 1.0f);
-        const float beamY = std::fmod(vizPhase * 38.0f, h);
-        g.setColour(SpaceColours::themed(SpaceColours::neonGreen).withAlpha(0.06f + kp * 0.06f));
-        g.fillRect(0.0f, beamY, w, 14.0f);
-        return;
-    }
-
-    // Mode 3: ACID PULSE — concentric 303 shockwave rings radiating from center core
-    if (vizM == SpaceColours::VIZ_ACID_PULSE)
-    {
-        const float energy = std::max(kp, midE);
-        if (energy > 0.06f)
-        {
-            const auto acidCol = SpaceColours::themed(SpaceColours::neonMagenta)
-                                     .interpolatedWith(SpaceColours::themed(SpaceColours::neonCyan), midE);
-            for (int r = 0; r < 3; ++r)
-            {
-                const float phase = std::fmod(vizPhase * 0.45f + static_cast<float>(r) * 0.33f, 1.0f);
-                const float rad = 60.0f + phase * (w * 0.48f);
-                g.setColour(acidCol.withAlpha((1.0f - phase) * energy * 0.24f));
-                g.drawEllipse(cx - rad, cy - rad * 0.65f, rad * 2.0f, rad * 1.30f, 2.2f);
-            }
-        }
-        return;
-    }
-
-    // Mode 5: LASER WALL (also layered in Mode 10 NEGATIVE ACID & Mode 11 OVERDRIVE)
-    if (vizM == SpaceColours::VIZ_LASER_WALL || vizM == SpaceColours::VIZ_NEG_ACID || vizM == SpaceColours::VIZ_OVERDRIVE)
-    {
-        const int numBeams = (vizM == SpaceColours::VIZ_OVERDRIVE) ? 10 : 8;
-        const float sweep = std::sin(vizPhase * 0.85f) * 0.65f;
-        const float laserA = std::clamp(0.14f + kp * 0.30f + hiE * 0.24f, 0.0f, 0.62f);
-        const auto c1 = SpaceColours::themed(SpaceColours::neonGreen);
-        const auto c2 = SpaceColours::themed(SpaceColours::neonCyan);
-        const auto c3 = SpaceColours::themed(SpaceColours::neonMagenta);
-        for (int i = 0; i < numBeams; ++i)
-        {
-            const float norm = (static_cast<float>(i) / static_cast<float>(numBeams - 1)) - 0.5f;
-            const float ang = norm * 2.35f + ((i & 1) ? sweep : -sweep);
-            const float ex = cx + std::sin(ang) * w * 0.95f;
-            const float ey = std::cos(ang) * h * 1.25f;
-            const auto col = (i % 3 == 0) ? c1 : ((i % 3 == 1) ? c2 : c3);
-            g.setColour(col.withAlpha(laserA * 0.35f));
-            g.drawLine(cx, 26.0f, ex, ey, 6.5f);
-            g.setColour(col.brighter(0.45f).withAlpha(laserA));
-            g.drawLine(cx, 26.0f, ex, ey, 1.6f);
-        }
-    }
-
-    // Mode 6: STROBE (also layered in Mode 11 OVERDRIVE)
+    // Mode 3: STROBE (also layered in Mode 6 OVERDRIVE)
     if (vizM == SpaceColours::VIZ_STROBE || vizM == SpaceColours::VIZ_OVERDRIVE)
     {
         if (kp > 0.52f)
@@ -2188,7 +2131,7 @@ void OldSchoolBoxView::paintOverChildren(juce::Graphics& g)
         }
     }
 
-    // Mode 7: HYPNO SPIRAL (also layered in Mode 11 OVERDRIVE)
+    // Mode 4: HYPNO SPIRAL (also layered in Mode 6 OVERDRIVE)
     if (vizM == SpaceColours::VIZ_HYPNO_SPIRAL || vizM == SpaceColours::VIZ_OVERDRIVE)
     {
         const int arms = 6;
@@ -2215,35 +2158,7 @@ void OldSchoolBoxView::paintOverChildren(juce::Graphics& g)
         }
     }
 
-    // Mode 8: VHS GLITCH (also layered in Mode 11 OVERDRIVE)
-    if (vizM == SpaceColours::VIZ_VHS_GLITCH || vizM == SpaceColours::VIZ_OVERDRIVE)
-    {
-        const float trig = std::max({ kp, hiE * 1.1f, midE * 0.85f });
-        uint32_t seed = static_cast<uint32_t>(vizPhase * 1000.0f) ^ (static_cast<uint32_t>(step0) * 2654435761u);
-        auto nextR = [&]() noexcept -> float {
-            seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
-            return static_cast<float>(seed & 0xFFFFu) / 65535.0f;
-        };
-        const int bands = (trig > 0.25f) ? 8 : 3;
-        for (int b = 0; b < bands; ++b)
-        {
-            const float by = nextR() * h;
-            const float bh = 2.0f + nextR() * (10.0f + trig * 22.0f);
-            const float shift = (nextR() - 0.5f) * (24.0f + trig * 80.0f);
-            const float a = std::clamp(0.10f + trig * 0.28f, 0.08f, 0.42f);
-            g.setColour(juce::Colour(0xff00f5ff).withAlpha(a));
-            g.fillRect(shift, by, w, bh * 0.5f);
-            g.setColour(juce::Colour(0xffff1a75).withAlpha(a));
-            g.fillRect(-shift, by + bh * 0.5f, w, bh * 0.5f);
-        }
-        if (trig > 0.45f)
-        {
-            g.setColour(juce::Colours::white.withAlpha(0.16f * trig));
-            g.fillRect(0.0f, nextR() * h, w, 2.0f);
-        }
-    }
-
-    // Mode 9/10/11 Perimeter Reactor Frame (extra punch when controller-only delirium is active)
+    // Mode 5/6 Perimeter Reactor Frame (controller-only delirium)
     if (vizM >= SpaceColours::VIZ_NEG_KICK && (kp > 0.2f || sust > 0.2f))
     {
         const auto borderCol = (vizM == SpaceColours::VIZ_OVERDRIVE)

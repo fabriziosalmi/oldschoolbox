@@ -17,7 +17,7 @@ namespace SpaceColours
         static const char* kNames[NUM_KNOB_STYLES] = {
             "CLASSIC (NOTCH)",
             "METALLIC (DOT)",
-            "VINTAGE MOOG (FLUTED)"
+            "VINTAGE (FLUTED)"
         };
         return kNames[std::clamp(s, 0, NUM_KNOB_STYLES - 1)];
     }
@@ -567,36 +567,26 @@ namespace SpaceColours
         return theme().isLight ? juce::Colours::black.withAlpha(0.10f) : juce::Colours::white.withAlpha(0.04f);
     }
 
-    // Incremental 12-Level Beat-Synced Visual FX ladder (100% UI-thread, zero audio-thread overhead)
+    // Incremental 7-Level Beat-Synced Visual FX ladder (100% UI-thread, zero audio-thread overhead)
     static constexpr int VIZ_OFF          = 0;
     static constexpr int VIZ_SUBTLE       = 1;
-    static constexpr int VIZ_CRT_SCAN     = 2;
-    static constexpr int VIZ_ACID_PULSE   = 3;
-    static constexpr int VIZ_RAVE         = 4;
-    static constexpr int VIZ_LASER_WALL   = 5;
-    static constexpr int VIZ_STROBE       = 6;
-    static constexpr int VIZ_HYPNO_SPIRAL = 7;
-    static constexpr int VIZ_VHS_GLITCH   = 8;
-    static constexpr int VIZ_NEG_KICK     = 9;
-    static constexpr int VIZ_NEG_ACID     = 10;
-    static constexpr int VIZ_OVERDRIVE    = 11;
-    static constexpr int NUM_VIZ_MODES    = 12;
+    static constexpr int VIZ_RAVE         = 2;
+    static constexpr int VIZ_STROBE       = 3;
+    static constexpr int VIZ_HYPNO_SPIRAL = 4;
+    static constexpr int VIZ_NEG_KICK     = 5;
+    static constexpr int VIZ_OVERDRIVE    = 6;
+    static constexpr int NUM_VIZ_MODES    = 7;
     inline int& vizMode() { static int m = VIZ_SUBTLE; return m; }
     inline const char* vizModeName(int m)
     {
         static const char* kVizNames[NUM_VIZ_MODES] = {
             "0. OFF",
             "1. SUBTLE",
-            "2. CRT SCAN",
-            "3. ACID PULSE",
-            "4. RAVE",
-            "5. LASER WALL",
-            "6. STROBE",
-            "7. HYPNO SPIRAL",
-            "8. VHS GLITCH",
-            "9. NEGATIVE KICK [CTRL]",
-            "10. NEGATIVE ACID [CTRL]",
-            "11. TEKNIVAL OVERDRIVE [CTRL]"
+            "2. RAVE",
+            "3. STROBE",
+            "4. HYPNO SPIRAL",
+            "5. NEGATIVE KICK [CTRL]",
+            "6. TEKNIVAL OVERDRIVE [CTRL]"
         };
         return kVizNames[std::clamp(m, 0, NUM_VIZ_MODES - 1)];
     }
