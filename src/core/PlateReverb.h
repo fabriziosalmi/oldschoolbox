@@ -1,124 +1,261 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
-#include <algorithm>
 #include <cstddef>
+#include <vector>
+#include "../voices/DspConstants.h"
 
-// Freeverb-style plate reverb: 8 lowpass-feedback combs in parallel + 4 allpass in series.
-// Tunings scaled by sample rate. Fixed max buffer sizes to avoid runtime allocation.
+// Jon Dattorro (JAES 1997) Modulated Plate Reverb Tank:
+// - 160 Hz input HPF + 8.5 kHz bandwidth LPF (keeps sub-bass out of the plate)
+// - 4 series input diffuser allpasses (dense early reflections, zero metallic ping)
+// - Figure-8 cross-coupled stereo tank with quadrature LFO-modulated tank allpasses
+//   (eliminates metallic comb ringing on long 303/snare tails)
+// - Sample-rate-invariant delay scaling & HF damping (44.1..192 kHz)
+// - Multi-tap stereo decorrelated readout + 18 Hz output DC blocker
+// - 100% RT-safe: all buffers allocated in prepare(), zero runtime allocations.
 class PlateReverb
 {
 public:
     void prepare(double sr)
     {
-        sampleRate = sr;
-        const double scale = sr / 44100.0;
-        for (int i = 0; i < 8; ++i)
-        {
-            const auto idx = static_cast<std::size_t>(i);
-            combL[idx].size = static_cast<int>(combTunings[idx] * scale);
-            combR[idx].size = static_cast<int>((combTunings[idx] + stereoSpread) * scale);
-            if (combL[idx].size > MAX_COMB) combL[idx].size = MAX_COMB;
-            if (combR[idx].size > MAX_COMB) combR[idx].size = MAX_COMB;
-        }
-        for (int i = 0; i < 4; ++i)
-        {
-            const auto idx = static_cast<std::size_t>(i);
-            allpassL[idx].size = static_cast<int>(allpassTunings[idx] * scale);
-            allpassR[idx].size = static_cast<int>((allpassTunings[idx] + stereoSpread) * scale);
-            if (allpassL[idx].size > MAX_AP) allpassL[idx].size = MAX_AP;
-            if (allpassR[idx].size > MAX_AP) allpassR[idx].size = MAX_AP;
-        }
-        inHpAlpha = static_cast<float>(std::exp(-6.283185307179586 * 160.0 / std::max(8000.0, sr)));
+        sampleRate = std::max(8000.0, sr);
+        // Dattorro reference sample rate is 29761 Hz
+        const double scale = sampleRate / 29761.0;
+
+        auto alloc = [](DelayLine& dl, int refSamples, double sc, int extraMod = 0) {
+            const int base = std::max(4, static_cast<int>(std::round(refSamples * sc)));
+            dl.baseLen = base;
+            dl.size    = base + extraMod + 8;
+            dl.buf.assign(static_cast<size_t>(dl.size), 0.0f);
+            dl.writePos = 0;
+        };
+
+        // 4 input diffuser allpasses
+        alloc(inAp[0], 142, scale);
+        alloc(inAp[1], 107, scale);
+        alloc(inAp[2], 379, scale);
+        alloc(inAp[3], 277, scale);
+
+        // Tank L & R (modulated AP + delay1 + decay AP + delay2)
+        modExcursion = static_cast<float>(std::max(2.0, 8.0 * scale));
+        const int modPad = static_cast<int>(std::ceil(modExcursion)) + 4;
+        alloc(tankModApL, 672,  scale, modPad);
+        alloc(tankModApR, 908,  scale, modPad);
+        alloc(tankDel1L,  4453, scale);
+        alloc(tankDel1R,  4217, scale);
+        alloc(tankDecApL, 1800, scale);
+        alloc(tankDecApR, 2656, scale);
+        alloc(tankDel2L,  3720, scale);
+        alloc(tankDel2R,  3163, scale);
+
+        // Multi-tap readout offsets (scaled from Dattorro 1997 Table 2)
+        tapL[0] = std::clamp(static_cast<int>(std::round(266  * scale)), 1, tankDel1R.baseLen - 1);
+        tapL[1] = std::clamp(static_cast<int>(std::round(2974 * scale)), 1, tankDel1R.baseLen - 1);
+        tapL[2] = std::clamp(static_cast<int>(std::round(1913 * scale)), 1, tankDecApR.baseLen - 1);
+        tapL[3] = std::clamp(static_cast<int>(std::round(1996 * scale)), 1, tankDel2R.baseLen - 1);
+        tapL[4] = std::clamp(static_cast<int>(std::round(1990 * scale)), 1, tankDel1L.baseLen - 1);
+        tapL[5] = std::clamp(static_cast<int>(std::round(187  * scale)), 1, tankDecApL.baseLen - 1);
+        tapL[6] = std::clamp(static_cast<int>(std::round(1066 * scale)), 1, tankDel2L.baseLen - 1);
+
+        tapR[0] = std::clamp(static_cast<int>(std::round(353  * scale)), 1, tankDel1L.baseLen - 1);
+        tapR[1] = std::clamp(static_cast<int>(std::round(3627 * scale)), 1, tankDel1L.baseLen - 1);
+        tapR[2] = std::clamp(static_cast<int>(std::round(1228 * scale)), 1, tankDecApL.baseLen - 1);
+        tapR[3] = std::clamp(static_cast<int>(std::round(2673 * scale)), 1, tankDel2L.baseLen - 1);
+        tapR[4] = std::clamp(static_cast<int>(std::round(2111 * scale)), 1, tankDel1R.baseLen - 1);
+        tapR[5] = std::clamp(static_cast<int>(std::round(335  * scale)), 1, tankDecApR.baseLen - 1);
+        tapR[6] = std::clamp(static_cast<int>(std::round(121  * scale)), 1, tankDel2R.baseLen - 1);
+
+        inHpAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 160.0 / sampleRate));
+        inBwAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 8500.0 / sampleRate));
+        dcAlpha   = static_cast<float>(std::exp(-Dsp::TWO_PI * 18.0 / sampleRate));
+        lfoIncL   = static_cast<float>(Dsp::TWO_PI * 0.55 / sampleRate);
+        lfoIncR   = static_cast<float>(Dsp::TWO_PI * 0.73 / sampleRate);
+
+        setParams(lastSize, lastDamp);
         reset();
     }
 
     void reset()
     {
-        for (auto& c : combL)    { c.buf.fill(0); c.filterStore = 0; c.idx = 0; }
-        for (auto& c : combR)    { c.buf.fill(0); c.filterStore = 0; c.idx = 0; }
-        for (auto& a : allpassL) { a.buf.fill(0); a.idx = 0; }
-        for (auto& a : allpassR) { a.buf.fill(0); a.idx = 0; }
-        inHpState = inHpPrev = 0.0f;
+        for (auto& ap : inAp) ap.clear();
+        tankModApL.clear(); tankModApR.clear();
+        tankDel1L.clear();  tankDel1R.clear();
+        tankDecApL.clear(); tankDecApR.clear();
+        tankDel2L.clear();  tankDel2R.clear();
+        inHpState = inHpPrev = inBwState = 0.0f;
+        dampStateL = dampStateR = 0.0f;
+        tankOutL = tankOutR = 0.0f;
+        dcPrevL = dcOutL = dcPrevR = dcOutR = 0.0f;
+        lfoPhaseL = 0.0f;
+        lfoPhaseR = Dsp::HALF_PI_F;
     }
 
-    // size: 0..1 (room size — feedback). damp: 0..1 (HF damping, sample-rate invariant!).
+    // size: 0..1 (plate decay). damp: 0..1 (HF damping, sample-rate invariant!).
     void setParams(float size, float damp)
     {
-        roomFeedback = 0.70f + size * 0.27f;     // 0.70 .. 0.97
-        const float baseDamp = 0.10f + damp * 0.40f; // 0.10 .. 0.50 @ 44.1 kHz
-        // Scale 1-pole damping coefficient by 44100/sr so reverb tone is identical at 44.1..192 kHz!
-        damping = std::pow(baseDamp, static_cast<float>(44100.0 / std::max(8000.0, sampleRate)));
+        lastSize = std::clamp(size, 0.0f, 1.0f);
+        lastDamp = std::clamp(damp, 0.0f, 1.0f);
+        decay    = 0.35f + lastSize * 0.57f; // 0.35 .. 0.92 (rich plate without runaway)
+        const float dampHz = 12000.0f * std::pow(1400.0f / 12000.0f, lastDamp);
+        dampAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * static_cast<double>(dampHz) / sampleRate));
     }
 
     // Process one stereo sample. Returns wet signal (caller mixes with dry).
-    // Output is tuned for ~unity gain at maximum room size.
     void process(float inL, float inR, float& outL, float& outR)
     {
-        // Lower input scale (0.0075 -> 0.0045) + 160 Hz HPF so low-end mud never stacks in the reverb tail.
-        const float monoIn = (inL + inR) * 0.0045f;
+        if (!std::isfinite(inL)) inL = 0.0f;
+        if (!std::isfinite(inR)) inR = 0.0f;
+
+        // 1. Mono sum + 160 Hz HPF + 8.5 kHz bandwidth LPF
+        const float monoIn = (inL + inR) * 0.35f;
         inHpState = inHpAlpha * (inHpState + monoIn - inHpPrev);
-        inHpPrev = monoIn;
-        const float scaledIn = inHpState;
-        float wL = 0.0f, wR = 0.0f;
-        for (int i = 0; i < 8; ++i)
-        {
-            const auto idx = static_cast<std::size_t>(i);
-            wL += combL[idx].tick(scaledIn, roomFeedback, damping);
-            wR += combR[idx].tick(scaledIn, roomFeedback, damping);
-        }
-        for (int i = 0; i < 4; ++i)
-        {
-            const auto idx = static_cast<std::size_t>(i);
-            wL = allpassL[idx].tick(wL);
-            wR = allpassR[idx].tick(wR);
-        }
-        outL = wL;
-        outR = wR;
+        inHpPrev  = monoIn;
+        inBwState += inBwAlpha * (inHpState - inBwState);
+
+        // 2. 4 series input diffusers (g = 0.75, 0.75, 0.625, 0.625)
+        float x = inBwState;
+        x = tickAllpass(inAp[0], x, 0.75f);
+        x = tickAllpass(inAp[1], x, 0.75f);
+        x = tickAllpass(inAp[2], x, 0.625f);
+        x = tickAllpass(inAp[3], x, 0.625f);
+
+        // 3. Quadrature LFOs for tank modulation (kills metallic ringing)
+        lfoPhaseL += lfoIncL; if (lfoPhaseL >= Dsp::TWO_PI_F) lfoPhaseL -= Dsp::TWO_PI_F;
+        lfoPhaseR += lfoIncR; if (lfoPhaseR >= Dsp::TWO_PI_F) lfoPhaseR -= Dsp::TWO_PI_F;
+        const float modL = fastSin(lfoPhaseL) * modExcursion;
+        const float modR = fastSin(lfoPhaseR) * modExcursion;
+
+        // 4. Figure-8 Cross-Coupled Stereo Plate Tank
+        // Left tank fed by diffused input + Right tank output
+        float sL = fastTanh(x + tankOutR * decay);
+        sL = tickModAllpass(tankModApL, sL, -0.70f, modL);
+        const float d1L = tickDelay(tankDel1L, sL);
+        dampStateL += dampAlpha * (d1L - dampStateL);
+        float sL2 = dampStateL * decay;
+        sL2 = tickAllpass(tankDecApL, sL2, 0.50f);
+        tankOutL = tickDelay(tankDel2L, sL2);
+
+        // Right tank fed by diffused input + Left tank output
+        float sR = fastTanh(x + tankOutL * decay);
+        sR = tickModAllpass(tankModApR, sR, -0.70f, modR);
+        const float d1R = tickDelay(tankDel1R, sR);
+        dampStateR += dampAlpha * (d1R - dampStateR);
+        float sR2 = dampStateR * decay;
+        sR2 = tickAllpass(tankDecApR, sR2, 0.50f);
+        tankOutR = tickDelay(tankDel2R, sR2);
+
+        // 5. Dattorro multi-tap stereo decorrelated readout
+        float wL =  tankDel1R.readTap(tapL[0])
+                  + tankDel1R.readTap(tapL[1])
+                  - tankDecApR.readTap(tapL[2])
+                  + tankDel2R.readTap(tapL[3])
+                  - tankDel1L.readTap(tapL[4])
+                  - tankDecApL.readTap(tapL[5])
+                  - tankDel2L.readTap(tapL[6]);
+
+        float wR =  tankDel1L.readTap(tapR[0])
+                  + tankDel1L.readTap(tapR[1])
+                  - tankDecApL.readTap(tapR[2])
+                  + tankDel2L.readTap(tapR[3])
+                  - tankDel1R.readTap(tapR[4])
+                  - tankDecApR.readTap(tapR[5])
+                  - tankDel2R.readTap(tapR[6]);
+
+        wL *= 0.32f;
+        wR *= 0.32f;
+
+        // 6. 18 Hz DC blocker
+        dcOutL = (wL - dcPrevL) + dcAlpha * dcOutL; dcPrevL = wL;
+        dcOutR = (wR - dcPrevR) + dcAlpha * dcOutR; dcPrevR = wR;
+        outL = std::isfinite(dcOutL) ? dcOutL : 0.0f;
+        outR = std::isfinite(dcOutR) ? dcOutR : 0.0f;
     }
 
 private:
-    static constexpr int combTunings[8]    = { 1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617 };
-    static constexpr int allpassTunings[4] = { 556, 441, 341, 225 };
-    static constexpr int stereoSpread      = 23;
-    static constexpr int MAX_COMB          = 8192;   // covers up to 192kHz
-    static constexpr int MAX_AP            = 2048;
-
-    struct Comb
+    struct DelayLine
     {
-        std::array<float, MAX_COMB> buf {};
-        int   size = 1, idx = 0;
-        float filterStore = 0.0f;
-        float tick(float in, float fb, float damp)
+        std::vector<float> buf;
+        int size    = 8;
+        int baseLen = 4;
+        int writePos = 0;
+
+        void clear()
         {
-            const float out = buf[static_cast<std::size_t>(idx)];
-            filterStore = out * (1.0f - damp) + filterStore * damp;
-            buf[static_cast<std::size_t>(idx)] = in + filterStore * fb;
-            if (++idx >= size) idx = 0;
-            return out;
+            std::fill(buf.begin(), buf.end(), 0.0f);
+            writePos = 0;
+        }
+
+        inline float readTap(int tapSamples) const noexcept
+        {
+            int idx = writePos - tapSamples;
+            if (idx < 0) idx += size;
+            return buf[static_cast<size_t>(idx)];
+        }
+
+        inline float readFrac(float delaySamples) const noexcept
+        {
+            const int di = static_cast<int>(delaySamples);
+            const float f = delaySamples - static_cast<float>(di);
+            int i0 = writePos - di; if (i0 < 0) i0 += size;
+            int i1 = i0 - 1;        if (i1 < 0) i1 += size;
+            return buf[static_cast<size_t>(i0)] * (1.0f - f) + buf[static_cast<size_t>(i1)] * f;
+        }
+
+        inline void write(float v) noexcept
+        {
+            buf[static_cast<size_t>(writePos)] = v;
+            if (++writePos >= size) writePos = 0;
         }
     };
 
-    struct Allpass
+    static inline float tickDelay(DelayLine& dl, float in) noexcept
     {
-        std::array<float, MAX_AP> buf {};
-        int size = 1, idx = 0;
-        float tick(float in)
-        {
-            const float bufout = buf[static_cast<std::size_t>(idx)];
-            const float out    = bufout - in;
-            buf[static_cast<std::size_t>(idx)] = in + bufout * 0.5f;
-            if (++idx >= size) idx = 0;
-            return out;
-        }
-    };
+        const float out = dl.readTap(dl.baseLen);
+        dl.write(in);
+        return out;
+    }
 
-    std::array<Comb, 8>     combL, combR;
-    std::array<Allpass, 4>  allpassL, allpassR;
-    double sampleRate     = 44100.0;
-    float  roomFeedback   = 0.85f;
-    float  damping        = 0.20f;
-    float  inHpAlpha      = 0.977f;
-    float  inHpState      = 0.0f;
-    float  inHpPrev       = 0.0f;
+    static inline float tickAllpass(DelayLine& dl, float in, float g) noexcept
+    {
+        const float delayed = dl.readTap(dl.baseLen);
+        const float v = in - g * delayed;
+        dl.write(v);
+        return delayed + g * v;
+    }
+
+    static inline float tickModAllpass(DelayLine& dl, float in, float g, float modOffset) noexcept
+    {
+        const float del = std::clamp(static_cast<float>(dl.baseLen) + modOffset,
+                                     2.0f, static_cast<float>(dl.size - 3));
+        const float delayed = dl.readFrac(del);
+        const float v = in - g * delayed;
+        dl.write(v);
+        return delayed + g * v;
+    }
+
+    double sampleRate   = 44100.0;
+    float  lastSize     = 0.55f;
+    float  lastDamp     = 0.35f;
+    float  decay        = 0.65f;
+    float  dampAlpha    = 0.35f;
+    float  inHpAlpha    = 0.977f;
+    float  inBwAlpha    = 0.70f;
+    float  dcAlpha      = 0.997f;
+    float  modExcursion = 8.0f;
+    float  lfoPhaseL    = 0.0f, lfoPhaseR = Dsp::HALF_PI_F;
+    float  lfoIncL      = 0.00008f, lfoIncR = 0.00010f;
+
+    float  inHpState = 0.0f, inHpPrev = 0.0f, inBwState = 0.0f;
+    float  dampStateL = 0.0f, dampStateR = 0.0f;
+    float  tankOutL = 0.0f, tankOutR = 0.0f;
+    float  dcPrevL = 0.0f, dcOutL = 0.0f, dcPrevR = 0.0f, dcOutR = 0.0f;
+
+    std::array<DelayLine, 4> inAp {};
+    DelayLine tankModApL {}, tankModApR {};
+    DelayLine tankDel1L  {}, tankDel1R  {};
+    DelayLine tankDecApL {}, tankDecApR {};
+    DelayLine tankDel2L  {}, tankDel2R  {};
+    std::array<int, 7> tapL {};
+    std::array<int, 7> tapR {};
 };

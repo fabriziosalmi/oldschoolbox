@@ -92,6 +92,7 @@ public:
         const float nyq = static_cast<float>(sampleRate) * 0.5f;
 
         float metallic = 0.0f;
+        float sqs[6] = {};
         for (int i = 0; i < 6; ++i)
         {
             const double f = baseHz * ratios[i];
@@ -105,8 +106,12 @@ public:
             sq += polyBlep(t, dt);
             float t2 = t + 0.5f; if (t2 >= 1.0f) t2 -= 1.0f;
             sq -= polyBlep(t2, dt);
+            sqs[i] = sq;
             metallic += sq * gains[i];
         }
+        // Authentic TR-808 XOR/ring-pair metallic shimmer (continuous analog product of band-limited squares)
+        const float xorShimmer = (sqs[0] * sqs[1] + sqs[2] * sqs[3] + sqs[4] * sqs[5]) * 0.11f;
+        metallic = metallic * 0.78f + xorShimmer * 0.34f;
         // Velocity → brightness (vel=1 leaves the sound unchanged; softer hits
         // pull back the metallic ring so they read as lighter taps).
         metallic *= params.body * ringState * (0.70f + 0.30f * vel);

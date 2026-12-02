@@ -9,6 +9,7 @@
 #include "core/MasterDrive.h"
 #include "core/MasterLimiter.h"
 #include "core/Chaosillator.h"
+#include "core/PlateReverb.h"
 
 namespace
 {
@@ -330,6 +331,25 @@ int main()
         }
         std::printf("master drive engage (0.000->0.002) maxDiff=%.4f (limit < 0.025)\n", maxEngDiff);
         ok &= check(maxEngDiff < 0.025f, "master drive engages smoothly from zero");
+
+        // (c) Dattorro Modulated PlateReverb: bounded at max size, decorrelated stereo, finite
+        PlateReverb rev;
+        rev.prepare(sampleRate);
+        rev.setParams(1.0f, 0.35f);
+        float revPeak = 0.0f, stereoDiff = 0.0f;
+        bool revFinite = true;
+        for (int i = 0; i < 16000; ++i)
+        {
+            const float in = (i < 64) ? (0.8f * static_cast<float>(std::sin(2.0 * M_PI * 1000.0 * static_cast<double>(i) / sampleRate))) : 0.0f;
+            float wL = 0.0f, wR = 0.0f;
+            rev.process(in, in, wL, wR);
+            revFinite = revFinite && std::isfinite(wL) && std::isfinite(wR);
+            revPeak = std::max(revPeak, std::max(std::abs(wL), std::abs(wR)));
+            stereoDiff = std::max(stereoDiff, std::abs(wL - wR));
+        }
+        std::printf("dattorro plate reverb: peak=%.4f stereoDiff=%.4f\n", revPeak, stereoDiff);
+        ok &= check(revFinite && revPeak > 0.02f && revPeak < 1.5f && stereoDiff > 0.01f,
+                    "dattorro plate reverb bounded, finite, and decorrelated stereo");
     }
 
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;

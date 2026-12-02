@@ -27,6 +27,8 @@ public:
         upR = {};
         dnL = {};
         dnR = {};
+        adaaPrevXL = adaaPrevAd1L = 0.0f;
+        adaaPrevXR = adaaPrevAd1R = 0.0f;
         wasActive = false;
     }
 
@@ -43,8 +45,8 @@ public:
         }
         wasActive = true;
 
-        L = processOversampled(L, upL, dnL, dcPrevL, dcOutL, amount);
-        R = processOversampled(R, upR, dnR, dcPrevR, dcOutR, amount);
+        L = processOversampled(L, upL, dnL, dcPrevL, dcOutL, adaaPrevXL, adaaPrevAd1L, amount);
+        R = processOversampled(R, upR, dnR, dcPrevR, dcOutR, adaaPrevXR, adaaPrevAd1R, amount);
     }
 
 private:
@@ -90,7 +92,27 @@ private:
         }
     };
 
-    static float saturateMackie(float x, float amount) noexcept
+    // Overflow-safe 1st antiderivative of tanh(x): AD1(x) = ln(cosh(x)) = |x| + ln(1 + e^(-2|x|)) - ln(2)
+    static inline float ad1Tanh(float x) noexcept
+    {
+        const float ax = std::abs(x);
+        return ax + std::log1p(std::exp(-2.0f * ax)) - 0.69314718f;
+    }
+
+    // 1st-order Antiderivative Antialiasing (Parker/Zavalishin/Chowdhury, DAFx-16) for tanh(x)
+    static inline float adaaTanh(float x, float& prevX, float& prevAd1) noexcept
+    {
+        const float ad1 = ad1Tanh(x);
+        const float dx  = x - prevX;
+        const float y   = (std::abs(dx) > 1.0e-4f)
+            ? ((ad1 - prevAd1) / dx)
+            : fastTanh(0.5f * (x + prevX));
+        prevX   = x;
+        prevAd1 = ad1;
+        return y;
+    }
+
+    static float saturateMackie(float x, float amount, float& prevX, float& prevAd1) noexcept
     {
         // Smooth 0..1 engagement across amount in [0, 0.05] so engaging drive from 0 never jumps to 20% wet
         const float engage = std::min(1.0f, amount * 20.0f);
@@ -98,7 +120,7 @@ private:
         const float wet = (0.20f + amount * 0.68f) * engage;
         const float bias = amount * 0.065f;
         const float pre = x + x * x * amount * 0.055f + bias;
-        const float shaped = fastTanh(pre * driveGain) - fastTanh(bias * driveGain);
+        const float shaped = adaaTanh(pre * driveGain, prevX, prevAd1) - fastTanh(bias * driveGain);
         const float bite = fastTanh((shaped - x) * (1.4f + amount * 3.2f));
 
         float y = x * (1.0f - wet * 0.50f)
@@ -110,13 +132,14 @@ private:
     }
 
     float processOversampled(float x, HalfBandState& up, HalfBandState& dn,
-                             float& dcPrev, float& dcOut, float amount) noexcept
+                             float& dcPrev, float& dcOut,
+                             float& prevX, float& prevAd1, float amount) noexcept
     {
         float u0 = 0.0f, u1 = 0.0f;
         up.upsample(x, u0, u1);
 
-        const float y0 = saturateMackie(u0, amount);
-        const float y1 = saturateMackie(u1, amount);
+        const float y0 = saturateMackie(u0, amount, prevX, prevAd1);
+        const float y1 = saturateMackie(u1, amount, prevX, prevAd1);
         const float y  = dn.downsample(y0, y1);
 
         // Post-saturation DC blocker (~14 Hz)
@@ -130,6 +153,8 @@ private:
     float dcAlpha = 0.998f;
     float dcPrevL = 0.0f, dcPrevR = 0.0f;
     float dcOutL = 0.0f, dcOutR = 0.0f;
+    float adaaPrevXL = 0.0f, adaaPrevAd1L = 0.0f;
+    float adaaPrevXR = 0.0f, adaaPrevAd1R = 0.0f;
     HalfBandState upL {}, upR {};
     HalfBandState dnL {}, dnR {};
     bool wasActive = false;

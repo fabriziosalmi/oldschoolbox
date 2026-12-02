@@ -248,7 +248,9 @@ struct BassVoice
             // Pre-filter 120 Hz low-pass tap for low-end resonance compensation (#6)
             subCompLpState += subCompLpAlpha * (osc - subCompLpState);
 
-            float y = ladderTick(osc, lCoeffs);
+            // Devil Fish Filter-FM: subtle audio-rate cutoff modulation on accented resonant peaks (4x OS!)
+            const float fmMod = osc * (accResAmt * modReso * 0.20f);
+            float y = ladderTick(osc, lCoeffs, fmMod);
             // Restore sub weight when resonance climbs high (prevents hollowing out the groove)
             y += subCompLpState * (modReso * 0.24f);
 
@@ -386,7 +388,7 @@ private:
     // reproducing the real 303's brighter 18 dB/oct rolloff and acid nasal bite.
     // Feedback is solved zero-delay via TPT with a 150 Hz high-pass in the loop
     // and gentle diode saturation so high resonance sings without blowing up.
-    float ladderTick(float input, const LadderCoeffs& c)
+    float ladderTick(float input, const LadderCoeffs& c, float fmMod = 0.0f)
     {
         // Zero-delay state prediction S + 150 Hz feedback HPF (303 low-end thinning)
         const float S = c.G3 * (c.G2 * (c.G1 * stage[0] + stage[1]) + stage[2]) + stage[3];
@@ -396,9 +398,15 @@ private:
         const float fbSat = fastTanh(fbHp * 0.85f) * 1.18f;
         const float u = (input - c.k * fbSat) / c.denom;
 
-        // TPT integration with subtle per-stage diode nonlinearity
+        // TPT integration with subtle per-stage diode nonlinearity + Devil Fish Filter-FM
         float y = fastTanh(u * 0.90f) * 1.11f;
-        const float Gs[4] = { c.G0, c.G1, c.G2, c.G3 };
+        const float fm = std::clamp(1.0f + fmMod, 0.72f, 1.32f);
+        const float Gs[4] = {
+            std::min(0.95f, c.G0 * fm),
+            std::min(0.95f, c.G1 * fm),
+            std::min(0.95f, c.G2 * fm),
+            std::min(0.95f, c.G3 * fm)
+        };
         for (int s = 0; s < 4; ++s)
         {
             const float v = (y - stage[s]) * Gs[s];
