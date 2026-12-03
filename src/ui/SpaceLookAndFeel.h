@@ -1589,6 +1589,11 @@ public:
                 const float cs = std::cos(ang), sn = std::sin(ang);
                 g.drawLine(gx + cs * 3.3f, gy + sn * 3.3f, gx + cs * 5.2f, gy + sn * 5.2f, 1.5f);
             }
+            if (static_cast<bool>(btn.getProperties()["midiInActive"]))
+            {
+                g.setColour(SpaceColours::themed(SpaceColours::neonGreen));
+                g.fillEllipse(b.getRight() - 6.0f, b.getY() + 2.0f, 4.5f, 4.5f);
+            }
             return;
         }
 

@@ -165,6 +165,11 @@ private:
     bool   negativeEffectAttached = false;
     std::array<double, 4> tapTimesMs {};
     int    tapCount    = 0;
+    uint32_t lastMidiInCount = 0;
+    int      midiInFlashTicks = 0;
+    bool     autoConnectMidiIn = false;
+    int      midiPollTick = 0;
+    juce::Array<juce::MidiDeviceInfo> knownMidiInputs;
 
     juce::Rectangle<int> patLenBoxRect() const;
     void layoutChaosControls();

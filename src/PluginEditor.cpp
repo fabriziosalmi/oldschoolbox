@@ -11,6 +11,14 @@
 #include "core/UserPrefs.h"
 #include "ui/SpaceArt.h"
 
+#if defined(JucePlugin_Build_Standalone) && JucePlugin_Build_Standalone \
+    && defined(__has_include) && __has_include(<juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>)
+ #define OSB_HAS_STANDALONE_HOLDER 1
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#else
+ #define OSB_HAS_STANDALONE_HOLDER 0
+#endif
+
 namespace
 {
 class HelpCheatsheet : public juce::Component
@@ -670,11 +678,43 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     settingsButton.setComponentID("sysBtn");
     settingsButton.setButtonText("");
-    settingsButton.setTooltip("System & View: MIDI Out, 10 CC Presets, 18 Themes + Custom .osbtheme, 3 Knob Styles, 5 Visual FX");
+    settingsButton.setTooltip("System & View: MIDI In/Out, 10 CC Presets, 18 Themes + Custom .osbtheme, 3 Knob Styles, 5 Visual FX");
     settingsButton.onClick = [this] {
         juce::PopupMenu menu;
         const bool midiOn = processorRef.apvts.getRawParameterValue(ParamId::MIDI_OUT)->load() > 0.5f;
         menu.addSectionHeader("MIDI & HARDWARE");
+
+        juce::Array<juce::MidiDeviceInfo> midiInDevices;
+       #if OSB_HAS_STANDALONE_HOLDER
+        if (auto* holder = juce::StandalonePluginHolder::getInstance())
+        {
+            midiInDevices = juce::MidiInput::getAvailableDevices();
+            juce::PopupMenu midiInMenu;
+            if (midiInDevices.isEmpty())
+            {
+                midiInMenu.addItem(697, "(No MIDI Input Devices Found)", false, false);
+            }
+            else
+            {
+                const int nDevs = std::min(midiInDevices.size(), 90);
+                for (int i = 0; i < nDevs; ++i)
+                {
+                    const auto& dev = midiInDevices[i];
+                    const bool enabled = holder->deviceManager.isMidiInputDeviceEnabled(dev.identifier);
+                    midiInMenu.addItem(600 + i, dev.name, true, enabled);
+                }
+            }
+            midiInMenu.addSeparator();
+            midiInMenu.addItem(698, "Auto-Connect New MIDI Inputs", true, autoConnectMidiIn);
+            midiInMenu.addItem(699, "Audio / MIDI Settings...");
+            menu.addSubMenu("MIDI Input Devices", midiInMenu);
+        }
+        else
+       #endif
+        {
+            menu.addItem(699, "MIDI In: Routed from DAW Host", false, false);
+        }
+
         menu.addItem(1, "MIDI Out (Sequence External Gear)", true, midiOn);
 
         juce::PopupMenu ccMenu;
@@ -734,9 +774,35 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         menu.addSubMenu("Visual FX (" + juce::String(SpaceColours::vizModeName(curViz)) + ")", vizMenu);
 
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&settingsButton),
-            [this, userThemeFiles](int r)
+            [this, userThemeFiles, midiInDevices](int r)
             {
                 if (r == 0) return;
+               #if OSB_HAS_STANDALONE_HOLDER
+                if (r >= 600 && r < 600 + midiInDevices.size())
+                {
+                    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+                    {
+                        const auto& dev = midiInDevices[r - 600];
+                        const bool enabled = holder->deviceManager.isMidiInputDeviceEnabled(dev.identifier);
+                        holder->deviceManager.setMidiInputDeviceEnabled(dev.identifier, !enabled);
+                        holder->saveAudioDeviceState();
+                    }
+                    return;
+                }
+                if (r == 698)
+                {
+                    autoConnectMidiIn = !autoConnectMidiIn;
+                    knownMidiInputs.clear();
+                    midiPollTick = 15; // sync on next timer tick
+                    return;
+                }
+                if (r == 699)
+                {
+                    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+                        holder->showAudioSettingsDialog();
+                    return;
+                }
+               #endif
                 if (r == 1)
                 {
                     if (auto* mp = processorRef.apvts.getParameter(ParamId::MIDI_OUT))
@@ -1281,6 +1347,41 @@ void OldSchoolBoxView::timerCallback()
     if (stepGrid.getCoreScreen() == StepGrid::CoreScreen::Sampler)
         updateChaosBankLabel();
     processorRef.midiLearn.flushToParameters();
+    {
+        const uint32_t curMidi = processorRef.midiInCount.load(std::memory_order_relaxed);
+        if (curMidi != lastMidiInCount)
+        {
+            lastMidiInCount = curMidi;
+            midiInFlashTicks = 6;
+        }
+        else if (midiInFlashTicks > 0)
+        {
+            --midiInFlashTicks;
+        }
+        const bool midiInActive = midiInFlashTicks > 0;
+        if (static_cast<bool>(settingsButton.getProperties()["midiInActive"]) != midiInActive)
+        {
+            settingsButton.getProperties().set("midiInActive", midiInActive);
+            settingsButton.repaint();
+        }
+    }
+   #if OSB_HAS_STANDALONE_HOLDER
+    if (autoConnectMidiIn && ++midiPollTick >= 15)
+    {
+        midiPollTick = 0;
+        if (auto* holder = juce::StandalonePluginHolder::getInstance())
+        {
+            const auto devs = juce::MidiInput::getAvailableDevices();
+            if (devs != knownMidiInputs)
+            {
+                for (const auto& d : devs)
+                    if (!knownMidiInputs.contains(d))
+                        holder->deviceManager.setMidiInputDeviceEnabled(d.identifier, true);
+                knownMidiInputs = devs;
+            }
+        }
+    }
+   #endif
     const int pendingParamScene = processorRef.sequencer.pendingParamSceneApply.exchange(-1, std::memory_order_acq_rel);
     if (pendingParamScene >= 0 && pendingParamScene < Scenes::COUNT)
     {

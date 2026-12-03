@@ -172,6 +172,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     juce::ScopedNoDenormals noDenormals;
 
     voiceBank.consumeUiTriggers();
+    if (!midi.isEmpty())
+        midiInCount.fetch_add(1, std::memory_order_relaxed);
     midiLearn.processIncomingMidi(midi);
     TransportSync::EventQueue subBlockEvents;
     MidiRouter::process(midi, voiceBank, &subBlockEvents, buffer.getNumSamples(), &sequencer, &internalPlay, &preFillSnapshot);
