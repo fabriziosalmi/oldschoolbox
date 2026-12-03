@@ -678,7 +678,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     settingsButton.setComponentID("sysBtn");
     settingsButton.setButtonText("");
-    settingsButton.setTooltip("System & View: MIDI In/Out, 10 CC Presets, 18 Themes + Custom .osbtheme, 3 Knob Styles, 5 Visual FX");
+    settingsButton.setTooltip("System & View: MIDI In/Out, 11 CC Presets, 18 Themes + Custom .osbtheme, 3 Knob Styles, 5 Visual FX");
     settingsButton.onClick = [this] {
         juce::PopupMenu menu;
         const bool midiOn = processorRef.apvts.getRawParameterValue(ParamId::MIDI_OUT)->load() > 0.5f;
@@ -690,6 +690,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         {
             midiInDevices = juce::MidiInput::getAvailableDevices();
             juce::PopupMenu midiInMenu;
+            int activeInCount = 0;
             if (midiInDevices.isEmpty())
             {
                 midiInMenu.addItem(697, "(No MIDI Input Devices Found)", false, false);
@@ -701,13 +702,14 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                 {
                     const auto& dev = midiInDevices[i];
                     const bool enabled = holder->deviceManager.isMidiInputDeviceEnabled(dev.identifier);
+                    if (enabled) ++activeInCount;
                     midiInMenu.addItem(600 + i, dev.name, true, enabled);
                 }
             }
             midiInMenu.addSeparator();
             midiInMenu.addItem(698, "Auto-Connect New MIDI Inputs", true, autoConnectMidiIn);
             midiInMenu.addItem(699, "Audio / MIDI Settings...");
-            menu.addSubMenu("MIDI Input Devices", midiInMenu);
+            menu.addSubMenu("MIDI Input Devices (" + juce::String(activeInCount) + " active)", midiInMenu);
         }
         else
        #endif
@@ -722,7 +724,9 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
             ccMenu.addItem(100 + id, MidiControllerPresets::presetName(id));
         ccMenu.addSeparator();
         ccMenu.addItem(199, "Clear All MIDI CC Mappings");
-        menu.addSubMenu("MIDI Controller CC Presets", ccMenu);
+        const auto curMaps = processorRef.midiLearn.serializeMappings();
+        const int mapCount = curMaps.isEmpty() ? 0 : (juce::StringArray::fromTokens(curMaps, ",", "").size());
+        menu.addSubMenu("MIDI Controller CC Presets (" + juce::String(mapCount) + " mapped)", ccMenu);
 
         menu.addSeparator();
         menu.addSectionHeader("APPEARANCE");
@@ -1374,9 +1378,22 @@ void OldSchoolBoxView::timerCallback()
             const auto devs = juce::MidiInput::getAvailableDevices();
             if (devs != knownMidiInputs)
             {
+                for (const auto& oldDev : knownMidiInputs)
+                    if (!devs.contains(oldDev))
+                        holder->deviceManager.setMidiInputDeviceEnabled(oldDev.identifier, false);
                 for (const auto& d : devs)
+                {
                     if (!knownMidiInputs.contains(d))
+                    {
                         holder->deviceManager.setMidiInputDeviceEnabled(d.identifier, true);
+                        if (d.name.containsIgnoreCase("Webcam")
+                            && processorRef.midiLearn.serializeMappings().isEmpty())
+                        {
+                            MidiControllerPresets::apply(processorRef.midiLearn,
+                                MidiControllerPresets::PresetId::MidiCamDj);
+                        }
+                    }
+                }
                 knownMidiInputs = devs;
             }
         }

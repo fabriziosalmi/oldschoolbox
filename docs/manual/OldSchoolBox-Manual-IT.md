@@ -84,7 +84,7 @@ All'apertura OldSchoolBox parte a **160 BPM con il Kick in Solo**, pronto per il
 
 ## 3.1 Zone dell'Interfaccia
 
-- **Barra Superiore Studio Minimal:** `OLDSCHOOLBOX` + badge versione cliccabile, `PRESET` (12 Factory Preset + Preset Utente `.osb`), Undo/Redo (`[↺ ↻]`), barra Telemetria / Hover centrata (`48.0 kHz` / descrizione live del controllo), `EXPORT>` unificato (trascina per loop WAV 4 battute, click per menu WAV / MIDI / Tutti gli Stem), `AUTO` auto-collassante (`MUT`/`DRF` visibili solo quando attivo), Ingranaggio (`[⚙]` con 18 Temi + `.osbtheme`, 3 Stili Knob, 5 Visual FX, Zoom `65%..200%`, 10 Preset MIDI CC, MIDI Out, `PRO HUD`) e Guida (`?`).
+- **Barra Superiore Studio Minimal:** `OLDSCHOOLBOX` + badge versione cliccabile, `PRESET` (12 Factory Preset + Preset Utente `.osb`), Undo/Redo (`[↺ ↻]`), barra Telemetria / Hover centrata (`48.0 kHz` / descrizione live del controllo), `EXPORT>` unificato (trascina per loop WAV 4 battute, click per menu WAV / MIDI / Tutti gli Stem), `AUTO` auto-collassante (`MUT`/`DRF` visibili solo quando attivo), Ingranaggio (`[⚙]` con 18 Temi + `.osbtheme`, 3 Stili Knob, 5 Visual FX, Zoom `65%..200%`, 11 Preset MIDI CC, MIDI In/Out, `PRO HUD`) e Guida (`?`).
 - **8 Channel Strip (4 Sinistra + 4 Destra):** A sinistra `KICK`, `SNARE`, `HATS`, `TOM`; a destra `PERC 1`, `PERC 2`, `BASS`, `ACID`. Ogni strip integra fader Volume verticale, meter ottico Peak-Hold, `M` (Mute), `S` (Solo), 2 pulsanti icona Insert FX in header (`FX1` / `FX2`) prima di `LFO`, `FLIP` (Faccia A synth / Faccia B Pan e parametri secondari), 4 slot Quick-Jam (`1 | 2 | 3 | 4`) e 4 potenziometri principali.
 - **Core Centrale (Status 1U + Schermo 3U):** Trasporto (`PLAY/STOP`, BPM, `QNT: 1B / 1/4 / OFF`, Scene `A / B / C / D`, `REVERT`, `FILL`) e schermate `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL` (Sampler A/B con Pad Sequencer 4x16), `CHAOS` (pad X-Y) e `SCOPE`.
 - **Barra Inferiore (3 Bay Simmetriche 416 px):** `SAMPLER A` (sinistra), `MASTER` FX + fader `OUT` + meter GR/L/R (centro), `SAMPLER B` (destra).
@@ -226,9 +226,25 @@ Vincola i randomizzatori `RND` e `ACID` dei bassi a intervalli underground (semi
 | `56` | Toggle Fill 1 battuta (cattura `preFillSnapshot` e parte su `currentBar + 1`) |
 | `57` | Toggle Play / Stop Interno |
 
-## 7.3 Preset MIDI CC Integrati (10 Controller)
+| CC MIDI Ch 16 | Azione (Controllo Quantizzato Gridlock) |
+|---------------|-----------------------------------------|
+| `CC 110` | Maschera Mute assoluta nibble basso (`bit 0..3`: Canali `1..4`, `1` = muto), accodata via `queueMuteGroup()` |
+| `CC 111` | Maschera Mute assoluta nibble alto (`bit 4..7`: Canali `5..8`, `1` = muto), accodata via `queueMuteGroup()` |
+| `CC 112` | Imposta divisione Quantize (`0` = `OFF`, `1` = `1/4B`, `2` = `1B`, `3` = `1/2B`) |
 
-Apri l'Ingranaggio (`[⚙]`) nella barra superiore e scegli **MIDI Controller Preset** per caricare una mappatura hardware in 1 click (le mappature persistono nello stato DAW e si aggiornano a 60 Hz anche a finestra chiusa). Template Ableton Live (`UserConfiguration.txt`) e mappe CSV/JSON generiche sono in `daw-templates/`.
+## 7.3 Selettore MIDI Input Standalone e LED di Attivita
+
+In modalita Standalone, apri l'Ingranaggio (`[⚙]`) sotto **MIDI & HARDWARE**:
+- **MIDI Input Devices (`N active`):** elenca tutte le porte MIDI IN disponibili con spunta live; cliccando una porta la attivi/disattivi immediatamente salvando la configurazione.
+- **Auto-Connect New MIDI Inputs:** attivo di default in Standalone. Controlla ogni 500 ms cosi controller hot-plug o porte virtuali riavviate (come `OldSchoolBox Webcam`) si riagganciano automaticamente. Quando si collega una porta `Webcam` e non ci sono mappature CC attive, OldSchoolBox carica automaticamente il preset `MidiCam DJ`.
+- **Audio / MIDI Settings...:** apre il pannello nativo JUCE per dispositivi audio e MIDI.
+- **LED Attivita MIDI IN:** un contatore atomico lock-free (`midiInCount`) in `processBlock` accende un indicatore LED verde sull'icona `[⚙]` alla ricezione di messaggi MIDI.
+
+Nei formati plugin AU/VST3 l'ingresso MIDI arriva dalla DAW e il menu mostra `MIDI In: Routed from DAW Host`.
+
+## 7.4 Preset MIDI CC Integrati (11 Controller)
+
+Apri l'Ingranaggio (`[⚙]`) nella barra superiore e scegli **MIDI Controller CC Presets (`N mapped`)** per caricare una mappatura hardware in 1 click (le mappature persistono nello stato DAW e si aggiornano a 60 Hz anche a finestra chiusa). Template Ableton Live (`UserConfiguration.txt`) e mappe CSV/JSON generiche sono in `daw-templates/`.
 
 ### Standard / Generic 16-Knob
 
@@ -394,6 +410,33 @@ Apri l'Ingranaggio (`[⚙]`) nella barra superiore e scegli **MIDI Controller Pr
 | CC 5 | `bass1_reso` | CC 13 | `dj_filter` |
 | CC 6 | `bass1_envmod` | CC 14 | `delay_mix` |
 | CC 7 | `bass1_decay` | CC 15 | `reverb_mix` |
+
+### MidiCam DJ (Webcam Air Controller)
+
+Superset di `Standard / Generic 16-Knob` con mappature dirette per `kick_rumble`, `dub_throw`, kill Isolatore DJ 3 bande e volumi Dual Sampler A/B.
+
+| CC | ID Parametro | CC | ID Parametro |
+|----|--------------|----|--------------|
+| CC 102 | `vol_0` | CC 26 | `bass1_accent` |
+| CC 103 | `vol_1` | CC 27 | `bass2_cutoff` |
+| CC 104 | `vol_2` | CC 28 | `bass2_reso` |
+| CC 105 | `vol_3` | CC 29 | `bass2_envmod` |
+| CC 106 | `vol_4` | CC 30 | `bass2_decay` |
+| CC 107 | `vol_5` | CC 31 | `bass2_accent` |
+| CC 108 | `vol_6` | CC 40 | `master_drive` |
+| CC 109 | `vol_7` | CC 41 | `comp_amount` |
+| CC 14 | `kick_tune` | CC 42 | `dj_filter` |
+| CC 15 | `kick_decay` | CC 43 | `delay_mix` |
+| CC 16 | `kick_punch` | CC 44 | `delay_fb` |
+| CC 17 | `kick_drive` | CC 45 | `reverb_mix` |
+| CC 18 | `kick_pitchenv` | CC 46 | `reverb_size` |
+| CC 19 | `kick_rumble` | CC 47 | `master_vol` |
+| CC 22 | `bass1_cutoff` | CC 48 | `dub_throw` |
+| CC 23 | `bass1_reso` | CC 49 | `iso_kill_low` |
+| CC 24 | `bass1_envmod` | CC 50 | `iso_kill_mid` |
+| CC 25 | `bass1_decay` | CC 51 | `iso_kill_high` |
+| CC 56 | `chaos_vol` | CC 57 | `chaos_grit` |
+| CC 58 | `chaos_b_vol` | | |
 
 
 ---
