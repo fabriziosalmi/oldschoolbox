@@ -2,6 +2,20 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
+## [0.9.3] - 2026-12-07
+
+### Added
+- **Standalone MIDI Input Selector & Activity LED:** Live OS MIDI input port list with active count under Settings Gear (`[⚙]`), lock-free `midiInCount` green activity LED, persisted `autoConnectMidiIn` preference in `OldSchoolBox.settings`, and explicit `OldSchoolBox Webcam` / `MidiCam` auto-load with HUD notification.
+- **11th MIDI Controller Preset (`MidiCam DJ`):** 39-CC superset adding `kick_rumble`, `dub_throw`, 3-band DJ Isolator kills, and Dual Sampler A/B levels.
+- **MIDI Ch 16 Gridlock Quantized Control & `1/2B` QNT:** `CC 110` / `CC 111` absolute 8-channel mute mask nibbles and `CC 112` quantize division (`0=OFF`, `1=1/4B`, `2=1B`, `3=1/2B`) wired end-to-end across audio thread, XML persistence, `qntButton` live sync, and `StepGrid` countdown telemetry.
+- **3U HUD Header `PAT LEN` (#33):** Moved `1B..4B` bar-length pills and step count into the right side of the `CORE` header, reclaiming +20 px of vertical OLED height across all 7 tabs.
+
+### Fixed
+- **Sub-Bar Quantize Boundaries (`TransportSync`):** Replaced `lastSteps[0]` boundary heuristic with half-open `[ppqStart, ppqEnd)` interval crossing so `1/4` and `1/2B` quantized triggers never miss mid-block boundaries.
+- **MIDI Learn Ch 16 Isolation:** Prevented `MidiLearn` from capturing or colliding with Ch 16 Gridlock `CC 110..112`.
+- **Visual FX Post-Overlays on `SMPL` / `CHAOS` / `SCOPE`:** Removed early return in `paintOverChildren` so Strobe and Negative Kick modes render consistently across all 7 screens.
+- **RT Zero-Malloc CI Gate:** Made `libmalloc_count.dylib` thread-local, registered it in `CMakeLists.txt`, and enforced `0` `operator new` and `0` `malloc/calloc/realloc` inside `processBlock` in macOS CI.
+
 ## [0.9.2] - 2026-12-02
 
 ### Added
