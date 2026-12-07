@@ -179,14 +179,20 @@ struct TransportSync
         const int64_t currentBar  = nowGlobalStep / 16;
         seq.currentBar.store(currentBar, std::memory_order_release);
 
-        // Quantized DJ performance boundary check (0=OFF immediate, 1=1/4 beat, 2=1B bar)
+        // Quantized DJ performance boundary check (0=OFF immediate, 1=1/4 beat, 2=1B bar, 3=1/2B half-bar).
+        // Half-open interval [ppqStart, ppqEnd) matches per-step scheduling (scheduledPpq < ppqEnd),
+        // so queued mutes/scenes apply right before the boundary step fires without ever missing a beat.
         const int qntMode = seq.quantizeMode.load(std::memory_order_relaxed);
-        const bool isBarBoundary  = (currentBar != prevBar);
-        const bool isBeatBoundary = (qntMode == 1) && ((nowGlobalStep % 4) == 0)
-                                    && (lastSteps[0] < nowGlobalStep);
+        const auto crossesDivision = [ppqStart, ppqEnd](double divPpq) noexcept {
+            return std::ceil(ppqStart / divPpq) < (ppqEnd / divPpq);
+        };
+        const bool isBarBoundary     = (currentBar != prevBar);
+        const bool isHalfBarBoundary = (qntMode == 3) && crossesDivision(2.0);
+        const bool isBeatBoundary    = (qntMode == 1) && crossesDivision(1.0);
         const bool qntTrigger = (qntMode == 0)
                                 || (qntMode == 1 && (isBarBoundary || isBeatBoundary))
-                                || (qntMode == 2 && isBarBoundary);
+                                || (qntMode == 2 && isBarBoundary)
+                                || (qntMode == 3 && (isBarBoundary || isHalfBarBoundary));
 
         if (qntTrigger)
         {

@@ -66,6 +66,38 @@ struct MidiRouter
                         internalPlay->store(!internalPlay->load(std::memory_order_relaxed), std::memory_order_release);
                     }
                 }
+                else if (msg.isController() && seq != nullptr)
+                {
+                    const int cc  = msg.getControllerNumber();
+                    const int val = msg.getControllerValue();
+                    // Gridlock quantized 8-channel absolute mute mask:
+                    // CC 110 = low nibble (ch 0..3), CC 111 = high nibble (ch 4..7), bit=1 means muted.
+                    if (cc == 110 || cc == 111)
+                    {
+                        uint8_t mask = 0;
+                        if (seq->hasQueuedMuteState.load(std::memory_order_acquire))
+                        {
+                            mask = seq->queuedMuteStateMask.load(std::memory_order_acquire);
+                        }
+                        else
+                        {
+                            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+                                if (seq->mute[static_cast<size_t>(c)].load(std::memory_order_relaxed))
+                                    mask |= static_cast<uint8_t>(1u << c);
+                        }
+                        const uint8_t nib = static_cast<uint8_t>(val & 0x0F);
+                        if (cc == 110)
+                            mask = static_cast<uint8_t>((mask & 0xF0u) | nib);
+                        else
+                            mask = static_cast<uint8_t>((mask & 0x0Fu) | (static_cast<unsigned>(nib) << 4));
+                        seq->queueMuteGroup(mask);
+                    }
+                    // CC 112 = Gridlock quantization division (0=OFF, 1=1/4B, 2=1B, 3=1/2B)
+                    else if (cc == 112 && val >= 0 && val <= 3)
+                    {
+                        seq->quantizeMode.store(val, std::memory_order_release);
+                    }
+                }
                 continue;
             }
 

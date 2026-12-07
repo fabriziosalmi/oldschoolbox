@@ -198,6 +198,66 @@ bool testSprint3LiveDjPerformance()
                 heldMidBar, qSlotFired, muteGrpOk, driveAfter, rollPeak);
     return ok;
 }
+
+bool testQuantizeSubBarBoundaries()
+{
+    // Non-aligned block size (512 @ 44100 Hz, 160 BPM): beat & half-bar boundaries
+    // fall mid-block, verifying half-open [ppqStart, ppqEnd) never misses 1/4 or 1/2B.
+    auto owner = std::make_unique<OldSchoolBoxProcessor>();
+    auto& p = *owner;
+    constexpr double sr = 44100.0;
+    constexpr int blk = 512;
+    p.prepareToPlay(sr, blk);
+    p.currentBpm.store(160.0f);
+    p.internalPlay.store(true);
+
+    juce::AudioBuffer<float> buf(2, blk);
+    juce::MidiBuffer midi;
+
+    // Advance 5 blocks into bar 0 (past beat 0, before beat 1 at 16537 samples ~ block 32)
+    for (int i = 0; i < 5; ++i)
+    {
+        buf.clear(); midi.clear();
+        p.processBlock(buf, midi);
+    }
+
+    // Test 1/4 beat (qntMode == 1): queue mute mask 0x01 via Ch 16 CC 110, must fire around beat 1 (< 40 blocks)
+    p.sequencer.quantizeMode.store(1);
+    {
+        buf.clear(); midi.clear();
+        midi.addEvent(juce::MidiMessage::controllerEvent(16, 110, 0x01), 0);
+        p.processBlock(buf, midi);
+    }
+    int beatFireBlock = -1;
+    for (int b = 1; b <= 50; ++b)
+    {
+        buf.clear(); midi.clear();
+        p.processBlock(buf, midi);
+        if (p.sequencer.mute[0].load()) { beatFireBlock = b; break; }
+    }
+    const bool beatOk = (beatFireBlock >= 20 && beatFireBlock <= 35);
+
+    // Test 1/2B half-bar (qntMode == 3): queue mute mask 0x02 via Ch 16 CC 110, must fire at beat 2 (~32 blocks later)
+    p.sequencer.quantizeMode.store(3);
+    {
+        buf.clear(); midi.clear();
+        midi.addEvent(juce::MidiMessage::controllerEvent(16, 110, 0x02), 0);
+        p.processBlock(buf, midi);
+    }
+    int halfBarFireBlock = -1;
+    for (int b = 1; b <= 60; ++b)
+    {
+        buf.clear(); midi.clear();
+        p.processBlock(buf, midi);
+        if (p.sequencer.mute[1].load() && !p.sequencer.mute[0].load()) { halfBarFireBlock = b; break; }
+    }
+    const bool halfBarOk = (halfBarFireBlock >= 20 && halfBarFireBlock <= 40);
+
+    const bool ok = beatOk && halfBarOk;
+    std::printf("%s %-22s beatBlk=%d (exp 20..35) halfBarBlk=%d (exp 20..40)\n",
+                ok ? "PASS" : "FAIL", "QNT 1/4 & 1/2B", beatFireBlock, halfBarFireBlock);
+    return ok;
+}
 } // namespace
 
 int main()
@@ -208,6 +268,7 @@ int main()
     if (!testMidiInputSampleAccurate(MidiMap::BASS1_CH, 48, 350, "MIDI in bass1")) ++fails;
     if (!testChaosSampleAccurate()) ++fails;
     if (!testSprint3LiveDjPerformance()) ++fails;
+    if (!testQuantizeSubBarBoundaries()) ++fails;
     if (fails) { std::fprintf(stderr, "%d timing check(s) failed\n", fails); return 1; }
     std::printf("PASS: live MIDI, Chaos timing, and DJ Live performance verified\n");
     return 0;

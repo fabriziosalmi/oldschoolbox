@@ -444,7 +444,7 @@ Top row (LIVE):
 - Scene buttons A/B/C/D (click = queue, shift-click = save)
 - FILL button (1-bar fill on next bar, then restore)
 - PRESET button in top bar (Init + 12 factory presets + `.osb` user presets)
-- Settings Gear (`[⚙]`) in top bar (18 Themes + `.osbtheme` JSON, 3 Knob Styles, 5 Visual FX modes, Zoom, 10 MIDI Controller CC Presets, MIDI Out, Pro HUD)
+- Settings Gear (`[⚙]`) in top bar (18 Themes + `.osbtheme` JSON, 3 Knob Styles, 5 Visual FX modes, Zoom, 11 MIDI Controller CC Presets, Standalone MIDI Input selector + activity LED, MIDI Out, Pro HUD)
 
 Bottom row (master FX + analyzer):
 

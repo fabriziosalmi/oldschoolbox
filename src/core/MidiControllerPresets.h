@@ -24,10 +24,11 @@ struct MidiControllerPresets
         BehringerBcr2000 = 7,
         AllenHeathXoneK2 = 8,
         ArturiaBeatStep = 9,
-        FaderfoxEc4 = 10
+        FaderfoxEc4 = 10,
+        MidiCamDj = 11
     };
 
-    static constexpr int NUM_PRESETS = 10;
+    static constexpr int NUM_PRESETS = 11;
 
     static const char* presetName(int id) noexcept
     {
@@ -41,7 +42,8 @@ struct MidiControllerPresets
             "Behringer BCR2000 (32-Rot Tekno)",
             "Allen & Heath Xone:K2",
             "Arturia BeatStep (16 Encoders)",
-            "Faderfox EC4 / PC12"
+            "Faderfox EC4 / PC12",
+            "MidiCam DJ (Webcam Air Controller)"
         };
         if (id < 1 || id > NUM_PRESETS) return kNames[0];
         return kNames[id - 1];
@@ -258,6 +260,36 @@ struct MidiControllerPresets
                     { 10, ParamId::BASS2_ENVMOD }, { 11, ParamId::BASS2_DECAY },
                     { 12, ParamId::MASTER_DRIVE }, { 13, ParamId::DJ_FILTER },
                     { 14, ParamId::DELAY_MIX },    { 15, ParamId::REVERB_MIX }
+                };
+                addEntries(kEntries, std::size(kEntries));
+                break;
+            }
+            case PresetId::MidiCamDj:
+            {
+                static constexpr Entry kEntries[] = {
+                    // Volumes ch 1..8 (CC 102..109)
+                    { 102, "vol_0" }, { 103, "vol_1" }, { 104, "vol_2" }, { 105, "vol_3" },
+                    { 106, "vol_4" }, { 107, "vol_5" }, { 108, "vol_6" }, { 109, "vol_7" },
+                    // Kick sculpture (CC 14..19)
+                    { 14, ParamId::KICK_TUNE },     { 15, ParamId::KICK_DECAY },
+                    { 16, ParamId::KICK_PUNCH },    { 17, ParamId::KICK_DRIVE },
+                    { 18, ParamId::KICK_PITCHENV }, { 19, ParamId::KICK_RUMBLE },
+                    // Dual 303 (CC 22..31)
+                    { 22, ParamId::BASS1_CUTOFF },  { 23, ParamId::BASS1_RESO },
+                    { 24, ParamId::BASS1_ENVMOD },  { 25, ParamId::BASS1_DECAY },
+                    { 26, ParamId::BASS1_ACCENT },  { 27, ParamId::BASS2_CUTOFF },
+                    { 28, ParamId::BASS2_RESO },    { 29, ParamId::BASS2_ENVMOD },
+                    { 30, ParamId::BASS2_DECAY },   { 31, ParamId::BASS2_ACCENT },
+                    // Master Sound System & DJ Isolator / Dub Throw (CC 40..51)
+                    { 40, ParamId::MASTER_DRIVE },  { 41, ParamId::COMP_AMOUNT },
+                    { 42, ParamId::DJ_FILTER },     { 43, ParamId::DELAY_MIX },
+                    { 44, ParamId::DELAY_FB },      { 45, ParamId::REVERB_MIX },
+                    { 46, ParamId::REVERB_SIZE },   { 47, ParamId::MASTER_VOL },
+                    { 48, ParamId::DUB_THROW },     { 49, ParamId::ISO_KILL_LOW },
+                    { 50, ParamId::ISO_KILL_MID },  { 51, ParamId::ISO_KILL_HIGH },
+                    // Dual Sampler A/B live bus (CC 56..58)
+                    { 56, ParamId::CHAOS_VOL },     { 57, ParamId::CHAOS_GRIT },
+                    { 58, ParamId::CHAOS_B_VOL }
                 };
                 addEntries(kEntries, std::size(kEntries));
                 break;

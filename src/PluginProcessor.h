@@ -71,8 +71,9 @@ public:
     QuickSlotBank                               quickSlots {};
     std::array<int, Sequencer::NUM_CHANNELS>    activeQuickSlot {};
 
-    // 1-click MIDI CC Learn manager
+    // 1-click MIDI CC Learn manager + lock-free incoming MIDI activity counter
     MidiLearnManager midiLearn;
+    std::atomic<uint32_t> midiInCount { 0 };
 
     // Per-channel 8x2 toggleable insert FX (header icon buttons before LFO)
     ChannelInsertFx  channelFx;

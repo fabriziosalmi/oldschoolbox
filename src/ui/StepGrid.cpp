@@ -1616,7 +1616,9 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
         if (apvtsRef.getRawParameterValue(ParamId::AUTO_ENABLE)->load() > 0.5f)
             pushBadge("AUTO", SpaceColours::themed(SpaceColours::neonPurple));
 
-        float rx = mainCard.getRight() - 8.0f;
+        const bool patLenInHdr = (coreScreen == CoreScreen::Seq || coreScreen == CoreScreen::Matrix
+                                  || coreScreen == CoreScreen::Mix || coreScreen == CoreScreen::Lfo);
+        float rx = patLenInHdr ? (mainCard.getRight() - 166.0f) : (mainCard.getRight() - 8.0f);
         const float by = mainCard.getY() + 7.0f;
         g.setFont(SpaceArt::monoFont(7.6f, true));
         for (int i = badgeCount - 1; i >= 0; --i)
@@ -1624,7 +1626,7 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
             const auto& b = badges[static_cast<size_t>(i)];
             const float bw = std::max(34.0f, static_cast<float>(std::strlen(b.txt)) * 5.6f + 10.0f);
             rx -= bw;
-            if (rx < mainCard.getX() + 92.0f) break;
+            if (rx < mainCard.getX() + 76.0f) break;
             const auto br = juce::Rectangle<float>(rx, by, bw, 16.0f);
             g.setColour(b.col.withAlpha(th.isLight ? 0.20f : 0.24f));
             g.fillRoundedRectangle(br, 3.0f);
@@ -1996,7 +1998,9 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
             static const char* kScrName[7]   = { "SEQ", "MATRIX", "MIX", "LFO", "SMPL", "XY", "SCOPE" };
             const int qntMode = sequencer.quantizeMode.load(std::memory_order_relaxed);
             const int step0   = std::max(0, sequencer.currentSteps[0].load(std::memory_order_relaxed));
-            const int beatsLeft = (qntMode == 1) ? 1 : (4 - ((step0 / 4) & 3));
+            const int beatsLeft = (qntMode == 1) ? 1
+                                : (qntMode == 3) ? (2 - ((step0 / 4) & 1))
+                                : (4 - ((step0 / 4) & 3));
             const juce::String inStr = " IN " + juce::String(beatsLeft) + (beatsLeft == 1 ? " BEAT" : " BEATS");
 
             const int qSc = sequencer.queuedScene.load(std::memory_order_relaxed);
@@ -3217,8 +3221,9 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
                 if (sequencer.isPlaying.load(std::memory_order_relaxed) && qnt > 0)
                 {
                     sequencer.queuedQuickSlot[idx(ch)].store(static_cast<int8_t>(slotIdx), std::memory_order_release);
+                    const char* qntLbl = (qnt == 1) ? "1/4" : (qnt == 3 ? "1/2B" : "1B");
                     MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  P" + juce::String(slotIdx + 1)
-                        + " QUEUED (" + (qnt == 1 ? "1/4" : "1B") + ")";
+                        + " QUEUED (" + qntLbl + ")";
                 }
                 else
                 {

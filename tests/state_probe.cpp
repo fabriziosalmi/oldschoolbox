@@ -1165,6 +1165,68 @@ int main(int argc, char** argv)
                             }
                             std::printf("PASS: Theme System (#30/#31/#32) + 3 Knob Styles + 5 Visual FX (per-instance XML + .osbtheme JSON + Negative FX + Safety Gate)\n");
                         }
+
+                        // 26. MidiCam DJ preset, Ch16 Gridlock CC 110..112, MidiLearn Ch16 isolation, 1/2B QNT & autoConnectMidiIn persistence
+                        {
+                            auto pM = std::make_unique<OldSchoolBoxProcessor>();
+                            pM->prepareToPlay(44100.0, 256);
+
+                            // Preset 11 (MidiCamDj) loads all 39 CC mappings cleanly
+                            MidiControllerPresets::apply(pM->midiLearn, MidiControllerPresets::PresetId::MidiCamDj);
+                            const auto ser = pM->midiLearn.serializeMappings();
+                            const int mappedCount = juce::StringArray::fromTokens(ser, ",", "").size();
+                            CHECK(mappedCount == 39);
+                            CHECK(pM->midiLearn.getMappedCc(ParamId::KICK_RUMBLE) == 19);
+                            CHECK(pM->midiLearn.getMappedCc(ParamId::DUB_THROW) == 48);
+                            CHECK(pM->midiLearn.getMappedCc(ParamId::ISO_KILL_LOW) == 49);
+                            CHECK(pM->midiLearn.getMappedCc(ParamId::CHAOS_B_VOL) == 58);
+
+                            // MidiLearn must ignore Ch 16 CC 110..112 (Gridlock control) while still learning Ch 1 CC 110
+                            pM->midiLearn.clearMapping(ParamId::KICK_TUNE);
+                            pM->midiLearn.toggleLearn(ParamId::KICK_TUNE);
+                            CHECK(pM->midiLearn.isLearning(ParamId::KICK_TUNE));
+                            {
+                                juce::MidiBuffer ch16Buf;
+                                ch16Buf.addEvent(juce::MidiMessage::controllerEvent(16, 110, 0x05), 0);
+                                ch16Buf.addEvent(juce::MidiMessage::controllerEvent(16, 111, 0x0A), 0);
+                                ch16Buf.addEvent(juce::MidiMessage::controllerEvent(16, 112, 3), 0);
+                                juce::AudioBuffer<float> audio(2, 256);
+                                audio.clear();
+                                pM->processBlock(audio, ch16Buf);
+                            }
+                            CHECK(pM->midiLearn.isLearning(ParamId::KICK_TUNE)); // still armed, not hijacked by Ch 16
+                            CHECK(pM->sequencer.quantizeMode.load() == 3);       // CC 112 = 3 (1/2B)
+                            // Stopped transport applies CC 110 (0x05) + CC 111 (0x0A -> 0xA0) immediately = 0xA5
+                            CHECK(pM->sequencer.mute[0].load());
+                            CHECK(!pM->sequencer.mute[1].load());
+                            CHECK(pM->sequencer.mute[2].load());
+                            CHECK(!pM->sequencer.mute[3].load());
+                            CHECK(!pM->sequencer.mute[4].load());
+                            CHECK(pM->sequencer.mute[5].load());
+                            CHECK(!pM->sequencer.mute[6].load());
+                            CHECK(pM->sequencer.mute[7].load());
+                            CHECK(pM->midiInCount.load() >= 1u);
+
+                            // XML round-trip must preserve quantizeMode == 3 (1/2B)
+                            juce::MemoryBlock qBlob;
+                            pM->getStateInformation(qBlob);
+                            auto pM2 = std::make_unique<OldSchoolBoxProcessor>();
+                            pM2->prepareToPlay(44100.0, 256);
+                            pM2->setStateInformation(qBlob.getData(), static_cast<int>(qBlob.getSize()));
+                            CHECK(pM2->sequencer.quantizeMode.load() == 3);
+
+                            // UserPrefs autoConnectMidiIn round-trip
+                            const auto tmpPrefs2 = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                                       .getChildFile("osb_autoconnect_prefs.settings");
+                            tmpPrefs2.deleteFile();
+                            UserPrefs::save({ 0, 0, 1.0, 0, false, false }, tmpPrefs2, 18);
+                            CHECK(!UserPrefs::load(tmpPrefs2, 18).autoConnectMidiIn);
+                            UserPrefs::save({ 0, 0, 1.0, 0, false, true }, tmpPrefs2, 18);
+                            CHECK(UserPrefs::load(tmpPrefs2, 18).autoConnectMidiIn);
+                            tmpPrefs2.deleteFile();
+
+                            std::printf("PASS: MidiCam DJ (39 CC), Ch16 Gridlock CC 110..112, MidiLearn isolation, 1/2B QNT & UserPrefs round-trip\n");
+                        }
                     }
                 }
             }

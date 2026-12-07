@@ -11,6 +11,14 @@
 #include "core/UserPrefs.h"
 #include "ui/SpaceArt.h"
 
+#if defined(JucePlugin_Build_Standalone) && JucePlugin_Build_Standalone \
+    && defined(__has_include) && __has_include(<juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>)
+ #define OSB_HAS_STANDALONE_HOLDER 1
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#else
+ #define OSB_HAS_STANDALONE_HOLDER 0
+#endif
+
 namespace
 {
 class HelpCheatsheet : public juce::Component
@@ -27,7 +35,7 @@ public:
                    juce::Justification::centredLeft);
 
         static const char* rows[][2] = {
-            { "Tap Top CRT / Tabs",       "Cycle SEQ / MATRIX / MIX / CHAOS / SCOPE" },
+            { "Tap Top CRT / Tabs",       "Cycle SEQ / MATRIX / MIX / LFO / SMPL / XY / SCOPE" },
             { "SEQ Bars (Click / Drag)",  "Toggle step & draw Velocity / Nudge / Prob%" },
             { "Channel VOL Fader",        "Direct channel level (Double-click: reset)" },
             { "Strip Header (L / R)",     "Select & Audition / Euclidean generator" },
@@ -36,7 +44,7 @@ public:
             { "Knobs (Shift / Wheel)",    "Surgical fine precision / micro-adjust" },
             { "Knobs (Right-click)",      "1-Click MIDI Learn (Shift+R: clear CC)" },
             { "Scene A-D (Shift / Alt)",  "Save scene+params / Snap-Back REVERT" },
-            { "QNT:1B / 1/4 / OFF",       "Quantize Scene switches & Mutes" },
+            { "QNT:1B / 1/2B / 1/4 / OFF","Quantize Scene switches & Mutes" },
             { "QWERTY 1-8 / Space / F",   "Quantized Mute 1-8 / Play / Fill" },
             { "QWERTY Q-R / C / K / V",   "Scenes A-D / Chaos / Kill Sub / Revert" },
             { "QWERTY T (Standalone)",    "Tap Tempo (4-tap rolling average)" },
@@ -611,15 +619,18 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     addAndMakeVisible(revertButton);
 
     auto updateQntLabel = [this] {
-        static const char* kQnt[3] = { "OFF", "1/4", "1B" };
-        const int m = std::clamp(processorRef.sequencer.quantizeMode.load(std::memory_order_relaxed), 0, 2);
+        static const char* kQnt[4] = { "OFF", "1/4", "1B", "1/2B" };
+        const int m = std::clamp(processorRef.sequencer.quantizeMode.load(std::memory_order_relaxed), 0, 3);
         qntButton.setButtonText(kQnt[m]);
+        lastDisplayedQntMode = m;
     };
-    qntButton.setTooltip("Live Quantize for Scenes, Mutes & Quick-Slots: 1B / 1/4 / OFF | Right-Click: Mute Groups");
+    qntButton.setTooltip("Live Quantize for Scenes, Mutes & Quick-Slots: 1B / 1/2B / 1/4 / OFF | Right-Click: Mute Groups");
     qntButton.addMouseListener(this, false);
     qntButton.onClick = [this, updateQntLabel] {
-        const int cur = processorRef.sequencer.quantizeMode.load(std::memory_order_relaxed);
-        processorRef.sequencer.quantizeMode.store((cur + 1) % 3, std::memory_order_release);
+        // Musical cycle order preserving legacy enum values: OFF(0) -> 1/4(1) -> 1/2B(3) -> 1B(2) -> OFF(0)
+        static constexpr int kNextQnt[4] = { 1, 3, 0, 2 };
+        const int cur = std::clamp(processorRef.sequencer.quantizeMode.load(std::memory_order_relaxed), 0, 3);
+        processorRef.sequencer.quantizeMode.store(kNextQnt[cur], std::memory_order_release);
         updateQntLabel();
     };
     updateQntLabel();
@@ -670,11 +681,45 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     settingsButton.setComponentID("sysBtn");
     settingsButton.setButtonText("");
-    settingsButton.setTooltip("System & View: MIDI Out, 10 CC Presets, 18 Themes + Custom .osbtheme, 3 Knob Styles, 5 Visual FX");
+    settingsButton.setTooltip("System & View: MIDI In/Out, 11 CC Presets, 18 Themes + Custom .osbtheme, 3 Knob Styles, 5 Visual FX");
     settingsButton.onClick = [this] {
         juce::PopupMenu menu;
         const bool midiOn = processorRef.apvts.getRawParameterValue(ParamId::MIDI_OUT)->load() > 0.5f;
         menu.addSectionHeader("MIDI & HARDWARE");
+
+        juce::Array<juce::MidiDeviceInfo> midiInDevices;
+       #if OSB_HAS_STANDALONE_HOLDER
+        if (auto* holder = juce::StandalonePluginHolder::getInstance())
+        {
+            midiInDevices = juce::MidiInput::getAvailableDevices();
+            juce::PopupMenu midiInMenu;
+            int activeInCount = 0;
+            if (midiInDevices.isEmpty())
+            {
+                midiInMenu.addItem(697, "(No MIDI Input Devices Found)", false, false);
+            }
+            else
+            {
+                const int nDevs = std::min(midiInDevices.size(), 90);
+                for (int i = 0; i < nDevs; ++i)
+                {
+                    const auto& dev = midiInDevices[i];
+                    const bool enabled = holder->deviceManager.isMidiInputDeviceEnabled(dev.identifier);
+                    if (enabled) ++activeInCount;
+                    midiInMenu.addItem(600 + i, dev.name, true, enabled);
+                }
+            }
+            midiInMenu.addSeparator();
+            midiInMenu.addItem(698, "Auto-Connect New MIDI Inputs", true, autoConnectMidiIn);
+            midiInMenu.addItem(699, "Audio / MIDI Settings...");
+            menu.addSubMenu("MIDI Input Devices (" + juce::String(activeInCount) + " active)", midiInMenu);
+        }
+        else
+       #endif
+        {
+            menu.addItem(699, "MIDI In: Routed from DAW Host", false, false);
+        }
+
         menu.addItem(1, "MIDI Out (Sequence External Gear)", true, midiOn);
 
         juce::PopupMenu ccMenu;
@@ -682,7 +727,9 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
             ccMenu.addItem(100 + id, MidiControllerPresets::presetName(id));
         ccMenu.addSeparator();
         ccMenu.addItem(199, "Clear All MIDI CC Mappings");
-        menu.addSubMenu("MIDI Controller CC Presets", ccMenu);
+        const auto curMaps = processorRef.midiLearn.serializeMappings();
+        const int mapCount = curMaps.isEmpty() ? 0 : (juce::StringArray::fromTokens(curMaps, ",", "").size());
+        menu.addSubMenu("MIDI Controller CC Presets (" + juce::String(mapCount) + " mapped)", ccMenu);
 
         menu.addSeparator();
         menu.addSectionHeader("APPEARANCE");
@@ -734,9 +781,36 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         menu.addSubMenu("Visual FX (" + juce::String(SpaceColours::vizModeName(curViz)) + ")", vizMenu);
 
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&settingsButton),
-            [this, userThemeFiles](int r)
+            [this, userThemeFiles, midiInDevices](int r)
             {
                 if (r == 0) return;
+               #if OSB_HAS_STANDALONE_HOLDER
+                if (r >= 600 && r < 600 + midiInDevices.size())
+                {
+                    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+                    {
+                        const auto& dev = midiInDevices[r - 600];
+                        const bool enabled = holder->deviceManager.isMidiInputDeviceEnabled(dev.identifier);
+                        holder->deviceManager.setMidiInputDeviceEnabled(dev.identifier, !enabled);
+                        holder->saveAudioDeviceState();
+                    }
+                    return;
+                }
+                if (r == 698)
+                {
+                    autoConnectMidiIn = !autoConnectMidiIn;
+                    UserPrefs::saveAutoConnectMidiIn(autoConnectMidiIn);
+                    knownMidiInputs = juce::MidiInput::getAvailableDevices();
+                    midiPollTick = 0;
+                    return;
+                }
+                if (r == 699)
+                {
+                    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+                        holder->showAudioSettingsDialog();
+                    return;
+                }
+               #endif
                 if (r == 1)
                 {
                     if (auto* mp = processorRef.apvts.getParameter(ParamId::MIDI_OUT))
@@ -1069,6 +1143,33 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     syncAllGhosts();
 
     bootStartMs = juce::Time::getMillisecondCounterHiRes();
+    autoConnectMidiIn = UserPrefs::load().autoConnectMidiIn;
+   #if OSB_HAS_STANDALONE_HOLDER
+    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+    {
+        // Seed known inputs so startup never overwrites manually disabled ports.
+        knownMidiInputs = juce::MidiInput::getAvailableDevices();
+        if (autoConnectMidiIn)
+        {
+            for (const auto& d : knownMidiInputs)
+            {
+                const bool isMidiCam = d.name.containsIgnoreCase("OldSchoolBox Webcam")
+                                    || d.name.containsIgnoreCase("MidiCam");
+                if (isMidiCam)
+                {
+                    holder->deviceManager.setMidiInputDeviceEnabled(d.identifier, true);
+                    if (processorRef.midiLearn.serializeMappings().isEmpty())
+                    {
+                        MidiControllerPresets::apply(processorRef.midiLearn,
+                            MidiControllerPresets::PresetId::MidiCamDj);
+                        MusicalUnits::hud().text = "MIDICAM DJ PRESET LOADED (39 CC)";
+                        MusicalUnits::hud().activeParamId.clear();
+                    }
+                }
+            }
+        }
+    }
+   #endif
     updateMasterFaceVisibility();
     syncInstanceThemeFromProcessor(true);
     setSize(baseWidth(), baseHeight());
@@ -1086,7 +1187,8 @@ OldSchoolBoxView::~OldSchoolBoxView()
 
 juce::Rectangle<int> OldSchoolBoxView::patLenBoxRect() const
 {
-    return { StepGrid::CORE_X + 104, TITLE_H + 557, 184, 20 };
+    // Right-aligned inside the 3U CORE HUD header (y = TITLE_H + 148..178)
+    return { StepGrid::CORE_X + StepGrid::CORE_W - 158, TITLE_H + 154, 112, 18 };
 }
 
 void OldSchoolBoxView::toggleProHud(bool open)
@@ -1280,7 +1382,64 @@ void OldSchoolBoxView::timerCallback()
 
     if (stepGrid.getCoreScreen() == StepGrid::CoreScreen::Sampler)
         updateChaosBankLabel();
+    {
+        const int curQnt = std::clamp(processorRef.sequencer.quantizeMode.load(std::memory_order_relaxed), 0, 3);
+        if (curQnt != lastDisplayedQntMode)
+        {
+            static const char* kQnt[4] = { "OFF", "1/4", "1B", "1/2B" };
+            qntButton.setButtonText(kQnt[curQnt]);
+            lastDisplayedQntMode = curQnt;
+        }
+    }
     processorRef.midiLearn.flushToParameters();
+    {
+        const uint32_t curMidi = processorRef.midiInCount.load(std::memory_order_relaxed);
+        if (curMidi != lastMidiInCount)
+        {
+            lastMidiInCount = curMidi;
+            midiInFlashTicks = 6;
+        }
+        else if (midiInFlashTicks > 0)
+        {
+            --midiInFlashTicks;
+        }
+        const bool midiInActive = midiInFlashTicks > 0;
+        if (static_cast<bool>(settingsButton.getProperties()["midiInActive"]) != midiInActive)
+        {
+            settingsButton.getProperties().set("midiInActive", midiInActive);
+            settingsButton.repaint();
+        }
+    }
+   #if OSB_HAS_STANDALONE_HOLDER
+    if (autoConnectMidiIn && ++midiPollTick >= 30)
+    {
+        midiPollTick = 0;
+        if (auto* holder = juce::StandalonePluginHolder::getInstance())
+        {
+            const auto devs = juce::MidiInput::getAvailableDevices();
+            if (devs != knownMidiInputs)
+            {
+                for (const auto& d : devs)
+                {
+                    if (!knownMidiInputs.contains(d))
+                    {
+                        holder->deviceManager.setMidiInputDeviceEnabled(d.identifier, true);
+                        const bool isMidiCam = d.name.containsIgnoreCase("OldSchoolBox Webcam")
+                                            || d.name.containsIgnoreCase("MidiCam");
+                        if (isMidiCam && processorRef.midiLearn.serializeMappings().isEmpty())
+                        {
+                            MidiControllerPresets::apply(processorRef.midiLearn,
+                                MidiControllerPresets::PresetId::MidiCamDj);
+                            MusicalUnits::hud().text = "MIDICAM DJ PRESET LOADED (39 CC)";
+                            MusicalUnits::hud().activeParamId.clear();
+                        }
+                    }
+                }
+                knownMidiInputs = devs;
+            }
+        }
+    }
+   #endif
     const int pendingParamScene = processorRef.sequencer.pendingParamSceneApply.exchange(-1, std::memory_order_acq_rel);
     if (pendingParamScene >= 0 && pendingParamScene < Scenes::COUNT)
     {
@@ -2171,42 +2330,40 @@ void OldSchoolBoxView::paintOverChildren(juce::Graphics& g)
         return;
 
     const auto scr = stepGrid.getCoreScreen();
-    if (scr == StepGrid::CoreScreen::Sampler || scr == StepGrid::CoreScreen::ChaosXy || scr == StepGrid::CoreScreen::Scope)
-        return;
-
-    // Draw compact PATTERN LENGTH strip centered below the Center Core HUD (y = TITLE_H + 558..584)
-    const auto& th = SpaceColours::theme();
-    const int selCh  = stepGrid.getSelectedChannel();
-    const int curLen = processorRef.sequencer.getPatternLength(selCh);
-    const auto pBox  = patLenBoxRect();
-
-    g.setFont(SpaceArt::silkFont(8.0f, true));
-    g.setColour(SpaceColours::txtMid());
-    g.drawText("PAT LEN", StepGrid::CORE_X + 12, pBox.getY(), 86, pBox.getHeight(), juce::Justification::centredRight);
-
-    const int segW = pBox.getWidth() / 4;
-    static const char* kBarLbl[4] = { "1B", "2B", "3B", "4B" };
-    for (int i = 0; i < 4; ++i)
+    const bool showPatLen = (scr == StepGrid::CoreScreen::Seq || scr == StepGrid::CoreScreen::Matrix
+                             || scr == StepGrid::CoreScreen::Mix || scr == StepGrid::CoreScreen::Lfo);
+    if (showPatLen)
     {
-        const auto r = juce::Rectangle<float>(static_cast<float>(pBox.getX() + i * segW + 2),
-                                              static_cast<float>(pBox.getY()),
-                                              static_cast<float>(segW - 4),
-                                              static_cast<float>(pBox.getHeight()));
-        const bool active = (curLen == (i + 1) * 16);
-        const auto col = SpaceColours::themed(SpaceColours::neonGreen);
-        g.setColour(active ? col.withAlpha(0.24f) : SpaceColours::keyOffBg());
-        g.fillRoundedRectangle(r, 3.0f);
-        g.setColour(active ? col : th.sectionLine);
-        g.drawRoundedRectangle(r, 3.0f, active ? 1.3f : 0.8f);
-        g.setFont(SpaceArt::monoFont(9.0f, true));
-        g.setColour(active ? (th.isLight ? col.darker(0.20f) : col) : SpaceColours::txtMid());
-        g.drawText(kBarLbl[i], r.toNearestInt(), juce::Justification::centred);
-    }
+        // Compact PATTERN LENGTH pills [1B|2B|3B|4B] + step readout inside the 3U CORE HUD header
+        const auto& th = SpaceColours::theme();
+        const int selCh  = stepGrid.getSelectedChannel();
+        const int curLen = processorRef.sequencer.getPatternLength(selCh);
+        const auto pBox  = patLenBoxRect();
 
-    g.setFont(SpaceArt::monoFont(8.0f, false));
-    g.setColour(SpaceColours::txtDim());
-    g.drawText("CH" + juce::String(selCh + 1) + ": " + juce::String(curLen) + "S",
-               pBox.getRight() + 8, pBox.getY(), 110, pBox.getHeight(), juce::Justification::centredLeft);
+        const int segW = pBox.getWidth() / 4;
+        static const char* kBarLbl[4] = { "1B", "2B", "3B", "4B" };
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto r = juce::Rectangle<float>(static_cast<float>(pBox.getX() + i * segW + 1),
+                                                  static_cast<float>(pBox.getY()),
+                                                  static_cast<float>(segW - 2),
+                                                  static_cast<float>(pBox.getHeight()));
+            const bool active = (curLen == (i + 1) * 16);
+            const auto col = SpaceColours::themed(SpaceColours::neonGreen);
+            g.setColour(active ? col.withAlpha(0.24f) : SpaceColours::keyOffBg());
+            g.fillRoundedRectangle(r, 3.0f);
+            g.setColour(active ? col : th.sectionLine);
+            g.drawRoundedRectangle(r, 3.0f, active ? 1.2f : 0.75f);
+            g.setFont(SpaceArt::monoFont(8.4f, true));
+            g.setColour(active ? (th.isLight ? col.darker(0.20f) : col) : SpaceColours::txtMid());
+            g.drawText(kBarLbl[i], r.toNearestInt(), juce::Justification::centred);
+        }
+
+        g.setFont(SpaceArt::monoFont(8.0f, true));
+        g.setColour(SpaceColours::txtMid());
+        g.drawText(juce::String(curLen) + "S",
+                   pBox.getRight() + 4, pBox.getY(), 36, pBox.getHeight(), juce::Justification::centredLeft);
+    }
 
     // ── Full-Console Visual FX Post-Overlays (Modes 3..4, 100% UI thread) ──
     const int vizM = SpaceColours::vizMode();

@@ -145,6 +145,7 @@ int main(int argc, char** argv)
 
     juce::AudioBuffer<float> buf(2, block);
     juce::MidiBuffer midi;
+    midi.ensureSize(2048);
     std::vector<double> us;
     us.reserve(static_cast<size_t>(blocks));
     uint64_t hash = 1469598103934665603ull;
