@@ -86,7 +86,7 @@ All'apertura OldSchoolBox parte a **160 BPM con il Kick in Solo**, pronto per il
 
 - **Barra Superiore Studio Minimal:** `OLDSCHOOLBOX` + badge versione cliccabile, `PRESET` (12 Factory Preset + Preset Utente `.osb`), Undo/Redo (`[↺ ↻]`), barra Telemetria / Hover centrata (`48.0 kHz` / descrizione live del controllo), `EXPORT>` unificato (trascina per loop WAV 4 battute, click per menu WAV / MIDI / Tutti gli Stem), `AUTO` auto-collassante (`MUT`/`DRF` visibili solo quando attivo), Ingranaggio (`[⚙]` con 18 Temi + `.osbtheme`, 3 Stili Knob, 5 Visual FX, Zoom `65%..200%`, 11 Preset MIDI CC, MIDI In/Out, `PRO HUD`) e Guida (`?`).
 - **8 Channel Strip (4 Sinistra + 4 Destra):** A sinistra `KICK`, `SNARE`, `HATS`, `TOM`; a destra `PERC 1`, `PERC 2`, `BASS`, `ACID`. Ogni strip integra fader Volume verticale, meter ottico Peak-Hold, `M` (Mute), `S` (Solo), 2 pulsanti icona Insert FX in header (`FX1` / `FX2`) prima di `LFO`, `FLIP` (Faccia A synth / Faccia B Pan e parametri secondari), 4 slot Quick-Jam (`1 | 2 | 3 | 4`) e 4 potenziometri principali.
-- **Core Centrale (Status 1U + Schermo 3U):** Trasporto (`PLAY/STOP`, BPM, `QNT: 1B / 1/4 / OFF`, Scene `A / B / C / D`, `REVERT`, `FILL`) e schermate `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL` (Sampler A/B con Pad Sequencer 4x16), `CHAOS` (pad X-Y) e `SCOPE`.
+- **Core Centrale (Status 1U + Schermo 3U):** Trasporto (`PLAY/STOP`, BPM, `QNT: 1B / 1/2B / 1/4 / OFF`, Scene `A / B / C / D`, `REVERT`, `FILL`), `PAT LEN` in header (`1B..4B` + step) e schermate `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL` (Sampler A/B con Pad Sequencer 4x16), `CHAOS` (pad X-Y) e `SCOPE`.
 - **Barra Inferiore (3 Bay Simmetriche 416 px):** `SAMPLER A` (sinistra), `MASTER` FX + fader `OUT` + meter GR/L/R (centro), `SAMPLER B` (destra).
 - **PRO HUD Overlay (`Tab` / Menu Ingranaggio):** Cockpit ridimensionabile a 3 tab (`SEQ PRO` 64 step, `SAMPLER PRO` waveform estesa e gate euclideo, `CHAOS X-Y`).
 
@@ -102,7 +102,7 @@ All'apertura OldSchoolBox parte a **160 BPM con il Kick in Solo**, pronto per il
 | `Click Destro` su knob | MIDI CC Learn in 1 click (`Shift + Click Destro` rimuove il binding) |
 | `Shift + Click` su `M` | Mute istantaneo (ignora il confine `QNT`) |
 | `Click Destro` su Header Strip | Apre il generatore di ritmi Euclidei per il canale |
-| Click Ingranaggio (`[⚙]`) | Apre Temi (18), Visual FX (6), Zoom, Preset MIDI CC (10), MIDI Out, Pro HUD |
+| Click Ingranaggio (`[⚙]`) | Apre Temi (18), Visual FX (6), Zoom, Preset MIDI CC (11), MIDI Out, Pro HUD |
 
 ## 3.3 Temi Hardware (18 Skin + `.osbtheme` Custom), 3 Stili Knob ed Effetti Visivi (5 Modalita)
 
@@ -236,7 +236,7 @@ Vincola i randomizzatori `RND` e `ACID` dei bassi a intervalli underground (semi
 
 In modalita Standalone, apri l'Ingranaggio (`[⚙]`) sotto **MIDI & HARDWARE**:
 - **MIDI Input Devices (`N active`):** elenca tutte le porte MIDI IN disponibili con spunta live; cliccando una porta la attivi/disattivi immediatamente salvando la configurazione.
-- **Auto-Connect New MIDI Inputs:** attivo di default in Standalone. Controlla ogni 500 ms cosi controller hot-plug o porte virtuali riavviate (come `OldSchoolBox Webcam`) si riagganciano automaticamente. Quando si collega una porta `Webcam` e non ci sono mappature CC attive, OldSchoolBox carica automaticamente il preset `MidiCam DJ`.
+- **Auto-Connect New MIDI Inputs:** persistito in `OldSchoolBox.settings` (attivo di default). Controlla ogni 500 ms cosi controller hot-plug o porte virtuali riavviate si collegano automaticamente senza sovrascrivere le porte disattivate manualmente. Quando si collega una porta `OldSchoolBox Webcam` / `MidiCam` e non ci sono mappature CC attive, OldSchoolBox carica il preset `MidiCam DJ` e lo notifica sull'HUD.
 - **Audio / MIDI Settings...:** apre il pannello nativo JUCE per dispositivi audio e MIDI.
 - **LED Attivita MIDI IN:** un contatore atomico lock-free (`midiInCount`) in `processBlock` accende un indicatore LED verde sull'icona `[⚙]` alla ricezione di messaggi MIDI.
 
@@ -413,30 +413,28 @@ Apri l'Ingranaggio (`[⚙]`) nella barra superiore e scegli **MIDI Controller CC
 
 ### MidiCam DJ (Webcam Air Controller)
 
-Superset di `Standard / Generic 16-Knob` con mappature dirette per `kick_rumble`, `dub_throw`, kill Isolatore DJ 3 bande e volumi Dual Sampler A/B.
-
 | CC | ID Parametro | CC | ID Parametro |
 |----|--------------|----|--------------|
-| CC 102 | `vol_0` | CC 26 | `bass1_accent` |
-| CC 103 | `vol_1` | CC 27 | `bass2_cutoff` |
-| CC 104 | `vol_2` | CC 28 | `bass2_reso` |
-| CC 105 | `vol_3` | CC 29 | `bass2_envmod` |
-| CC 106 | `vol_4` | CC 30 | `bass2_decay` |
-| CC 107 | `vol_5` | CC 31 | `bass2_accent` |
-| CC 108 | `vol_6` | CC 40 | `master_drive` |
-| CC 109 | `vol_7` | CC 41 | `comp_amount` |
-| CC 14 | `kick_tune` | CC 42 | `dj_filter` |
-| CC 15 | `kick_decay` | CC 43 | `delay_mix` |
-| CC 16 | `kick_punch` | CC 44 | `delay_fb` |
-| CC 17 | `kick_drive` | CC 45 | `reverb_mix` |
-| CC 18 | `kick_pitchenv` | CC 46 | `reverb_size` |
-| CC 19 | `kick_rumble` | CC 47 | `master_vol` |
-| CC 22 | `bass1_cutoff` | CC 48 | `dub_throw` |
-| CC 23 | `bass1_reso` | CC 49 | `iso_kill_low` |
-| CC 24 | `bass1_envmod` | CC 50 | `iso_kill_mid` |
-| CC 25 | `bass1_decay` | CC 51 | `iso_kill_high` |
-| CC 56 | `chaos_vol` | CC 57 | `chaos_grit` |
-| CC 58 | `chaos_b_vol` | | |
+| CC 102 | `vol_0` | CC 28 | `bass2_reso` |
+| CC 103 | `vol_1` | CC 29 | `bass2_envmod` |
+| CC 104 | `vol_2` | CC 30 | `bass2_decay` |
+| CC 105 | `vol_3` | CC 31 | `bass2_accent` |
+| CC 106 | `vol_4` | CC 40 | `master_drive` |
+| CC 107 | `vol_5` | CC 41 | `comp_amount` |
+| CC 108 | `vol_6` | CC 42 | `dj_filter` |
+| CC 109 | `vol_7` | CC 43 | `delay_mix` |
+| CC 14 | `kick_tune` | CC 44 | `delay_fb` |
+| CC 15 | `kick_decay` | CC 45 | `reverb_mix` |
+| CC 16 | `kick_punch` | CC 46 | `reverb_size` |
+| CC 17 | `kick_drive` | CC 47 | `master_vol` |
+| CC 18 | `kick_pitchenv` | CC 48 | `dub_throw` |
+| CC 19 | `kick_rumble` | CC 49 | `iso_kill_low` |
+| CC 22 | `bass1_cutoff` | CC 50 | `iso_kill_mid` |
+| CC 23 | `bass1_reso` | CC 51 | `iso_kill_high` |
+| CC 24 | `bass1_envmod` | CC 56 | `chaos_vol` |
+| CC 25 | `bass1_decay` | CC 57 | `chaos_grit` |
+| CC 26 | `bass1_accent` | CC 58 | `chaos_b_vol` |
+| CC 27 | `bass2_cutoff` | | |
 
 
 ---

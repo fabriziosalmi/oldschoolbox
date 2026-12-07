@@ -207,3 +207,8 @@ target_link_libraries(perf_bench PRIVATE
     juce::juce_dsp
 )
 add_dependencies(perf_bench OldSchoolBox)
+
+if(APPLE)
+    add_library(malloc_count SHARED tests/tools/malloc_count.c)
+    set_target_properties(malloc_count PROPERTIES C_STANDARD 11)
+endif()

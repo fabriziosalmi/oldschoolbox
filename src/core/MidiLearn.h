@@ -96,6 +96,9 @@ struct MidiLearnManager
 
             const int cc = msg.getControllerNumber();
             if (cc < 0 || cc >= MAX_CC) continue;
+            // Reserve Ch 16 CC 110..112 for MidiRouter Gridlock quantized control so
+            // they are never hijacked by MIDI Learn or collide with Ch 1..15 CC maps.
+            if (msg.getChannel() == 16 && cc >= 110 && cc <= 112) continue;
             const float norm = static_cast<float>(msg.getControllerValue()) / 127.0f;
 
             const int learnIdx = learningParamIdx.load(std::memory_order_acquire);

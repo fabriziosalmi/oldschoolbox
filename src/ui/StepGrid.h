@@ -68,7 +68,14 @@ public:
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
-    bool hitTest(int x, int y) override { return !(x >= CORE_X && x < CORE_X + CORE_W && y >= 550); }
+    bool hitTest(int x, int y) override
+    {
+        const bool showPatLen = (coreScreen == CoreScreen::Seq || coreScreen == CoreScreen::Matrix
+                                 || coreScreen == CoreScreen::Mix || coreScreen == CoreScreen::Lfo);
+        if (showPatLen && x >= CORE_X + CORE_W - 162 && x < CORE_X + CORE_W && y >= 148 && y < 178)
+            return false;
+        return true;
+    }
     void timerCallback() override;
 
     static constexpr int NUM_CH        = Sequencer::NUM_CHANNELS;
@@ -87,7 +94,7 @@ public:
     static int preferredHeight() { return TOTAL_H; }
 
     // Exposed so OldSchoolBoxView can overlay Chaos controls inside the CHAOS screen cleanly
-    juce::Rectangle<int> mainScreenRect() const { return { CORE_X + 10, 260, CORE_W - 20, 294 }; }
+    juce::Rectangle<int> mainScreenRect() const { return { CORE_X + 10, 260, CORE_W - 20, 314 }; }
     void setInstanceContext(const SpaceColours::InstanceContext* ctx) noexcept { uiCtx = ctx; }
     void refreshThemeColors();
 

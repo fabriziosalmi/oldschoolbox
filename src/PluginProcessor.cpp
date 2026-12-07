@@ -1287,7 +1287,7 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
             std::clamp(static_cast<int>(seq.getProperty("acidScale", 0)), 0, static_cast<int>(Sequencer::AcidScale::Count) - 1),
             std::memory_order_relaxed);
         sequencer.quantizeMode.store(
-            std::clamp(static_cast<int>(seq.getProperty("qntMode", 2)), 0, 2),
+            std::clamp(static_cast<int>(seq.getProperty("qntMode", 2)), 0, 3),
             std::memory_order_relaxed);
         if (seq.hasProperty("bpm"))
         {

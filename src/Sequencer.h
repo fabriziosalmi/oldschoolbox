@@ -429,7 +429,7 @@ struct Sequencer
     std::atomic<int>     activeScene  { 0 };
     std::atomic<int>     queuedScene  { -1 };   // -1 = no pending switch
     std::atomic<int64_t> fillStartBar { -1 };   // bar at which FILL begins (-1 = no fill)
-    // Live DJ quantization: 0 = OFF (immediate), 1 = 1/4 beat, 2 = 1B (bar boundary)
+    // Live DJ quantization: 0 = OFF (immediate), 1 = 1/4 beat, 2 = 1B (bar boundary), 3 = 1/2B (half-bar)
     std::atomic<int>     quantizeMode { 2 };
     // Bitmask of channels with a pending quantized MUTE toggle
     std::atomic<uint8_t> queuedMuteMask { 0 };

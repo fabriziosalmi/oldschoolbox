@@ -43,7 +43,7 @@ jobs:
 
       - name: Build probes and plugin
         if: steps.filter.outputs.run_build == 'true'
-        run: cmake --build build -j4 --target state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe ref303_probe perf_bench OldSchoolBox_VST3 OldSchoolBox_AU OldSchoolBox_Standalone
+        run: cmake --build build -j4 --target state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe ref303_probe perf_bench malloc_count OldSchoolBox_VST3 OldSchoolBox_AU OldSchoolBox_Standalone
 
       - name: Run verification probes & RT perf gate
         if: steps.filter.outputs.run_build == 'true'
@@ -57,9 +57,10 @@ jobs:
           ./build/aa_probe
           ./build/master_output_probe
           ./build/ref303_probe
-          PERF_OUT=$(./build/perf_bench 2 512 44100 0)
+          PERF_OUT=$(DYLD_INSERT_LIBRARIES=build/libmalloc_count.dylib ./build/perf_bench 2 512 44100 0)
           echo "$PERF_OUT"
           echo "$PERF_OUT" | grep -q "allocations inside processBlock: 0"
+          echo "$PERF_OUT" | grep -q "malloc/calloc/realloc inside processBlock: 0"
 
       - name: Verify procedural manuals are in sync
         run: |

@@ -14,6 +14,7 @@ namespace UserPrefs
         double zoom                  = 0.0;   // 0.0 = auto-fit primary display
         int    knobStyle             = 0;     // 0=Classic, 1=Metallic Dot, 2=Vintage Fluted
         bool   vizDisclaimerAccepted = false;
+        bool   autoConnectMidiIn     = true;
     };
 
     inline juce::PropertiesFile::Options makeOptions()
@@ -57,6 +58,7 @@ namespace UserPrefs
         d.vizMode               = std::clamp(props.getIntValue("vizMode",   d.vizMode),   0, 4);
         d.knobStyle             = std::clamp(props.getIntValue("knobStyle", d.knobStyle), 0, 2);
         d.vizDisclaimerAccepted = props.getBoolValue("vizDisclaimerAccepted", false);
+        d.autoConnectMidiIn     = props.getBoolValue("autoConnectMidiIn", true);
         if (!d.vizDisclaimerAccepted)
             d.vizMode = 0;
         const double z = props.getDoubleValue("zoom", 0.0);
@@ -71,6 +73,7 @@ namespace UserPrefs
         props.setValue("vizMode",               std::clamp(d.vizMode,   0, 4));
         props.setValue("knobStyle",             std::clamp(d.knobStyle, 0, 2));
         props.setValue("vizDisclaimerAccepted", d.vizDisclaimerAccepted);
+        props.setValue("autoConnectMidiIn",     d.autoConnectMidiIn);
         if (d.zoom >= 0.65 && d.zoom <= 2.00)
             props.setValue("zoom", d.zoom);
         props.saveIfNeeded();
@@ -110,6 +113,13 @@ namespace UserPrefs
         if (zoom < 0.65 || zoom > 2.00) return;
         auto d = load();
         d.zoom = zoom;
+        save(d);
+    }
+
+    inline void saveAutoConnectMidiIn(bool enabled)
+    {
+        auto d = load();
+        d.autoConnectMidiIn = enabled;
         save(d);
     }
 } // namespace UserPrefs
