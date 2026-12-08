@@ -2,6 +2,11 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **macOS Release Packaging Retries the DMG:** `hdiutil create` fails now and then on GitHub macOS runners with "Resource busy" (it stopped the first v0.9.6 release run). The release job retries it up to 5 times with a pause of 10 to 40 s and verifies the image only after a successful create.
+
 ## [0.9.6] - 2026-12-08
 
 ### Added
