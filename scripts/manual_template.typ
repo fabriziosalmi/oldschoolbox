@@ -11,6 +11,9 @@
 #let horizontalrule = line(length: 100%, stroke: 0.45pt + rule_col)
 // pandoc 3.2+ writes a thematic break as #divider(), older pandoc as #horizontalrule
 #let divider() = horizontalrule
+// pandoc 3.2+ writes a block quote as #quote(block: true)[...], older pandoc (3.1.3 in the
+// ubuntu-24.04 archive) as #blockquote[...]: both render the same quote block
+#let blockquote(body) = quote(block: true, body)
 
 #let doc_title = [$title$]
 #let doc_subtitle = [$subtitle$]
