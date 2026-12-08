@@ -9,6 +9,8 @@
 #let zebra = rgb("#f4f5f7")
 #let code_bg = rgb("#f1f3f5")
 #let horizontalrule = line(length: 100%, stroke: 0.45pt + rule_col)
+// pandoc 3.2+ writes a thematic break as #divider(), older pandoc as #horizontalrule
+#let divider() = horizontalrule
 
 #let doc_title = [$title$]
 #let doc_subtitle = [$subtitle$]
