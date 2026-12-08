@@ -6,7 +6,7 @@ All 8 synth and drum voices (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, `PERC 2`,
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Format](https://img.shields.io/badge/format-VST3%20%7C%20AU%20%7C%20Standalone-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/version-0.9.4--MKII-orange)
+![Version](https://img.shields.io/badge/version-0.9.5--MKII-orange)
 
 ![OldSchoolBox MKII](screenshot.png)
 

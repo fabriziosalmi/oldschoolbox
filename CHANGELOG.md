@@ -2,6 +2,17 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
+## [0.9.5] - 2026-12-08
+
+### Added
+- **Voice End Gate (`quality_audit_probe`):** Every voice is checked directly at 44.1 and 96 kHz: the loudest sample in the last 1 ms before it stops must be 70 dB below its peak.
+
+### Changed
+- **303 Oversampling Follows the Host Rate:** The inner loop runs at 176-192 kHz at every host rate (4x up to 48 kHz, 2x at 88.2 / 96 kHz, 1x from 176.4 kHz). At 96 kHz the 303 now matches its 44.1 kHz voicing within 0.1 dB per band below 18 kHz (was up to 1.0 dB, and -2.6 dB at 18 kHz) and uses about 30% less CPU per voice. 44.1 and 48 kHz output is unchanged.
+
+### Fixed
+- **Voice Ends:** Kick and tom fade their last 25 ms instead of stepping to zero (the step was 32-35 dB below peak, audible on the last hit before a break), and a bass note held without a note-off finishes with its release at the 2.5 s cap instead of clicking off.
+
 ## [0.9.4] - 2026-12-08
 
 ### Added
