@@ -208,6 +208,33 @@ target_link_libraries(perf_bench PRIVATE
 )
 add_dependencies(perf_bench OldSchoolBox)
 
+add_executable(quality_audit_probe
+    tests/quality_audit_probe.cpp
+    src/PluginProcessor.cpp
+    src/PluginEditor.cpp
+    src/ui/StepGrid.cpp
+    src/ui/ProHudOverlay.cpp
+    src/core/ParamLayout.cpp
+    src/core/VoiceBank.cpp
+)
+target_include_directories(quality_audit_probe PRIVATE src tests ${CMAKE_CURRENT_BINARY_DIR}/OldSchoolBox_artefacts/JuceLibraryCode)
+target_compile_features(quality_audit_probe PRIVATE cxx_std_17)
+target_compile_definitions(quality_audit_probe PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_USE_OGGVORBIS=0
+    _USE_MATH_DEFINES
+    NOMINMAX
+    JucePlugin_Name="OldSchoolBox"
+)
+target_link_libraries(quality_audit_probe PRIVATE
+    OldSchoolBoxAssets
+    juce::juce_audio_utils
+    juce::juce_dsp
+)
+add_dependencies(quality_audit_probe OldSchoolBox)
+
 if(APPLE)
     add_library(malloc_count SHARED tests/tools/malloc_count.c)
     set_target_properties(malloc_count PROPERTIES C_STANDARD 11)
