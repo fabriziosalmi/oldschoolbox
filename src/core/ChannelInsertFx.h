@@ -55,6 +55,22 @@ public:
         lp5500Alpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 5500.0 / sampleRate));
         delSmoothAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.025 * sampleRate)));
 
+        // HATS phaser feedback delay: one sample at the 44.1 kHz voicing rate (22.7 us), kept constant
+        // in time. 4-point Lagrange on past outputs only (taps phFbTap .. phFbTap + 3); at 44.1 kHz the
+        // weights are exactly 1, 0, 0, 0, so the phaser is bit-identical there.
+        {
+            const double d = std::clamp(sampleRate / 44100.0, 1.0, 12.0);
+            phFbTap = std::max(1, static_cast<int>(std::floor(d)) - 1);
+            const double x = d - phFbTap;
+            for (int k = 0; k < 4; ++k)
+            {
+                double w = 1.0;
+                for (int m = 0; m < 4; ++m)
+                    if (m != k) w *= (x - m) / static_cast<double>(k - m);
+                phFbW[static_cast<size_t>(k)] = static_cast<float>(w);
+            }
+        }
+
         // Snare short room combs (4 prime-ish ms lengths)
         static constexpr double kCombMs[4] = { 17.3, 23.1, 29.7, 37.9 };
         // Right-channel decorrelation offset: 11 samples at the 44.1 kHz voicing rate (0.25 ms),
@@ -300,9 +316,18 @@ public:
                         z = x - c * y;
                         return y;
                     };
-                    const float aL = ap(ap(L + st.prevL * 0.45f, st.ap1L), st.ap2L);
-                    const float aR = ap(ap(R + st.prevR * 0.45f, st.ap1R), st.ap2R);
-                    st.prevL = aL; st.prevR = aR;
+                    float fbL = 0.0f, fbR = 0.0f;
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        const int idx = (st.phPos + kPhHist - phFbTap - k) & (kPhHist - 1);
+                        fbL += phFbW[static_cast<size_t>(k)] * st.phHistL[static_cast<size_t>(idx)];
+                        fbR += phFbW[static_cast<size_t>(k)] * st.phHistR[static_cast<size_t>(idx)];
+                    }
+                    const float aL = ap(ap(L + fbL * 0.45f, st.ap1L), st.ap2L);
+                    const float aR = ap(ap(R + fbR * 0.45f, st.ap1R), st.ap2R);
+                    st.phHistL[static_cast<size_t>(st.phPos)] = aL;
+                    st.phHistR[static_cast<size_t>(st.phPos)] = aR;
+                    st.phPos = (st.phPos + 1) & (kPhHist - 1);
                     L += st.env2 * (0.55f * (L + aL) - L);
                     R += st.env2 * (0.55f * (R - aR) - R);
                 }
@@ -404,13 +429,16 @@ private:
         return out;
     }
 
+    static constexpr int kPhHist = 16; // HATS phaser feedback history: delay up to 12 samples + 3 taps
+
     struct ChState
     {
         float env1 = 0.0f, env2 = 0.0f;
         float lp1L = 0.0f, lp1R = 0.0f;
         float hp1L = 0.0f, hp1PrevL = 0.0f, hp2L = 0.0f, hp2PrevL = 0.0f;
         float hp1R = 0.0f, hp1PrevR = 0.0f, hp2R = 0.0f, hp2PrevR = 0.0f;
-        float prevL = 0.0f, prevR = 0.0f;
+        std::array<float, kPhHist> phHistL {}, phHistR {};
+        int phPos = 0;
         float ap1L = 0.0f, ap2L = 0.0f, ap1R = 0.0f, ap2R = 0.0f;
         float phase = 0.0f, holdL = 0.0f, holdR = 0.0f;
         float dcPrevL = 0.0f, dcOutL = 0.0f, dcPrevR = 0.0f, dcOutR = 0.0f;
@@ -522,6 +550,8 @@ private:
     }
 
     double sampleRate    = 44100.0;
+    int    phFbTap       = 1;                          // HATS phaser feedback: first tap (samples back)
+    std::array<float, 4> phFbW { 1.0f, 0.0f, 0.0f, 0.0f }; // and its Lagrange weights
     float  rampStep      = 1.0f / 220.0f;
     float  dcAlpha       = 0.997f;
     float  split85Alpha  = 0.012f;
