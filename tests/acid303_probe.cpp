@@ -222,5 +222,21 @@ int main()
         ok &= check(after < before * 1.05, "slid note does not reopen the filter");
     }
 
+    // The accent filter sweep time constant follows resonance: 15 ms * (1 + 2 * reso), at any rate.
+    for (const double sr : { 44100.0, 96000.0 })
+    {
+        for (const float reso : { 0.30f, 0.75f })
+        {
+            BassVoice voice;
+            voice.prepare(sr);
+            voice.setParams({ 420.0f, reso, 0.5f, 0.3f, 0.8f });
+            const double tau = voice.accentSweepTauSec();
+            const double expected = 0.015 * (1.0 + 2.0 * reso);
+            std::printf("accent sweep tau @ %.0f Hz reso %.2f: %.2f ms (expected %.2f ms)\n",
+                        sr, reso, tau * 1000.0, expected * 1000.0);
+            ok &= check(std::abs(tau - expected) < 0.0005, "accent sweep tau follows resonance");
+        }
+    }
+
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
