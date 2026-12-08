@@ -20,6 +20,13 @@
 #include "PluginProcessor.h"
 #include "core/FactoryPresets.h"
 #include "SpectralProbe.h"
+#include "voices/KickVoice.h"
+#include "voices/SnareVoice.h"
+#include "voices/HatsVoice.h"
+#include "voices/TomVoice.h"
+#include "voices/Perc1Voice.h"
+#include "voices/Perc2Voice.h"
+#include "voices/BassVoice.h"
 
 #include <array>
 #include <cmath>
@@ -358,6 +365,67 @@ Setup busyMix()
 }
 } // namespace
 
+// Voice end: a voice must be silent when it stops, or the last hit before a break clicks.
+// The master chain's DC/HP filters turn a step into a short exponential, so the click
+// detector above (1 ms RMS falling 40 dB in 2 ms) cannot see it; this measures the voice
+// itself: the loudest sample in the last 1 ms before it goes inactive, re its own peak.
+// The bass is played with the gate held (no note-off), which runs into its 2.5 s cap.
+constexpr double kVoiceEndMaxDb = -70.0;
+
+template <class V, class Trig>
+int voiceEndCheck(const char* name, std::initializer_list<float> decays, Trig trig)
+{
+    int bad = 0;
+    double worst = -300.0;
+    for (double sr : { 44100.0, 96000.0 })
+        for (float d : decays)
+        {
+            V v;
+            v.prepare(sr);
+            typename V::Params p;
+            p.decay = d;
+            v.setParams(p);
+            trig(v);
+            const int w = std::max(1, static_cast<int>(0.001 * sr));
+            std::vector<float> ring(static_cast<size_t>(w), 0.0f);
+            float peak = 0.0f;
+            long n = 0;
+            while (v.isActive() && n < static_cast<long>(sr * 10.0))
+            {
+                const float x = v.tick();
+                ring[static_cast<size_t>(n % w)] = x;
+                peak = std::max(peak, std::abs(x));
+                ++n;
+            }
+            float tail = 0.0f;
+            for (float x : ring) tail = std::max(tail, std::abs(x));
+            const double re = 20.0 * std::log10((static_cast<double>(tail) + 1e-12) / (static_cast<double>(peak) + 1e-12));
+            worst = std::max(worst, re);
+            if (re > kVoiceEndMaxDb || v.isActive())
+            {
+                std::printf("  FAIL %-6s decay %.3f @ %.0f Hz: last 1 ms at %.1f dB re peak%s\n",
+                            name, static_cast<double>(d), sr, re, v.isActive() ? " (never stopped)" : "");
+                ++bad;
+            }
+        }
+    std::printf("voice end %-6s worst last-1ms level %7.1f dB re peak  %s\n", name, worst, bad ? "FAIL" : "ok");
+    return bad;
+}
+
+int voiceEndGate()
+{
+    std::printf("\n-- voice end (limit %.0f dB re peak, 44.1 and 96 kHz) --\n", kVoiceEndMaxDb);
+    int bad = 0;
+    bad += voiceEndCheck<KickVoice>("kick",   { 0.05f, 0.2f, 0.45f, 0.8f }, [](auto& v) { v.trigger(1.0f); });
+    bad += voiceEndCheck<SnareVoice>("snare", { 0.04f, 0.18f, 0.4f },       [](auto& v) { v.trigger(1.0f); });
+    bad += voiceEndCheck<HatsVoice>("hats",   { 0.01f, 0.08f, 0.5f },       [](auto& v) { v.trigger(1.0f); });
+    bad += voiceEndCheck<TomVoice>("tom",     { 0.08f, 0.3f, 0.6f },        [](auto& v) { v.trigger(1.0f); });
+    bad += voiceEndCheck<Perc1Voice>("perc1", { 0.02f, 0.1f, 0.3f },        [](auto& v) { v.trigger(1.0f); });
+    bad += voiceEndCheck<Perc2Voice>("perc2", { 0.02f, 0.12f, 0.35f },      [](auto& v) { v.trigger(1.0f); });
+    bad += voiceEndCheck<BassVoice>("bass",   { 0.01f, 0.22f, 1.0f },       [](auto& v) { v.trigger(36, 1.0f); });
+    return bad;
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -506,6 +574,8 @@ int main(int argc, char** argv)
     }
     std::printf("preset loudness spread: %.1f LU (min %.1f, max %.1f)\n", hi - lo, lo, hi);
     if (csv) std::fclose(csv);
+
+    failures += voiceEndGate();
 
     std::printf("%s: %d component(s) outside tolerance\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;

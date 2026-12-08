@@ -90,6 +90,7 @@ public:
         const double extraRumbleSec = (params.rumble > 0.01f) ? (0.45 + params.rumble * 0.65) : 0.0;
         durationSamples  = static_cast<int>(sampleRate * (params.decay * 3.25 + extraRumbleSec));
         samplesRemaining = durationSamples;
+        endFadeSamples   = std::max(1, std::min(durationSamples, static_cast<int>(VOICE_END_FADE_SEC * sampleRate)));
         phase            = 0.0;
         subPhase         = 0.0;
         beaterPhase      = 0.0;
@@ -316,6 +317,7 @@ public:
         {
             declickTail = 0.0f;
         }
+        finalOut *= voiceEndFade(samplesRemaining, endFadeSamples);
         lastOut = std::isfinite(finalOut) ? finalOut : 0.0f;
         return lastOut;
     }
@@ -398,6 +400,7 @@ private:
 
     NoiseGen noiseGen { 12345 };
     int     attackSamples    = 22;
+    int     endFadeSamples   = 1;
     int     attackCounter    = 22;
     float   declickCoeff     = 0.985f;
     float   declickTail      = 0.0f;

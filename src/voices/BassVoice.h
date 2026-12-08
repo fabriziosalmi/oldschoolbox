@@ -148,6 +148,13 @@ struct BassVoice
             return 0.0f;
         }
         --samplesRemaining;
+        // Length cap (2.5 s) reached, or a late note-off running out of time: finish with the
+        // normal 15 ms release instead of stepping to zero (a held MIDI note used to click off).
+        if (samplesRemaining == 0 && ampEnv >= 0.0001f)
+        {
+            releasing = true;
+            samplesRemaining = static_cast<int>(0.2 * sampleRate); // 15 ms * ln(1e4) = 138 ms to -80 dB
+        }
 
         // Release
         if (releasing) {
