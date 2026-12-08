@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="420" viewBox="0 0 840 420" role="img" font-family="'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif">
+<title>DJ wash filter: cutoff against control position</title>
+<desc>Cutoff frequency on a logarithmic axis against the DJ filter control from -1 to +1: a low-pass falls from 18000 Hz to 160 Hz on the negative side, a high-pass rises from 35 Hz to 7525 Hz on the positive side, with a bypass zone around the centre.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#111318"/></marker></defs>
+<rect width="840" height="420" fill="#ffffff"/>
+<line x1="90" y1="350" x2="800" y2="350" stroke="#e4e4e7" stroke-width="0.8"/>
+<text x="82" y="354" font-size="11" font-weight="normal" text-anchor="end" fill="#52525b">20 Hz</text>
+<line x1="90" y1="277.8" x2="800" y2="277.8" stroke="#e4e4e7" stroke-width="0.8"/>
+<text x="82" y="281.8" font-size="11" font-weight="normal" text-anchor="end" fill="#52525b">100 Hz</text>
+<line x1="90" y1="174.4" x2="800" y2="174.4" stroke="#e4e4e7" stroke-width="0.8"/>
+<text x="82" y="178.4" font-size="11" font-weight="normal" text-anchor="end" fill="#52525b">1 kHz</text>
+<line x1="90" y1="71.1" x2="800" y2="71.1" stroke="#e4e4e7" stroke-width="0.8"/>
+<text x="82" y="75.1" font-size="11" font-weight="normal" text-anchor="end" fill="#52525b">10 kHz</text>
+<line x1="90" y1="40" x2="800" y2="40" stroke="#e4e4e7" stroke-width="0.8"/>
+<text x="82" y="44" font-size="11" font-weight="normal" text-anchor="end" fill="#52525b">20 kHz</text>
+<line x1="90" y1="40" x2="90" y2="350" stroke="#e4e4e7" stroke-width="0.8"/>
+<text x="90" y="368" font-size="11" font-weight="normal" text-anchor="middle" fill="#52525b">-1.0</text>
+<line x1="267.5" y1="40" x2="267.5" y2="350" stroke="#e4e4e7" stroke-width="0.8"/>
+<text x="267.5" y="368" font-size="11" font-weight="normal" text-anchor="middle" fill="#52525b">-0.5</text>
+<line x1="445" y1="40" x2="445" y2="350" stroke="#e4e4e7" stroke-width="0.8"/>
+<text x="445" y="368" font-size="11" font-weight="normal" text-anchor="middle" fill="#52525b">0.0</text>
+<line x1="622.5" y1="40" x2="622.5" y2="350" stroke="#e4e4e7" stroke-width="0.8"/>
+<text x="622.5" y="368" font-size="11" font-weight="normal" text-anchor="middle" fill="#52525b">+0.5</text>
+<line x1="800" y1="40" x2="800" y2="350" stroke="#e4e4e7" stroke-width="0.8"/>
+<text x="800" y="368" font-size="11" font-weight="normal" text-anchor="middle" fill="#52525b">+1.0</text>
+<line x1="90" y1="350" x2="800" y2="350" stroke="#111318" stroke-width="1.2"/>
+<line x1="90" y1="40" x2="90" y2="350" stroke="#111318" stroke-width="1.2"/>
+<rect x="440.7" y="40" width="8.5" height="310" rx="0" fill="#fee2e2" stroke="#fca5a5" stroke-width="0.6"/>
+<text x="445" y="32" font-size="11" font-weight="bold" text-anchor="middle" fill="#991b1b">BYPASS</text>
+<polyline points="90,256.7 93.5,254.6 97,252.5 100.5,250.4 104,248.3 107.5,246.2 111,244.1 114.6,242 118.1,239.9 121.6,237.8 125.1,235.7 128.6,233.6 132.1,231.6 135.6,229.5 139.1,227.4 142.6,225.3 146.1,223.2 149.6,221.1 153.1,219 156.6,216.9 160.1,214.8 163.7,212.7 167.2,210.6 170.7,208.5 174.2,206.4 177.7,204.3 181.2,202.2 184.7,200.1 188.2,198 191.7,196 195.2,193.9 198.7,191.8 202.2,189.7 205.7,187.6 209.3,185.5 212.8,183.4 216.3,181.3 219.8,179.2 223.3,177.1 226.8,175 230.3,172.9 233.8,170.8 237.3,168.7 240.8,166.6 244.3,164.5 247.8,162.4 251.3,160.4 254.8,158.3 258.4,156.2 261.9,154.1 265.4,152 268.9,149.9 272.4,147.8 275.9,145.7 279.4,143.6 282.9,141.5 286.4,139.4 289.9,137.3 293.4,135.2 296.9,133.1 300.4,131 304,128.9 307.5,126.8 311,124.8 314.5,122.7 318,120.6 321.5,118.5 325,116.4 328.5,114.3 332,112.2 335.5,110.1 339,108 342.5,105.9 346,103.8 349.5,101.7 353.1,99.6 356.6,97.5 360.1,95.4 363.6,93.3 367.1,91.2 370.6,89.2 374.1,87.1 377.6,85 381.1,82.9 384.6,80.8 388.1,78.7 391.6,76.6 395.1,74.5 398.7,72.4 402.2,70.3 405.7,68.2 409.2,66.1 412.7,64 416.2,61.9 419.7,59.8 423.2,57.7 426.7,55.6 430.2,53.6 433.7,51.5 437.2,49.4 440.7,47.3" fill="none" stroke="#0f766e" stroke-width="2.4" stroke-linejoin="round"/>
+<polyline points="449.3,322 452.8,319.6 456.3,317.2 459.8,314.9 463.3,312.5 466.8,310.1 470.3,307.7 473.8,305.3 477.3,302.9 480.8,300.6 484.3,298.2 487.8,295.8 491.3,293.4 494.9,291 498.4,288.7 501.9,286.3 505.4,283.9 508.9,281.5 512.4,279.1 515.9,276.7 519.4,274.4 522.9,272 526.4,269.6 529.9,267.2 533.4,264.8 536.9,262.5 540.5,260.1 544,257.7 547.5,255.3 551,252.9 554.5,250.6 558,248.2 561.5,245.8 565,243.4 568.5,241 572,238.6 575.5,236.3 579,233.9 582.5,231.5 586,229.1 589.6,226.7 593.1,224.4 596.6,222 600.1,219.6 603.6,217.2 607.1,214.8 610.6,212.5 614.1,210.1 617.6,207.7 621.1,205.3 624.6,202.9 628.1,200.5 631.6,198.2 635.2,195.8 638.7,193.4 642.2,191 645.7,188.6 649.2,186.3 652.7,183.9 656.2,181.5 659.7,179.1 663.2,176.7 666.7,174.4 670.2,172 673.7,169.6 677.2,167.2 680.7,164.8 684.3,162.4 687.8,160.1 691.3,157.7 694.8,155.3 698.3,152.9 701.8,150.5 705.3,148.2 708.8,145.8 712.3,143.4 715.8,141 719.3,138.6 722.8,136.3 726.3,133.9 729.9,131.5 733.4,129.1 736.9,126.7 740.4,124.3 743.9,122 747.4,119.6 750.9,117.2 754.4,114.8 757.9,112.4 761.4,110.1 764.9,107.7 768.4,105.3 771.9,102.9 775.4,100.5 779,98.2 782.5,95.8 786,93.4 789.5,91 793,88.6 796.5,86.2 800,83.9" fill="none" stroke="#1d4ed8" stroke-width="2.4" stroke-linejoin="round" stroke-dasharray="7 4"/>
+<text x="97.1" y="276.7" font-size="11.5" font-weight="bold" text-anchor="start" fill="#0f766e">160 Hz</text>
+<text x="792.9" y="75.9" font-size="11.5" font-weight="bold" text-anchor="end" fill="#1d4ed8">7525 Hz</text>
+<text x="445" y="390" font-size="12" font-weight="normal" text-anchor="middle" fill="#18181b">DJ filter control (dj_filter)</text>
+<text x="14" y="24" font-size="12" font-weight="normal" text-anchor="start" fill="#18181b">cutoff</text>
+<text x="267.5" y="133.3" font-size="12" font-weight="bold" text-anchor="middle" fill="#0f766e">LP</text>
+<text x="622.5" y="259.6" font-size="12" font-weight="bold" text-anchor="middle" fill="#1d4ed8">HP</text>
+</svg>

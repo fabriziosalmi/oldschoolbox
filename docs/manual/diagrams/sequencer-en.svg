@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="386" viewBox="0 0 840 386" role="img" font-family="'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif">
+<title>Sequencer and pattern structure</title>
+<desc>The clock gives sixteenth-note steps; each channel indexes its own pattern with the global step modulo its length, applies swing, micro-timing, probability and velocity, and queues sample-accurate events for the voice bank, the optional MIDI output and the sampler clock.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#111318"/></marker></defs>
+<rect width="840" height="386" fill="#ffffff"/>
+<rect x="8" y="24" width="824" height="106" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="37" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">CLOCK AND POSITION</text>
+<rect x="8" y="136" width="824" height="106" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="149" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">PER-STEP DECISIONS</text>
+<rect x="8" y="248" width="824" height="106" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="261" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">DESTINATIONS</text>
+<rect x="20" y="46" width="180.5" height="58" rx="4" fill="#e4e4e7" stroke="#111318" stroke-width="1.2"/>
+<text x="110.2" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">CLOCK</text>
+<text x="110.2" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">host PPQ or internal</text>
+<text x="110.2" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">1 step = 0.25 beat</text>
+<rect x="226.5" y="46" width="180.5" height="58" rx="4" fill="#ffffff" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="316.8" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">SWING GRID</text>
+<text x="316.8" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">odd steps delayed</text>
+<text x="316.8" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">pair = 0.5 beat</text>
+<rect x="433" y="46" width="180.5" height="58" rx="4" fill="#ffffff" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="523.2" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">CHANNEL STEP</text>
+<text x="523.2" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">G mod LEN</text>
+<text x="523.2" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">LEN = 1..64</text>
+<rect x="639.5" y="46" width="180.5" height="58" rx="4" fill="#ffffff" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="729.8" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">STEP DATA</text>
+<text x="729.8" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">on, velocity, prob.</text>
+<text x="729.8" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">micro, 303 flags</text>
+<polyline points="200.5,75 226.5,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="407,75 433,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="613.5,75 639.5,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="639.5" y="158" width="180.5" height="58" rx="4" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.2"/>
+<text x="729.8" y="182.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">PROBABILITY</text>
+<text x="729.8" y="198.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">random &lt; prob %</text>
+<rect x="433" y="158" width="180.5" height="58" rx="4" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.2"/>
+<text x="523.2" y="174.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">VELOCITY</text>
+<text x="523.2" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">humanise +-15 %</text>
+<text x="523.2" y="206.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">303 accent +0.35</text>
+<rect x="226.5" y="158" width="180.5" height="58" rx="4" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.2"/>
+<text x="316.8" y="174.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">MICRO-TIMING</text>
+<text x="316.8" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">-50..+50 % of a step</text>
+<text x="316.8" y="206.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">= +-0.125 beat</text>
+<rect x="20" y="158" width="180.5" height="58" rx="4" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.2"/>
+<text x="110.2" y="174.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">EVENT QUEUE</text>
+<text x="110.2" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">sorted by sample</text>
+<text x="110.2" y="206.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">splits sub-blocks</text>
+<polyline points="729.8,104 729.8,158" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="639.5,187 613.5,187" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="433,187 407,187" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="226.5,187 200.5,187" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="20" y="270" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="110.2" y="294.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">VOICE BANK</text>
+<text x="110.2" y="310.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">6 drums + 2 x 303</text>
+<rect x="226.5" y="270" width="180.5" height="58" rx="4" fill="#e4e4e7" stroke="#111318" stroke-width="1.2"/>
+<text x="316.8" y="294.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">MIDI OUT</text>
+<text x="316.8" y="310.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">optional</text>
+<rect x="433" y="270" width="180.5" height="58" rx="4" fill="#fff7ed" stroke="#9a3412" stroke-width="1.2"/>
+<text x="523.2" y="286.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">SAMPLER CLOCK</text>
+<text x="523.2" y="302.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">G mod 16 from ch. 1</text>
+<text x="523.2" y="318.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">pads A and B</text>
+<rect x="639.5" y="270" width="180.5" height="58" rx="4" fill="#ffffff" stroke="#a1a1aa" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="729.8" y="286.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">SCENES, FILL, AUTO</text>
+<text x="729.8" y="302.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">rewrite patterns</text>
+<text x="729.8" y="318.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">at bar or QNT bounds</text>
+<polyline points="110.2,216 110.2,270" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="150.2,216 150.2,238 316.8,238 316.8,270" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="180.2,216 180.2,230 523.2,230 523.2,270" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+</svg>

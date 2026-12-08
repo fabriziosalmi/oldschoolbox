@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="386" viewBox="0 0 840 386" role="img" font-family="'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif">
+<title>Schema a blocchi della voce Kick</title>
+<desc>Gli inviluppi di intonazione guidano un corpo sinusoidale sovracampionato 2x con drive a bande divise a 85 Hz, decimato alla frequenza base; inviluppo del corpo, sub agganciato in fase, click di rumore e beater sono miscelati, si aggiunge una rete rumble, poi seguono blocco DC, passa-basso di uscita e soft ceiling.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#111318"/></marker></defs>
+<rect width="840" height="386" fill="#ffffff"/>
+<rect x="8" y="24" width="824" height="106" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="37" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">INTONAZIONE E SORGENTE</text>
+<rect x="8" y="136" width="824" height="106" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="149" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">CORPO E LAYER</text>
+<rect x="8" y="248" width="824" height="106" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="261" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">STADIO DI USCITA</text>
+<rect x="20" y="46" width="180.5" height="58" rx="4" fill="#e4e4e7" stroke="#111318" stroke-width="1.2"/>
+<text x="110.2" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">NOTE ON</text>
+<text x="110.2" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">velocity 0..1</text>
+<rect x="226.5" y="46" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="316.8" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">INVILUPPI PITCH</text>
+<text x="316.8" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">veloce 10-26 ms</text>
+<text x="316.8" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">lento 60+45*decay ms</text>
+<rect x="433" y="46" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="523.2" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">OSCILLATORE CORPO</text>
+<text x="523.2" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">seno + 2a + 3a</text>
+<text x="523.2" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">sovracamp. 2x</text>
+<rect x="639.5" y="46" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="729.8" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">DRIVE A BANDE DIVISE</text>
+<text x="729.8" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">divisione a 85 Hz</text>
+<text x="729.8" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">tanh + valvole</text>
+<polyline points="200.5,75 226.5,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="407,75 433,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="613.5,75 639.5,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="639.5" y="158" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="729.8" y="182.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">DECIMAZIONE 2x</text>
+<text x="729.8" y="198.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">half-band IIR</text>
+<rect x="433" y="158" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="523.2" y="182.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">INVILUPPO CORPO</text>
+<text x="523.2" y="198.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">tau 0.3*decay s</text>
+<rect x="20" y="158" width="387" height="58" rx="4" fill="#ffffff" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="213.5" y="174.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">MIX</text>
+<text x="213.5" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">(corpo x0.52 + sub x0.41) * vel + click x0.17</text>
+<text x="213.5" y="206.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">+ beater x0.24; rumore del click HP 3600 Hz</text>
+<polyline points="729.8,104 729.8,158" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="639.5,187 613.5,187" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="433,187 407,187" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="20" y="270" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="110.2" y="286.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">RUMBLE</text>
+<text x="110.2" y="302.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">4 tap, LP 190 Hz</text>
+<text x="110.2" y="318.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">duck al note on</text>
+<rect x="226.5" y="270" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="316.8" y="294.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">BLOCCO DC</text>
+<text x="316.8" y="310.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">20 Hz</text>
+<rect x="433" y="270" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="523.2" y="294.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">LP DI USCITA</text>
+<text x="523.2" y="310.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">14.5 kHz</text>
+<rect x="639.5" y="270" width="180.5" height="58" rx="4" fill="#e4e4e7" stroke="#111318" stroke-width="1.2"/>
+<text x="729.8" y="286.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">SOFT CEILING</text>
+<text x="729.8" y="302.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">tanh, scala col drive</text>
+<text x="729.8" y="318.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">al canale</text>
+<polyline points="160.2,216 160.2,270" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="200.5,299 226.5,299" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="407,299 433,299" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="613.5,299 639.5,299" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+</svg>

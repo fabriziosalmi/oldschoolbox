@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="570" viewBox="0 0 840 570" role="img" font-family="'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif">
+<title>OldSchoolBox MKII signal flow</title>
+<desc>Eight voices pass through volume and pan, a low-frequency mono fold and the insert effects, are summed with the two samplers, then run through the master chain in the order drive, SpiralFx, delay, reverb, DC blocker, glue compressor, mono-maker, TIGHT, Chaosillator, isolator, DJ wash, kill sub, output fader and limiter.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#111318"/></marker></defs>
+<rect width="840" height="570" fill="#ffffff"/>
+<rect x="8" y="24" width="824" height="98" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="37" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">PER CHANNEL (x8)</text>
+<rect x="8" y="128" width="824" height="98" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="141" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">SUM</text>
+<rect x="8" y="232" width="824" height="98" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="245" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">MASTER CHAIN 1/3</text>
+<rect x="8" y="336" width="824" height="98" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="349" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">MASTER CHAIN 2/3</text>
+<rect x="8" y="440" width="824" height="98" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="453" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">MASTER CHAIN 3/3</text>
+<rect x="20" y="46" width="139.2" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="89.6" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">8 VOICES</text>
+<text x="89.6" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">KICK to ACID</text>
+<rect x="185.2" y="46" width="139.2" height="58" rx="4" fill="#ffffff" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="254.8" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">VOLUME + PAN</text>
+<text x="254.8" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">equal power</text>
+<rect x="350.4" y="46" width="139.2" height="58" rx="4" fill="#ffffff" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="420" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">LOW MONO</text>
+<text x="420" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">below 300 Hz</text>
+<text x="420" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">TIGHT: 150 Hz</text>
+<rect x="515.6" y="46" width="139.2" height="58" rx="4" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.2"/>
+<text x="585.2" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">INSERT FX</text>
+<text x="585.2" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">2 slots per voice</text>
+<rect x="680.8" y="46" width="139.2" height="58" rx="4" fill="#e4e4e7" stroke="#111318" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="750.4" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">AUX OUT 1-8</text>
+<text x="750.4" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">optional (DAW)</text>
+<polyline points="159.2,75 185.2,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="324.4,75 350.4,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="489.6,75 515.6,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="654.8,75 680.8,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="5 3" marker-end="url(#ah)"/>
+<rect x="350.4" y="150" width="139.2" height="58" rx="4" fill="#fff7ed" stroke="#9a3412" stroke-width="1.2"/>
+<text x="420" y="166.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">SAMPLER A + B</text>
+<text x="420" y="182.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">4x16 pad grids</text>
+<text x="420" y="198.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">kick ducked</text>
+<rect x="515.6" y="150" width="139.2" height="58" rx="4" fill="#e4e4e7" stroke="#111318" stroke-width="1.2"/>
+<text x="585.2" y="174.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">MAIN BUS</text>
+<text x="585.2" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">voices + samplers</text>
+<rect x="680.8" y="150" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="750.4" y="174.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">MASTER DRIVE</text>
+<text x="750.4" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">2x OS, ADAA tanh</text>
+<polyline points="585.2,104 585.2,150" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="489.6,179 515.6,179" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="654.8,179 680.8,179" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="680.8" y="254" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="750.4" y="278.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">SPIRALFX</text>
+<text x="750.4" y="294.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">flanger + delay</text>
+<rect x="515.6" y="254" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="585.2" y="278.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">MASTER DELAY</text>
+<text x="585.2" y="294.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">free or synced</text>
+<rect x="350.4" y="254" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="420" y="278.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">PLATE REVERB</text>
+<text x="420" y="294.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">wet kick-ducked</text>
+<rect x="185.2" y="254" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="254.8" y="278.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">DC BLOCKER</text>
+<text x="254.8" y="294.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">8 Hz</text>
+<rect x="20" y="254" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="89.6" y="278.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">GLUE COMP</text>
+<text x="89.6" y="294.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">SC HPF 90 Hz</text>
+<polyline points="720.4,208 720.4,254" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="680.8,283 654.8,283" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="515.6,283 489.6,283" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="350.4,283 324.4,283" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="185.2,283 159.2,283" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="380.4,208 380.4,239 780.4,239 780.4,254" fill="none" stroke="#111318" stroke-width="1.4" stroke-linejoin="round" stroke-dasharray="5 3" marker-end="url(#ah)"/>
+<text x="388.4" y="235" font-size="10.5" font-weight="normal" text-anchor="start" fill="#52525b">SEND: PERC 1, PERC 2, SAMPLERS</text>
+<rect x="20" y="358" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="89.6" y="382.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">MONO-MAKER</text>
+<text x="89.6" y="398.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">side HPF 120 Hz</text>
+<rect x="185.2" y="358" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="254.8" y="382.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">TIGHT</text>
+<text x="254.8" y="398.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">HPF 40 Hz</text>
+<rect x="350.4" y="358" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="420" y="382.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">CHAOSILLATOR</text>
+<text x="420" y="398.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">MASTER target</text>
+<rect x="515.6" y="358" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="585.2" y="382.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">ISOLATOR</text>
+<text x="585.2" y="398.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">250 / 2500 Hz</text>
+<rect x="680.8" y="358" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="750.4" y="382.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">DJ WASH</text>
+<text x="750.4" y="398.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">LP / HP sweep</text>
+<polyline points="144.6,312 144.6,358" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="159.2,387 185.2,387" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="324.4,387 350.4,387" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="489.6,387 515.6,387" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="654.8,387 680.8,387" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="680.8" y="462" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="750.4" y="486.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">KILL SUB</text>
+<text x="750.4" y="502.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">HPF 120 Hz</text>
+<rect x="515.6" y="462" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="585.2" y="486.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">OUT FADER</text>
+<text x="585.2" y="502.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">up to +1.9 dB</text>
+<rect x="350.4" y="462" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
+<text x="420" y="478.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">LIMITER</text>
+<text x="420" y="494.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">lookahead 1.5 ms</text>
+<text x="420" y="510.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">ceiling -0.3 dB</text>
+<rect x="185.2" y="462" width="139.2" height="58" rx="4" fill="#e4e4e7" stroke="#111318" stroke-width="1.2"/>
+<text x="254.8" y="486.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">MAIN OUT</text>
+<text x="254.8" y="502.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">stereo</text>
+<rect x="20" y="462" width="139.2" height="58" rx="4" fill="#ffffff" stroke="#a1a1aa" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="89.6" y="486.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">ANALYZER</text>
+<text x="89.6" y="502.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">meters, scope</text>
+<polyline points="750.4,416 750.4,462" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="680.8,491 654.8,491" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="515.6,491 489.6,491" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="350.4,491 324.4,491" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="185.2,491 159.2,491" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="5 3" marker-end="url(#ah)"/>
+</svg>
