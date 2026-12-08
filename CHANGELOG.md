@@ -5,6 +5,9 @@ All notable changes to OldSchoolBox are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- **Saturating Inserts Alias 9 to 17 dB Less:** `KICK` FX1 over-clip, `TOM` FX2 tape drive and `BASS` / `ACID` FX1 RAT run 2x oversampled through the half-band pair of the master drive (the RAT and the tape also with first-order ADAA) instead of averaging the shaper over the sample and the midpoint with the previous one. On band-limited saws at 110 and 219 Hz the inharmonic content goes from -39.5 to -45.0 dB down to -50.7 to -61.8 dB. A 2-tap filter keeps the former small-signal response (-1.7 dB at 10 kHz) within 0.07 dB from 0.1 to 16 kHz. Each active RAT or tape insert costs 0.10% more of a core; the over-clip costs less. `aa_probe` gates the aliasing and the response of each insert.
+- **Glue Meter Shows What the Signal Loses:** The meter next to `GLUE` showed the gain computer before the makeup, which gives back 45% of the reduction at amount 0.5 and 90% at amount 1: it read 6.1 dB while the signal lost 0.7 dB. It now shows the gain change after the makeup; `master_output_probe` checks it against the measured level change.
+- **Manual:** The Italian manual gave the glue threshold at amount 1 as -3.5 dB instead of -15.5 dB. The `SNARE` FX2 crunch quantises to steps of 1/24, about 6 bits, not 10. The manual explains the glue makeup and what the meter shows.
 - **macOS Release Packaging Retries the DMG:** `hdiutil create` fails now and then on GitHub macOS runners with "Resource busy" (it stopped the first v0.9.6 release run). The release job retries it up to 5 times with a pause of 10 to 40 s and verifies the image only after a successful create.
 
 ## [0.9.6] - 2026-12-08

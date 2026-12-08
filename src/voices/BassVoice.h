@@ -468,24 +468,13 @@ public:
     // from the previous input u1 to u. u1 / F1 carry the previous input and its antiderivative.
     static float shapeSquareAdaa(double u, double& u1, double& F1) noexcept
     {
-        const double Fu = fastTanhIntegral(u);
-        const double du = u - u1;
-        const float y = std::abs(du) > 1.0e-5 ? static_cast<float>((Fu - F1) / du)
-                                              : fastTanh(static_cast<float>(0.5 * (u + u1)));
-        u1 = u;
-        F1 = Fu;
-        return y;
+        return ::fastTanhAdaa(u, u1, F1);
     }
 
-    // Antiderivative of fastTanh (DspConstants.h): x(27 + x^2) / (27 + 9x^2) = x/9 + 24x / (9x^2 + 27)
-    // integrates to x^2/18 + (4/3) ln(9x^2 + 27) inside |x| <= 3; outside, the clamp at +-1 is
-    // linear. Double precision: the ADAA quotient divides differences of values near 7.
+    // Antiderivative of fastTanh (DspConstants.h).
     static double fastTanhIntegral(double x)
     {
-        const double a = std::abs(x);
-        if (a <= 3.0) return x * x / 18.0 + (4.0 / 3.0) * std::log(9.0 * x * x + 27.0);
-        static const double F3 = 9.0 / 18.0 + (4.0 / 3.0) * std::log(108.0);
-        return F3 + (a - 3.0);
+        return ::fastTanhIntegral(x);
     }
 
     static float polyBLEP(float t, float dt)

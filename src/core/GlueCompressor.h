@@ -16,6 +16,7 @@ public:
         envelope        = 0.0f;
         rmsState        = 0.0f;
         lastReductionDb = 0.0f;
+        lastAppliedDb   = 0.0f;
 
         // 2-pole Butterworth HPF @ 90 Hz (Q = 0.7071, 12 dB/oct) for RMS sidechain detector
         const double w0    = 6.283185307179586 * 90.0 / sampleRate;
@@ -72,6 +73,7 @@ public:
         if (envelope <= kneeLowLin)
         {
             lastReductionDb = 0.0f;
+            lastAppliedDb   = 0.0f;
             return;
         }
 
@@ -97,11 +99,22 @@ public:
         const float wetR = R * gain;
         L = L + mix * (wetL - L);
         R = R + mix * (wetR - R);
+        // What the signal actually loses: the makeup grows with the reduction (up to 6 dB of it),
+        // so at amount 1 it gives back 90 % of it and only 10 % reaches the output.
+        lastAppliedDb = (mix >= 1.0f) ? (reductionDb - makeupDb * makeupScale)
+                                      : -20.0f * std::log10(std::max(1.0e-6f, 1.0f + mix * (gain - 1.0f)));
     }
 
+    // Reduction from the gain computer, before the makeup.
     float getGainReductionDb() const
     {
         return lastReductionDb;
+    }
+
+    // Gain the signal loses after the makeup (dB, positive = quieter): what the GR meter shows.
+    float getAppliedReductionDb() const
+    {
+        return lastAppliedDb;
     }
 
 private:
@@ -124,6 +137,7 @@ private:
     float  amount          = 0.0f;
     float  mix             = 1.0f;
     float  lastReductionDb = 0.0f;
+    float  lastAppliedDb   = 0.0f;
     float  scB0 = 1.0f, scB1 = 0.0f, scB2 = 0.0f, scA1 = 0.0f, scA2 = 0.0f;
     BiquadState scL {}, scR {};
     float  thresholdDb     = -6.0f;

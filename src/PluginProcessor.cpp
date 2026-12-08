@@ -703,7 +703,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             glueComp.setAmount(std::clamp(smCompAmt, 0.0f, 1.0f));
             glueComp.process(mainL[offset + i], mainR[offset + i]);
         }
-        analyzer.setCompGrDb(glueComp.getGainReductionDb());
+        analyzer.setCompGrDb(glueComp.getAppliedReductionDb());
     }
     else
     {

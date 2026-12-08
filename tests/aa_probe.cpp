@@ -19,6 +19,7 @@
 #include "SpectralProbe.h"
 #include "voices/BassVoice.h"
 #include "voices/KickVoice.h"
+#include "InsertAaChecks.h"
 
 namespace
 {
@@ -115,5 +116,6 @@ int main()
     ok &= check(std::isfinite(ba.peakExcessDb) && std::isfinite(ka.peakExcessDb), "spectra finite");
     ok &= check(bFin && bPeak < 1.0f, "303 render finite + bounded");
     ok &= check(ka.peakExcessDb < -45.0, "kick alias floor < -45 dB");
+    ok &= insaa::insertAaChecks();
     return ok ? 0 : 1;
 }

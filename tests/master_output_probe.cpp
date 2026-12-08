@@ -212,6 +212,40 @@ int main()
         ok &= check(gr500 > gr45 + 1.5f, "glue 90Hz 2-pole SC HPF rejects sub pumping");
     }
 
+    // 3b. The GR meter shows what the signal loses after the makeup, not the gain computer's
+    //     reduction (at amount 1 the makeup gives back 90 % of a reduction under 6 dB).
+    {
+        double worst = 0.0, worstComputer = 0.0;
+        for (float amount : { 0.25f, 0.5f, 1.0f })
+            for (double peakDb : { -9.0, -6.0, -3.0, 0.0 })
+            {
+                GlueCompressor c;
+                c.prepare(sampleRate);
+                c.setAmount(amount);
+                const double a = std::pow(10.0, peakDb / 20.0);
+                const int n = static_cast<int>(sampleRate * 1.5), from = static_cast<int>(sampleRate * 1.0);
+                double eIn = 0.0, eOut = 0.0, applied = 0.0, computer = 0.0;
+                for (int i = 0; i < n; ++i)
+                {
+                    float L = static_cast<float>(a * std::sin(2.0 * M_PI * 1000.0 * i / sampleRate)), R = L;
+                    const double x = L;
+                    c.process(L, R);
+                    if (i >= from)
+                    {
+                        eIn += x * x;
+                        eOut += static_cast<double>(L) * L;
+                        applied += c.getAppliedReductionDb();
+                        computer += c.getGainReductionDb();
+                    }
+                }
+                const double lost = -10.0 * std::log10(eOut / eIn);
+                worst = std::max(worst, std::abs(applied / (n - from) - lost));
+                worstComputer = std::max(worstComputer, std::abs(computer / (n - from) - lost));
+            }
+        std::printf("glue GR meter vs measured gain change: worst %.3f dB (gain computer alone: %.2f dB)\n", worst, worstComputer);
+        ok &= check(worst <= 0.15, "glue GR meter reads the gain change after the makeup (within 0.15 dB)");
+    }
+
     // 4. NaN / Inf hardening: corrupted input must never poison IIR/lookahead states
     {
         MasterDrive drv; GlueCompressor cmp; MasterLimiter lim;
