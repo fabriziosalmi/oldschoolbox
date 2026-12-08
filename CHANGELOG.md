@@ -2,6 +2,28 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
+## [0.9.6] - 2026-12-08
+
+### Added
+- **Manual Rewrite (EN/IT):** The manual follows the order in which a user meets the instrument (11 chapters, from signal flow and first launch to reference tables), with 7 generated block diagrams per language and 29 display formulas whose constants are read from the source. The generator stops (`SourceDrift`) when the code a formula or diagram describes changes, and appendix 11.3 names the file and function behind each formula. Values the old manual had wrong now come from the code, among them the glue compressor sidechain high-pass (90 Hz), the limiter releases (35 / 140 ms) and the beat-synced LFO periods (2 to 128 beats).
+- **303 and Kick Gates:** `acid303_probe` checks that a plain note starts at its pitch while a slid one glides, that a slide does not reopen the filter, and the accent sweep time constant at 44.1 and 96 kHz; `kick_probe` checks the kick pitch drop; `aa_probe` checks the 303 square aliasing. Each gate has a break test.
+- **True-Peak, Loudness and Ducking Gates:** `master_output_probe` checks the true-peak detector against a 16x reference (sines from 0.5 to 20 kHz and noise), the limiter output on the EBU Tech 3341 true-peak signals, sines and white noise driven to +6 dBTP at 44.1, 48 and 96 kHz, the meter on EBU cases 1, 2, 9, 11 and 15 to 23 at the same rates, and the low-band bass duck. `quality_audit_probe` gates the output true peak of every factory preset, stock and with every level at the top. Each gate has a break test.
+
+### Changed
+- **303 Slides Keep the Filter Sweep:** A slid note leaves the filter envelope running instead of adding 0.85 of a full sweep, as on the TB-303, where a slide holds the gate.
+- **303 Accent Sweep Follows Resonance:** The accent filter sweep time constant is 15 ms x (1 + 2 x reso), 24 ms at reso 0.3 and 37.5 ms at 0.75, instead of a fixed 160 ms.
+- **Kick Pitch Drop ("Sigh"):** The kick body starts 8% sharp at full level and relaxes to the set tune as it decays; the sub follows at half the frequency.
+- **Meter Reads EBU Short-Term Loudness, True Peak and PSR:** Short-term loudness is the K-weighted power over a sliding rectangular 3 s window (EBU Tech 3341), within 0.04 LU on cases 1, 2, 9 and 11; the one-pole average it replaces read case 9 between -25.5 and -21.5 LUFS instead of -23.0. The readouts show `LUFS`, `dBTP` (highest true peak of the last 3 s) and `PSR` in place of the sample peak and the crest factor.
+- **Kick Ducks BASS Below About 120 Hz Only:** The `BASS` sidechain is a low shelf at 150 Hz whose depth follows the kick envelope (-5.9 dB at 60 Hz, -4.2 dB at 120 Hz, -0.4 dB at 300 Hz with `SC` at 0.5), so the upper harmonics of the bass keep their level under the kick. `ACID`, whose 135 Hz high-pass leaves almost nothing below 120 Hz, keeps the full-band duck.
+- **Limiter Latency:** 99 samples at 44.1 kHz (was 66), reported to the host: the true-peak detector adds 33 samples.
+
+### Fixed
+- **Plain 303 Notes Start at Their Pitch:** Every note used to glide from the previous one while it was still releasing (with a 50% gate, always): a plain C3 to C4 step averaged 168 Hz over its first 5-25 ms instead of 261.6 Hz. Only slid notes glide now.
+- **303 Square Aliasing:** The square shaper is antialiased (first-order ADAA). Inharmonic content of the square path drops by 11.1, 11.8 and 12.2 dB at MIDI notes 48, 60 and 72, with the same waveform and tone.
+- **Manual PDF Build:** The template builds with pandoc 3.2 and later (thematic breaks), checked with typst 0.13.1 and 0.15.1.
+- **Limiter Holds -0.3 dBTP on Inter-Sample Peaks:** The Catmull-Rom peak estimate under-read high-frequency peaks by up to 1.3 dB, so with the input at +6 dBTP the output reached +0.39 dBTP on EBU case 22 and +3.35 dBTP on white noise. A 4x windowed-sinc true-peak detector (the ITU-R BS.1770 Annex 2 method) keeps the worst case at -0.84 dBTP; the factory presets pushed into the limiter peak at -0.88 dBTP (was -0.13).
+- **Quality Audit Ignores Latency:** The envelope frames of `quality_audit_probe` follow the signal, so a pure delay moves no metric; before, a 17-sample delay moved the snare band measurement by 0.9 dB, and the new limiter latency turned two unchanged renders red.
+
 ## [0.9.5] - 2026-12-08
 
 ### Added
