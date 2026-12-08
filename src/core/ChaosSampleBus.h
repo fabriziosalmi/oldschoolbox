@@ -105,6 +105,11 @@ public:
     void prepare(double sr)
     {
         sampleRate = std::max(8000.0, sr);
+        // S950 GRIT hold rate is defined in Hz at the 44.1 kHz voicing rate (1.0 at 44.1 kHz exactly)
+        gritRateRatio = sampleRate == 44100.0 ? 1.0f : static_cast<float>(44100.0 / sampleRate);
+        // One-shot end fade: 15 ms raised cosine at any rate (was 64 samples: 1.45 ms at 44.1 kHz,
+        // 0.33 ms at 192 kHz), so a sample that ends above silence releases instead of clicking.
+        endFadeSamples = std::max(64.0, 0.015 * sampleRate);
         hpAlpha  = static_cast<float>(std::exp(-Dsp::TWO_PI * 400.0 / sampleRate));
         outLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 13500.0 / sampleRate));
         dcAlpha  = static_cast<float>(std::exp(-Dsp::TWO_PI * 20.0  / sampleRate));
@@ -737,8 +742,8 @@ public:
                 if (loopMode.load(std::memory_order_relaxed) == 0)
                 {
                     const double distToEnd = reversePlay ? playPos : (static_cast<double>(len - 1) - playPos);
-                    if (distToEnd < 64.0)
-                        s *= static_cast<float>(std::max(0.0, distToEnd) / 64.0);
+                    if (distToEnd < endFadeSamples)
+                        s *= endFadeGain(distToEnd);
                 }
                 if (std::abs(declickTail) > 1.0e-5f) { s += declickTail; declickTail *= declickCoeff; }
                 else declickTail = 0.0f;
@@ -795,8 +800,8 @@ public:
                     if (!pad.loopEnabled.load(std::memory_order_relaxed))
                     {
                         const double distToEnd = pad.revPlay ? pad.playPos : (static_cast<double>(len - 1) - pad.playPos);
-                        if (distToEnd < 64.0)
-                            ps *= static_cast<float>(std::max(0.0, distToEnd) / 64.0);
+                        if (distToEnd < endFadeSamples)
+                            ps *= endFadeGain(distToEnd);
                     }
                     const float pSemis = pad.pitchSemis.load(std::memory_order_relaxed);
                     if (std::abs(pSemis - pad.cachedPitchSemis) > 1.0e-4f)
@@ -842,7 +847,8 @@ public:
         if (!std::isfinite(s)) s = 0.0f;
 
         // 1. Continuous fractional Akai S950 Sample-Rate Reducer + 12-bit grit (zero integer step jumps)
-        const float srStep = std::pow(0.12f, std::clamp(grit, 0.0f, 1.0f));
+        // Hold rate 44.1 kHz -> 5.3 kHz (0.12 x 44.1 kHz) at every host rate
+        const float srStep = std::min(1.0f, std::pow(0.12f, std::clamp(grit, 0.0f, 1.0f)) * gritRateRatio);
         srPhase += srStep;
         if (srPhase >= 1.0f)
         {
@@ -1141,6 +1147,14 @@ private:
     float dcAlpha = 0.997f, dcPrev = 0.0f, dcOut = 0.0f;
     float srHold = 0.0f;
     float srPhase = 0.0f;
+    float gritRateRatio = 1.0f;
+    double endFadeSamples = 661.5;
+
+    float endFadeGain(double distToEnd) const noexcept
+    {
+        const double x = std::max(0.0, distToEnd) / endFadeSamples;   // 0 at the end, 1 at fade start
+        return static_cast<float>(0.5 - 0.5 * std::cos(Dsp::PI * x));
+    }
     float attackInc = 1.0f / 66.0f;
     float mainAttackEnv = 1.0f;
     float declickCoeff = 0.985f, declickTail = 0.0f, lastRawSample = 0.0f;

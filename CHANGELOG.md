@@ -2,6 +2,23 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
+## [0.9.4] - 2026-12-08
+
+### Added
+- **Host Parameter Units:** All 78 float parameters show their real unit in the DAW (Hz with note name, ms / s, dB, `L` / `C` / `R` pan, `LP` / `HP` cutoff, percent) and accept typed values such as `0,3 s`, `A1`, `1.2k`, `-6`, `-inf`, `L 30` and `HP 2k`. The editor knobs and HUD use the same formatter, so the plug-in window and the host always show the same number.
+- **Audio Quality CI Gate (`quality_audit_probe`):** Renders every voice, sampler pad, insert FX and master FX at 44.1 and 96 kHz and fails on loudness differences above 1 LU, tone shifts above 10%, peaks, DC offset, missing echoes and click-like tail cuts. It also measures the loudness of every factory preset.
+- **Engine-Rendered Site Demo:** 16 bars at 170 BPM rendered offline by the engine itself (`tools/render_demo.cpp`), with no post-production, playable on the project page.
+
+### Changed
+- **Factory Preset Loudness:** Presets are trimmed toward -14 LUFS through the master fader, so switching presets live no longer jumps by up to 12 dB (spread across the 12 presets: 11.9 LU before, 3.6 LU after).
+- **Editor Readouts Match the DSP:** Decays show the time the voices use (Kick Decay 0.45 s used to read `309 ms`), a 20 Hz cutoff no longer reads `8.00 kHz`, drive dB follows the real pre-shaper gain, and volumes show dB of the applied gain (the default channel level reads `-1.9 dB`).
+
+### Fixed
+- **Sample-Rate Invariance:** Snare, hats, perc noise, sampler grit and XY crush keep the same loudness and tone at 44.1 and 96 kHz (noise density and high-pass voicing are rebuilt at the host rate; these voices are bit-identical to v0.9.3 at 44.1 kHz).
+- **Insert FX Tails:** Dub delays and the snare room ring out after the hit instead of being cut when the voice ends.
+- **Sampler One-Shot Ends:** A 15 ms raised-cosine release replaces the 64-sample linear fade that clicked.
+- **Site Download Links:** Download and manual links always resolve to the latest release.
+
 ## [0.9.3] - 2026-12-07
 
 ### Added

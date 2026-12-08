@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(OldSchoolBox VERSION 0.9.3)
+project(OldSchoolBox VERSION 0.9.4)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -207,6 +207,61 @@ target_link_libraries(perf_bench PRIVATE
     juce::juce_dsp
 )
 add_dependencies(perf_bench OldSchoolBox)
+
+add_executable(quality_audit_probe
+    tests/quality_audit_probe.cpp
+    src/PluginProcessor.cpp
+    src/PluginEditor.cpp
+    src/ui/StepGrid.cpp
+    src/ui/ProHudOverlay.cpp
+    src/core/ParamLayout.cpp
+    src/core/VoiceBank.cpp
+)
+target_include_directories(quality_audit_probe PRIVATE src tests ${CMAKE_CURRENT_BINARY_DIR}/OldSchoolBox_artefacts/JuceLibraryCode)
+target_compile_features(quality_audit_probe PRIVATE cxx_std_17)
+target_compile_definitions(quality_audit_probe PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_USE_OGGVORBIS=0
+    _USE_MATH_DEFINES
+    NOMINMAX
+    JucePlugin_Name="OldSchoolBox"
+)
+target_link_libraries(quality_audit_probe PRIVATE
+    OldSchoolBoxAssets
+    juce::juce_audio_utils
+    juce::juce_dsp
+)
+add_dependencies(quality_audit_probe OldSchoolBox)
+
+# Offline render of the website demo (docs/audio) with the real engine
+add_executable(render_demo
+    tools/render_demo.cpp
+    src/PluginProcessor.cpp
+    src/PluginEditor.cpp
+    src/ui/StepGrid.cpp
+    src/ui/ProHudOverlay.cpp
+    src/core/ParamLayout.cpp
+    src/core/VoiceBank.cpp
+)
+target_include_directories(render_demo PRIVATE src ${CMAKE_CURRENT_BINARY_DIR}/OldSchoolBox_artefacts/JuceLibraryCode)
+target_compile_features(render_demo PRIVATE cxx_std_17)
+target_compile_definitions(render_demo PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_USE_OGGVORBIS=0
+    _USE_MATH_DEFINES
+    NOMINMAX
+    JucePlugin_Name="OldSchoolBox"
+)
+target_link_libraries(render_demo PRIVATE
+    OldSchoolBoxAssets
+    juce::juce_audio_utils
+    juce::juce_dsp
+)
+add_dependencies(render_demo OldSchoolBox)
 
 if(APPLE)
     add_library(malloc_count SHARED tests/tools/malloc_count.c)

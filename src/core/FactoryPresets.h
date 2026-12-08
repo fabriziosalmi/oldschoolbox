@@ -1,5 +1,7 @@
 #pragma once
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 #include <vector>
 #include <JuceHeader.h>
@@ -16,12 +18,58 @@ namespace FactoryPresets
         float       value;
     };
 
+    // Factory presets are levelled to the same integrated loudness, so switching presets live
+    // never jumps by several dB. Measured by quality_audit_probe (full mix, 8 bars at the
+    // preset's nominal tempo, AUTO off); loudnessTrimDb is the correction from that measurement.
+    constexpr double kLoudnessTargetLufs = -14.0;
+
     struct Preset
     {
         const char*                name;
         Scenes::Snapshot           snapshot;
         std::vector<ParamOverride> params;
+        float                      loudnessTrimDb = 0.0f;
     };
+
+    // A cut lowers the master fader (which sits before the limiter, so loud presets also get
+    // less limiting). A boost raises the master fader to the top of its range, then every
+    // channel and sampler level by one common factor, so the mix balance never changes; any
+    // boost beyond the common headroom is left out rather than altering the sound design.
+    inline void applyLoudnessTrim(float trimDb, juce::AudioProcessorValueTreeState& apvts)
+    {
+        if (std::abs(trimDb) < 0.05f) return;
+        auto ranged = [&apvts](const char* id) { return dynamic_cast<juce::RangedAudioParameter*>(apvts.getParameter(id)); };
+        auto value  = [](juce::RangedAudioParameter* p) { return p->convertFrom0to1(p->getValue()); };
+        auto set    = [](juce::RangedAudioParameter* p, float v) { p->setValueNotifyingHost(p->convertTo0to1(v)); };
+
+        auto* master = ranged(ParamId::MASTER_VOL);
+        if (master == nullptr) return;
+        float gain = std::pow(10.0f, trimDb / 20.0f);
+        const float masterNow = value(master);
+        const float masterMax = master->getNormalisableRange().end;
+        if (gain <= 1.0f || masterNow <= 0.0f)
+        {
+            set(master, masterNow * gain);
+            return;
+        }
+        const float masterGain = std::min(gain, masterMax / masterNow);
+        set(master, masterNow * masterGain);
+        gain /= masterGain;
+        if (gain <= 1.0001f) return;
+
+        std::array<juce::RangedAudioParameter*, Sequencer::NUM_CHANNELS + 2> levels {};
+        for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+            levels[static_cast<size_t>(ch)] = ranged(ParamId::vol(ch));
+        levels[Sequencer::NUM_CHANNELS]     = ranged(ParamId::CHAOS_VOL);
+        levels[Sequencer::NUM_CHANNELS + 1] = ranged(ParamId::CHAOS_B_VOL);
+        float common = gain;
+        for (auto* p : levels)
+            if (p != nullptr && value(p) > 0.0f)
+                common = std::min(common, p->getNormalisableRange().end / value(p));
+        if (common <= 1.0001f) return;
+        for (auto* p : levels)
+            if (p != nullptr) set(p, value(p) * common);
+    }
 
     inline void applyParams(const Preset& preset, juce::AudioProcessorValueTreeState& apvts)
     {
@@ -35,6 +83,7 @@ namespace FactoryPresets
             if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(apvts.getParameter(ov.id)))
                 ranged->setValueNotifyingHost(ranged->convertTo0to1(ov.value));
         }
+        applyLoudnessTrim(preset.loudnessTrimDb, apvts);
     }
 
     inline Scenes::Snapshot makeSnapshot(
@@ -294,7 +343,8 @@ namespace FactoryPresets
                     { ParamId::COMP_AMOUNT,   0.46f }, { ParamId::DELAY_SYNC,    3.0f  },
                     { ParamId::DELAY_FB,      0.54f }, { ParamId::DELAY_MIX,     0.24f },
                     { ParamId::TIGHT,         1.0f  },
-                }
+                },
+                -3.0f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Mental Tekno 175",
@@ -312,7 +362,8 @@ namespace FactoryPresets
                     { ParamId::REVERB_MIX,    0.22f }, { ParamId::DELAY_SYNC,    3.0f  },
                     { ParamId::DELAY_FB,      0.58f }, { ParamId::DELAY_MIX,     0.22f },
                     { ParamId::TIGHT,         1.0f  },
-                }
+                },
+                -2.5f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Acidcore 180",
@@ -329,7 +380,8 @@ namespace FactoryPresets
                     { ParamId::MASTER_DRIVE,  0.58f }, { ParamId::COMP_AMOUNT,   0.56f },
                     { ParamId::DELAY_SYNC,    4.0f  }, { ParamId::DELAY_FB,      0.46f },
                     { ParamId::DELAY_MIX,     0.18f }, { ParamId::TIGHT,         1.0f  },
-                }
+                },
+                -3.7f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Hardtek 185",
@@ -344,7 +396,8 @@ namespace FactoryPresets
                     { ParamId::BASS1_DECAY,   0.22f }, { ParamId::BASS2_CUTOFF,  720.0f },
                     { ParamId::BASS2_RESO,    0.74f }, { ParamId::MASTER_DRIVE,  0.52f },
                     { ParamId::COMP_AMOUNT,   0.58f }, { ParamId::TIGHT,         1.0f  },
-                }
+                },
+                -2.8f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Tribecore 190",
@@ -359,7 +412,8 @@ namespace FactoryPresets
                     { ParamId::BASS2_RESO,    0.86f }, { ParamId::BASS2_ACCENT,  0.90f },
                     { ParamId::MASTER_DRIVE,  0.65f }, { ParamId::COMP_AMOUNT,   0.62f },
                     { ParamId::TIGHT,         1.0f  },
-                }
+                },
+                -4.5f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Jungletek / Raggatek",
@@ -375,7 +429,8 @@ namespace FactoryPresets
                     { ParamId::MASTER_DRIVE,  0.34f }, { ParamId::DELAY_SYNC,    3.0f  },
                     { ParamId::DELAY_FB,      0.56f }, { ParamId::DELAY_MIX,     0.24f },
                     { ParamId::COMP_AMOUNT,   0.45f }, { ParamId::TIGHT,         1.0f  },
-                }
+                },
+                -0.3f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Teknival Dub Wall",
@@ -391,7 +446,8 @@ namespace FactoryPresets
                     { ParamId::DELAY_SYNC,    3.0f  }, { ParamId::DELAY_FB,      0.68f },
                     { ParamId::DELAY_MIX,     0.34f }, { ParamId::REVERB_SIZE,   0.78f },
                     { ParamId::REVERB_MIX,    0.28f }, { ParamId::TIGHT,         1.0f  },
-                }
+                },
+                1.2f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Detroit Techno",
@@ -415,7 +471,8 @@ namespace FactoryPresets
                     { ParamId::DELAY_SYNC,    3.0f  }, // 1/8d
                     { ParamId::DELAY_MIX,     0.18f },
                     { ParamId::TIGHT,         1.0f  },
-                }
+                },
+                4.7f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Acid House",
@@ -438,7 +495,8 @@ namespace FactoryPresets
                     { ParamId::DELAY_FB,      0.48f },
                     { ParamId::DELAY_MIX,     0.24f },
                     { ParamId::COMP_AMOUNT,   0.25f },
-                }
+                },
+                0.6f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "UK Garage",
@@ -460,7 +518,8 @@ namespace FactoryPresets
                     { ParamId::REVERB_MIX,    0.16f },
                     { ParamId::COMP_AMOUNT,   0.35f },
                     { ParamId::TIGHT,         1.0f  },
-                }
+                },
+                5.5f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Industrial",
@@ -481,7 +540,8 @@ namespace FactoryPresets
                     { ParamId::REVERB_SIZE,   0.82f },
                     { ParamId::REVERB_MIX,    0.26f },
                     { ParamId::TIGHT,         1.0f  },
-                }
+                },
+                -1.9f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Minimal",
@@ -502,7 +562,8 @@ namespace FactoryPresets
                     { ParamId::DELAY_MIX,     0.15f },
                     { ParamId::REVERB_MIX,    0.10f },
                     { ParamId::TIGHT,         1.0f  },
-                }
+                },
+                7.4f  // loudness trim (dB) to kLoudnessTargetLufs
             },
         };
         return presets;

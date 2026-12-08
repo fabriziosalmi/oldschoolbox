@@ -398,13 +398,16 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     {
         const bool active = voiceBank.isActive(voice);
         const bool audible = sequencer.isChannelAudible(voice);
+        // A finished voice whose insert room / dub delay still holds echoes keeps running its
+        // channel strip on silence, so the tail rings out instead of freezing until the next hit.
+        const bool insertTail = channelFx.hasAudibleTail(voice);
 
         // Inactive voices only tick the bass sidechain. Muted voices keep rendering
         // (so their envelopes advance in real time) and fade through a ~5 ms ramp,
         // so mute, unmute and solo never cut a waveform mid-cycle.
         float& gSm = smAudible[idx(voice)];
         const float gTarget = audible ? 1.0f : 0.0f;
-        if (!active)
+        if (!active && !insertTail)
         {
             gSm = gTarget;
             if (voice >= OsbBus::BASS1)

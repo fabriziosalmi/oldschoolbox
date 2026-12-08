@@ -128,7 +128,7 @@ def extract_params(id_map: dict[str, str], buses: list[str]) -> list[Param]:
     # Preserve declaration order in ParamLayout.cpp
     pattern = re.compile(
         r'addF\(ParamId::(\w+),\s*"([^"]+)",\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^)]+)\)'
-        r'|AudioParameterFloat>\(\s*juce::ParameterID\{\s*ParamId::(\w+),\s*1\s*\},\s*"([^"]+)",\s*makeLogCutoffRange\(\),\s*([^)]+)\)'
+        r'|AudioParameterFloat>\(\s*juce::ParameterID\{\s*ParamId::(\w+),\s*1\s*\},\s*"([^"]+)",\s*makeLogCutoffRange\(\),\s*([^,)]+)[,)]'
         r'|AudioParameterInt>\(\s*juce::ParameterID\{\s*ParamId::(\w+),\s*1\s*\},\s*"([^"]+)",\s*([^,]+),\s*([^,]+),\s*([^)]+)\)'
         r'|AudioParameterBool>\(\s*juce::ParameterID\{\s*ParamId::(\w+),\s*1\s*\},\s*"([^"]+)",\s*(true|false)\)',
         re.S,

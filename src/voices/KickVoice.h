@@ -29,6 +29,7 @@ public:
     void prepare(double sr)
     {
         sampleRate = std::max(8000.0, sr);
+        noiseGen.setSampleRate(sampleRate);
         phase = 0.0;
         subPhase = 0.0;
         knockPhase = 0.0;
