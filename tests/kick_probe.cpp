@@ -100,6 +100,28 @@ bool check(bool ok, const char* name)
     std::printf("%s: %s\n", name, ok ? "ok" : "FAIL");
     return ok;
 }
+
+// Mean frequency over [startSec, endSec) from the rising zero crossings (linear interpolation).
+double pitchHz(const std::vector<float>& audio, double startSec, double endSec)
+{
+    const int start = static_cast<int>(startSec * sampleRate);
+    const int end = std::min(static_cast<int>(endSec * sampleRate), static_cast<int>(audio.size()));
+    double first = -1.0, last = -1.0;
+    int crossings = 0;
+    for (int i = std::max(1, start); i < end; ++i)
+    {
+        const float a = audio[static_cast<size_t>(i - 1)];
+        const float b = audio[static_cast<size_t>(i)];
+        if (a < 0.0f && b >= 0.0f)
+        {
+            const double t = (i - 1) + static_cast<double>(a) / static_cast<double>(a - b);
+            if (first < 0.0) first = t;
+            last = t;
+            ++crossings;
+        }
+    }
+    return crossings >= 2 ? (crossings - 1) * sampleRate / (last - first) : 0.0;
+}
 }
 
 int main()
@@ -160,6 +182,18 @@ int main()
                 rumble.tailRms, dryRumble.tailRms, rumble.peak, rumble.mean);
     ok &= check(rumble.finite && rumble.peak < 0.985f && std::abs(rumble.mean) < 0.012, "rumble bounded + dc safe");
     ok &= check(rumble.tailRms > dryRumble.tailRms * 1.15, "rumble lifts sub tail");
+
+    // 808 "sigh": with no pitch envelope the body still starts sharp (+8% at full level) and
+    // relaxes to the set tune as it decays. Body tau = 0.3 * decay = 240 ms here.
+    {
+        const auto sigh = render({ 60.0f, 0.80f, 0.0f, 0.0f, 0.0f, 0.0f });
+        const double earlyHz = pitchHz(sigh, 0.020, 0.120);
+        const double lateHz = pitchHz(sigh, 0.500, 0.800);
+        std::printf("sigh f0 20-120 ms %.2f Hz, 500-800 ms %.2f Hz, ratio %.4f\n",
+                    earlyHz, lateHz, earlyHz / std::max(1e-9, lateHz));
+        ok &= check(earlyHz > lateHz * 1.03 && earlyHz < lateHz * 1.10, "body pitch relaxes as the hit decays");
+        ok &= check(std::abs(lateHz / 60.0 - 1.0) < 0.02, "tail settles on the set tune");
+    }
 
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

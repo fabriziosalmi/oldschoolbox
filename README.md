@@ -87,6 +87,7 @@ Muted or non-soloed channels still tick their sidechain envelopes to avoid state
 - 2x oversampled body oscillator via `fastSin` (parabolic approximation)
 - HP-filtered click transient at 3 kHz
 - Asymmetric tanh drive with even-harmonic bias
+- Level-dependent pitch (808 "sigh"): the body starts 8% sharp at full level and relaxes to the set tune as it decays
 - Output LP filter at 12 kHz (bandwidth limiting)
 
 ### Snare (SnareVoice)
@@ -141,13 +142,14 @@ Muted or non-soloed channels still tick their sidechain envelopes to avoid state
 Hardware-modeled 303 emulation with the following techniques:
 
 - **HP resonance feedback**: 150 Hz high-pass in the filter feedback loop (nasal resonance character)
-- **4x oversampling** with windowed-sinc FIR decimation on the oscillator and nonlinear ladder stage
+- **Oversampling to 176-192 kHz** (4x up to 48 kHz, 2x at 88.2 / 96 kHz, 1x from 176.4 kHz) with windowed-sinc FIR decimation on the oscillator and nonlinear ladder stage
 - **Component tolerance**: per-stage gain mismatch of 0.5%, seeded per instance
 - **Thermal drift**: slow LFO at 0.15 Hz modulating pitch by 2 cents
 - **Self-oscillation tuning**: feedback gain calibrated for clean sine at high resonance
-- **Accent side-effect**: accent increases filter decay time, not just level
-- **Capacitor accumulation**: filter envelope does not reset on legato (charge buildup)
-- **Asymmetric slide**: portamento is faster ascending than descending
+- **Accent side-effect**: an accented step shortens the filter decay, not just lifts the level
+- **Accent sweep follows resonance**: the accent filter sweep decays with a time constant of 15 ms x (1 + 2 x reso), and stacked legato accents accumulate charge
+- **Legato filter envelope**: a slid note keeps the running filter sweep instead of reopening it
+- **Asymmetric slide**: only slid notes glide, faster ascending than descending; a plain note starts at its own pitch
 - **Gate click transient**: 0.5 ms DC bump at note onset
 - **VCA bleed**: 0.03% signal leakage when gate is closed
 - **Pre-filter drive**: accent-modulated input saturation

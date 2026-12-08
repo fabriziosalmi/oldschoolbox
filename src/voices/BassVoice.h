@@ -8,8 +8,8 @@
 // - HP in feedback loop (303 reso loses bass)
 // - oversampled to ~176-192 kHz at every host rate (cleaner resonance/drive harmonics)
 // - Accent shortens decay (circuit side-effect)
-// - Capacitor accumulation (envelope doesn't reset on legato)
-// - Asymmetric slide (up faster, down slower — RC circuit behavior)
+// - Legato keeps the running filter envelope; stacked accents accumulate charge
+// - Asymmetric slide on slid notes only (up faster, down slower — RC circuit behavior)
 // - Gate click transient (VCA DC bump)
 // - VCA bleed (subtle oscillator leakage when "off")
 // - Post-filter waveshaping + DC blocker
@@ -47,8 +47,8 @@ struct BassVoice
             : 0.0f;
         attackRampInc = 1.0f / static_cast<float>(std::max(1.0, 0.0005 * sr)); // 0.5 ms anti-click ramp
         accentEnvCoeff = static_cast<float>(std::exp(-1.0 / (0.045 * sr)));
-        // Dedicated accent "Wow" RC capacitor (~160ms) — consecutive accents accumulate charge
-        accentResCoeff = static_cast<float>(std::exp(-1.0 / (0.160 * sr)));
+        // Dedicated accent "wow" envelope; its time constant follows resonance (updateEnvelopeCoeffs)
+        accentResCoeff = accentSweepCoeff();
         accentResEnv = 0.0f;
         // Thermal drift LFO increment (~0.15Hz)
         thermalInc = static_cast<float>(Dsp::TWO_PI * 0.15 / sr);
@@ -95,7 +95,11 @@ struct BassVoice
         targetFreq = midiNoteToHz(midiNote);
         const bool wasActive = active;
         const bool retrigger = !slide || !wasActive;
-        if (!wasActive) currentFreq = targetFreq;
+        // Only a slid note glides. A plain note starts at its own pitch even while the previous one
+        // is still releasing (with a 50% gate it always is), as on the TB-303, where the slide RC is
+        // switched in by the slide flag alone. Before, every note glided: a plain C3 -> C4 step
+        // averaged 168 Hz over its first 5-25 ms instead of 261.6 Hz (acid303_probe).
+        if (retrigger) currentFreq = targetFreq;
         vel = velocity;
         stepAccent = accented ? 1.0f : 0.0f;
         if (accented)
@@ -123,10 +127,10 @@ struct BassVoice
             attackRamp = 0.0f;
         }
 
-        // Capacitor accumulation: slide/legato changes pitch without a hard envelope reset.
-        if (!retrigger)
-            filterEnv = std::min(1.0f, filterEnv + 0.85f);  // accumulate charge
-        else
+        // A slid note keeps the running filter envelope, as on the TB-303, where a slide holds the
+        // gate and the envelope is not retriggered: the first note's sweep carries on through the
+        // slide instead of reopening (it used to add 0.85 of a full sweep).
+        if (retrigger)
             filterEnv = 1.0f;
 
         // Gate click transient (VCA DC bump — ~0.5ms)
@@ -142,6 +146,8 @@ struct BassVoice
     }
 
     void noteOff() { releasing = true; }
+    // Time constant of the accent filter sweep in use, in seconds (read by the tests).
+    double accentSweepTauSec() const { return -1.0 / (std::log(static_cast<double>(accentResCoeff)) * sampleRate); }
     bool isActive() const { return active && samplesRemaining > 0; }
 
     float tick()
@@ -375,6 +381,18 @@ private:
         const double effectiveDecay = std::max(0.01, static_cast<double>(params.decay) * (1.0 - accentDrive * 0.40));
         filterEnvCoeff = static_cast<float>(std::exp(-1.0 / (effectiveDecay * sampleRate)));
         ampDecayCoeff = static_cast<float>(std::exp(-1.0 / (std::max(0.045, static_cast<double>(params.decay) * 1.35) * sampleRate)));
+        accentResCoeff = accentSweepCoeff();
+    }
+
+    // Accent filter sweep time constant: 15 ms * (1 + 2 * reso), so a resonant accent rings longer
+    // and a dry one snaps; it was a fixed 160 ms. Chosen in a listening A/B against the fixed value.
+    double accentSweepTau() const
+    {
+        return 0.015 * (1.0 + 2.0 * std::clamp(static_cast<double>(params.reso), 0.0, 1.0));
+    }
+    float accentSweepCoeff() const
+    {
+        return static_cast<float>(std::exp(-1.0 / (accentSweepTau() * sampleRate)));
     }
 
     struct LadderCoeffs
