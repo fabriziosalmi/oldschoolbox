@@ -186,10 +186,10 @@ The ladder feedback gain $k$ reaches self-oscillation at high resonance. The acc
 
 ## 3.4 Sidechain and effect ducking
 
-Two envelopes follow every kick hit. The bass sidechain lowers `BASS` and `ACID` by the amount set in `sc_bass1` and `sc_bass2`; the effect ducking lowers the wet signal of the delay, the reverb and the samplers.
+Two envelopes follow every kick hit. The bass sidechain ducks `BASS` and `ACID` by the amount set in `sc_bass1` and `sc_bass2`; the effect ducking lowers the wet signal of the delay, the reverb and the samplers. On `BASS` the duck acts on the low end only, where the kick sits: a low shelf at 150 Hz whose gain follows the envelope, so the upper harmonics of the bass keep their level. With `sc_bass1` at 0.5 the shelf takes -5.9 dB at 60 Hz, -4.2 dB at 120 Hz, -1.5 dB at 200 Hz and -0.4 dB at 300 Hz; at rest it passes the bass untouched. `ACID` is ducked over its whole band: its 135 Hz high-pass leaves almost nothing below 120 Hz.
 
 $$
-\begin{aligned} g_{bass} = 1 - e(t),\quad e \to \min(A,\,0.98)\ \text{in}\ 1\ \mathrm{ms},\quad \tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to 0.45\,v\ \text{with release}\ 0.12\ \mathrm{s} \end{aligned}
+\begin{aligned} g_{bass} = 1 - e(t)\ (\texttt{BASS}:\ \text{low-shelf gain at}\ 150\ \mathrm{Hz},\ S = 1),\quad e \to \min(A,\,0.98)\ \text{in}\ 1\ \mathrm{ms},\quad \tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to 0.45\,v\ \text{with release}\ 0.12\ \mathrm{s} \end{aligned}
 $$
 
 $A$ is `sc_bass1` or `sc_bass2` and $v$ the kick velocity. At full velocity the effect wet signal drops by 5.2 dB at the peak of the duck.
@@ -1060,7 +1060,7 @@ File and symbol of the C++ source for every formula in this manual. At generatio
 | 2 | Kick envelopes and mix | `src/voices/KickVoice.h, KickVoice::noteOn (bodyDecayCoeff, subDecayCoeff) and tick (core dry mix)` |
 | 3 | 303 filter cutoff | `src/voices/BassVoice.h, BassVoice::tick (envOct, accentOct, baseCutoff, modCutoff)` |
 | 4 | 303 resonance, feedback gain and envelopes | `src/voices/BassVoice.h, BassVoice::tick (cachedBaseReso), computeLadderCoeffs (k), updateEnvelopeCoeffs, accentSweepTau` |
-| 5 | Kick sidechain and effect ducking | `src/core/VoiceBank.h (sidechain ducker), src/core/VoiceBank.cpp (fxDuck.trigger, fxDuck.prepare)` |
+| 5 | Kick sidechain and effect ducking | `src/core/VoiceBank.h (sidechain ducker), src/core/DuckShelf.h, src/core/VoiceBank.cpp (fxDuck.trigger, fxDuck.prepare)` |
 | 6 | Swing and micro-timing | `src/core/TransportSync.h, TransportSync::process (swingFactor, ppqPerPair, nominalPpq, scheduledPpq)` |
 | 7 | Probability, humanise and 303 note | `src/core/TransportSync.h, TransportSync::process (probability gate, humanise, bass note and accent)` |
 | 8 | Euclidean hit positions | `src/core/Euclidean.h (position of hit i)` |

@@ -19,6 +19,19 @@ from typing import Callable
 import manual_labels
 from manual_labels import n
 
+
+def duck_shelf_db(f: float, f0: float, gain: float, fs: float = 48000.0) -> float:
+    """Magnitude in dB of the RBJ low shelf (S = 1) of src/core/DuckShelf.h at frequency f."""
+    a = math.sqrt(gain)
+    w0 = 2 * math.pi * f0 / fs
+    c, al = math.cos(w0), math.sin(w0) / 2 * math.sqrt(2)
+    sa = math.sqrt(a)
+    b = (a * ((a + 1) - (a - 1) * c + 2 * sa * al), 2 * a * ((a - 1) - (a + 1) * c), a * ((a + 1) - (a - 1) * c - 2 * sa * al))
+    d = ((a + 1) + (a - 1) * c + 2 * sa * al, -2 * ((a - 1) + (a + 1) * c), (a + 1) + (a - 1) * c - 2 * sa * al)
+    z = complex(math.cos(2 * math.pi * f / fs), math.sin(2 * math.pi * f / fs))
+    h = (b[0] + b[1] / z + b[2] / z ** 2) / (d[0] + d[1] / z + d[2] / z ** 2)
+    return 20 * math.log10(abs(h))
+
 # Chapter numbers are fixed here so cross-references cannot drift; build_manual() asserts them.
 CH = {
     "overview": 1, "start": 2, "voices": 3, "seq": 4, "samplers": 5, "strip": 6,
@@ -609,20 +622,32 @@ def ch_voices(doc: Doc) -> None:
         f"{n(v('accent_vel'))} (sezione 4.4)."))
 
     doc.h2("Sidechain and effect ducking", "Sidechain e ducking degli effetti")
+    f0 = v("duck_shelf_hz")
+    shelf = {f: duck_shelf_db(f, f0, 0.5) for f in (60, 120, 200, 300)}
     doc.p(T(
-        "Two envelopes follow every kick hit. The bass sidechain lowers `BASS` and `ACID` by the amount set in "
+        "Two envelopes follow every kick hit. The bass sidechain ducks `BASS` and `ACID` by the amount set in "
         "`sc_bass1` and `sc_bass2`; the effect ducking lowers the wet signal of the delay, the reverb and the "
-        "samplers.",
+        f"samplers. On `BASS` the duck acts on the low end only, where the kick sits: a low shelf at {n(f0)} Hz "
+        "whose gain follows the envelope, so the upper harmonics of the bass keep their level. With `sc_bass1` "
+        f"at 0.5 the shelf takes {n(round(shelf[60], 1))} dB at 60 Hz, {n(round(shelf[120], 1))} dB at 120 Hz, "
+        f"{n(round(shelf[200], 1))} dB at 200 Hz and {n(round(shelf[300], 1))} dB at 300 Hz; at rest it passes the "
+        f"bass untouched. `ACID` is ducked over its whole band: its {n(v('bass2_hp'))} Hz high-pass leaves almost "
+        "nothing below 120 Hz.",
         "Due inviluppi seguono ogni colpo di kick. Il sidechain dei bassi abbassa `BASS` e `ACID` della quantità "
         "impostata in `sc_bass1` e `sc_bass2`; il ducking degli effetti abbassa il segnale wet di delay, "
-        "riverbero e sampler."))
+        f"riverbero e sampler. Su `BASS` il duck agisce solo sul basso, dove sta il kick: un low shelf a {n(f0)} Hz "
+        "il cui guadagno segue l'inviluppo, così le armoniche alte del basso mantengono il loro livello. Con "
+        f"`sc_bass1` a 0.5 lo shelf toglie {n(round(shelf[60], 1))} dB a 60 Hz, {n(round(shelf[120], 1))} dB a "
+        f"120 Hz, {n(round(shelf[200], 1))} dB a 200 Hz e {n(round(shelf[300], 1))} dB a 300 Hz; a riposo lascia "
+        f"passare il basso intatto. `ACID` è abbassato su tutta la banda: il suo passa-alto a {n(v('bass2_hp'))} Hz "
+        "lascia quasi nulla sotto 120 Hz."))
     doc.formula(
-        r"\begin{aligned} g_{bass} = 1 - e(t),\quad e \to \min(A,\,@cap@)\ \text{in}\ @att@\ \mathrm{ms},\quad "
+        r"\begin{aligned} g_{bass} = 1 - e(t)\ (\texttt{BASS}:\ \text{low-shelf gain at}\ @f0@\ \mathrm{Hz},\ S = 1),\quad e \to \min(A,\,@cap@)\ \text{in}\ @att@\ \mathrm{ms},\quad "
         r"\tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ "
         r"g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to @fd@\,v\ \text{with release}\ @fr@\ \mathrm{s} \end{aligned}",
-        "src/core/VoiceBank.h (sidechain ducker), src/core/VoiceBank.cpp (fxDuck.trigger, fxDuck.prepare)",
+        "src/core/VoiceBank.h (sidechain ducker), src/core/DuckShelf.h, src/core/VoiceBank.cpp (fxDuck.trigger, fxDuck.prepare)",
         "Kick sidechain and effect ducking", "Sidechain del kick e ducking degli effetti",
-        cap=v("sc_cap"), att=v("sc_attack_s") * 1000, fd=v("fxduck_amt"), fr=v("fxduck_rel"))
+        cap=v("sc_cap"), att=v("sc_attack_s") * 1000, fd=v("fxduck_amt"), fr=v("fxduck_rel"), f0=v("duck_shelf_hz"))
     doc.p(T(
         f"$A$ is `sc_bass1` or `sc_bass2` and $v$ the kick velocity. At full velocity the effect wet signal drops by "
         f"{n(round(-20 * math.log10(1 - v('fxduck_amt')), 1))} dB at the peak of the duck.",

@@ -192,6 +192,7 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     # Sidechain and FX ducking (VoiceBank)
     ("sc_attack_s", "src/core/VoiceBank.h", r"attackCoeff = 1\.0f - .*?\(" + NUM + r" \* sr\)", 1),
     ("sc_cap", "src/core/VoiceBank.h", r"std::clamp\(amount, 0\.0f, " + NUM + r"f\)", 1),
+    ("duck_shelf_hz", "src/core/VoiceBank.h", r"kDuckShelfHz = " + NUM + r";", 1),
     ("fxduck_amt", "src/core/VoiceBank.cpp", r"fxDuck\.trigger\(" + NUM + r"f \* vel\)", 1),
     ("fxduck_rel", "src/core/VoiceBank.cpp", r"fxDuck\.prepare\(sr, " + NUM + r"f\)", 1),
     ("tight_decay", "src/core/VoiceBank.cpp", r"\? " + NUM + r"f : 1\.0f;", 1),
@@ -409,7 +410,14 @@ def run_guards() -> None:
     guard("src/core/VoiceBank.h",
           "targetEnv = std::clamp(amount, 0.0f, 0.98f);",
           "return 1.0f - env;")
-    guard("src/core/VoiceBank.cpp", "if (isBass) s *= sidechain[sc].tick();")
+    guard("src/core/VoiceBank.cpp",
+          "if (lowBand) s = duckShelf[sc].process(s, sidechain[sc].tick());",
+          "else if (isBass) s *= sidechain[sc].tick();")
+    guard("src/core/VoiceBank.h", "std::array<bool, 2> lowBandDuck { true, false };")
+    guard("src/core/DuckShelf.h",
+          "alpha = static_cast<float>(std::sin(w0) / 2.0 * std::sqrt(2.0));",
+          "const float A = std::sqrt(gain), sA = std::sqrt(A);",
+          "const float b0 = A * (ap - am * cosW + k) * inv;")
     guard("src/core/GlueCompressor.h",
           "reductionDb = (kneePos * kneePos / (2.0f * kneeDb)) * ratioFactor;",
           "ratioFactor = 1.0f - 1.0f / ratio;",

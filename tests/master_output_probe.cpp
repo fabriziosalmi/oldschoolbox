@@ -11,6 +11,7 @@
 #include "core/Chaosillator.h"
 #include "core/PlateReverb.h"
 #include "TruePeakMeterChecks.h"
+#include "DuckShelfChecks.h"
 
 namespace
 {
@@ -356,6 +357,7 @@ int main()
     }
 
     ok &= tpm::truePeakAndMeterChecks();
+    ok &= duckchk::duckShelfChecks();
 
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -12,6 +12,7 @@
 #include "../voices/BassVoice.h"
 #include "BusLayout.h"
 #include "BeatLfo.h"
+#include "DuckShelf.h"
 
 // Sidechain ducker: kick triggers a click-free 1 ms attack / exponential release envelope.
 struct SidechainDucker
@@ -81,6 +82,10 @@ public:
 
     void setLfoBank(const BeatLfoBank* bank) { lfoBank = bank; }
 
+    // Kick ducking of each bass channel: below kDuckShelfHz only (DuckShelf), or the whole band.
+    static constexpr double kDuckShelfHz = 150.0;
+    std::array<bool, 2> lowBandDuck { true, false };
+
 private:
     juce::AudioProcessorValueTreeState& apvts;
     const BeatLfoBank* lfoBank = nullptr;
@@ -96,6 +101,7 @@ private:
 
     // Sidechain duckers (one per bass channel + one for Master Reverb/Delay wet)
     std::array<SidechainDucker, 2> sidechain;
+    std::array<DuckShelf, 2> duckShelf;
     SidechainDucker fxDuck;
 
     std::array<std::atomic<bool>, OsbBus::COUNT> uiTriggers {};
