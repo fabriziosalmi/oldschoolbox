@@ -161,7 +161,8 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("gc_makeup_ref", "src/core/GlueCompressor.h", r"makeupScale = std::clamp\(reductionDb / " + NUM + r"f", 1),
     ("gc_det", "src/core/GlueCompressor.h", r"detector = rms \* " + NUM + r"f \+ rawPeak \* " + NUM + r"f", 2),
     # Limiter (MasterLimiter.h)
-    ("lim_look_s", "src/core/MasterLimiter.h", r"lookaheadSamples = std::clamp\(static_cast<int>\(std::round\(" + NUM + r" \* sampleRate\)\)", 1),
+    ("lim_look_s", "src/core/MasterLimiter.h", r"effectiveLookahead = std::clamp\(static_cast<int>\(std::round\(" + NUM + r" \* sampleRate\)\)", 1),
+    ("tp_det", "src/core/TruePeak.h", r"using TruePeakDetector = TruePeakDetectorT<" + NUM + r", " + NUM + r">;", 2),
     ("lim_fast_rel_s", "src/core/MasterLimiter.h", r"fastRelCoef\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
     ("lim_slow_atk_s", "src/core/MasterLimiter.h", r"slowAtkCoef\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
     ("lim_slow_rel_s", "src/core/MasterLimiter.h", r"slowRelCoef\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
@@ -344,8 +345,9 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("auto_vel_walk", "src/core/AutoMode.h", r"\(int\)\(rng % " + NUM + r"u\) - " + NUM + r";", 2),
     ("auto_vel_floor", "src/core/AutoMode.h", r"if \(nv < " + NUM + r"\)", 1),
     # Meters
-    ("lufs_tc", "src/core/OutputAnalyzer.h", r"lufsCoef = 1\.0f - static_cast<float>\(std::exp\(-1\.0 / \(" + NUM + r" \* fs\)\)\)", 1),
-    ("lufs_off", "src/core/OutputAnalyzer.h", r"std::clamp\(" + NUM + r"f \+ 10\.0f \* std::log10\(lufsPowLocal\), " + NUM + r"f, " + NUM + r"f\)", 3),
+    ("lufs_sub_s", "src/core/OutputAnalyzer.h", r"subLen = std::max\(1, static_cast<int>\(std::lround\(" + NUM + r" \* fs\)\)\)", 1),
+    ("lufs_blocks", "src/core/OutputAnalyzer.h", r"static constexpr int kSubBlocks = " + NUM + r";", 1),
+    ("lufs_off", "src/core/OutputAnalyzer.h", r"std::clamp\(" + NUM + r" \+ 10\.0 \* std::log10\(meanPow\), " + NUM + r", " + NUM + r"\)", 3),
     # Presets
     ("lufs_target", "src/core/FactoryPresets.h", r"kLoudnessTargetLufs = " + NUM, 1),
     ("trim_floor", "src/core/FactoryPresets.h", r"std::abs\(trimDb\) < " + NUM + r"f", 1),
@@ -414,7 +416,18 @@ def run_guards() -> None:
           "const float gain = std::pow(10.0f, (makeupDb * makeupScale - reductionDb) / 20.0f);")
     guard("src/core/MasterLimiter.h",
           "grDb = (x * x) / (2.0f * kKneeDb);",
-          "const float inL = L * headroomGain;")
+          "const float inL = L * headroomGain;",
+          "lookaheadSamples = effectiveLookahead + TruePeakDetector::kDelay;",
+          "const float peak = std::max(tpL.process(inL), tpR.process(inR));")
+    guard("src/core/TruePeak.h",
+          "static constexpr int kDelay = Half + 1;",
+          "static constexpr int kTaps = 2 * Half;",
+          "pk = std::max(pk, sb + (sa - sc) * (sa - sc) / (8.0 * curv));")
+    guard("src/core/OutputAnalyzer.h",
+          "subPow += static_cast<double>(kwL) * kwL + static_cast<double>(kwR) * kwR;",
+          "subTp = std::max(subTp, std::max(tpL.process(L), tpR.process(R)));",
+          "const double meanPow = sum / (static_cast<double>(kSubBlocks) * subLen);",
+          "float getPsrDb() const { return getTruePeakDb() - getShortTermLufs(); }")
     guard("src/core/TransportSync.h",
           "const double nominalPpq = static_cast<double>(pIdx) * ppqPerPair + (isOdd ? swingFactor * ppqPerPair : 0.0);",
           "const double scheduledPpq = nominalPpq + (static_cast<double>(mt) / 100.0) * ppqPerStep;",

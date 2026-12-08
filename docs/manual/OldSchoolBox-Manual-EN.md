@@ -31,7 +31,7 @@ The manual follows the order in which you meet the instrument: signal flow (this
 | Parameters | 91 automatable APVTS parameters, smoothed with a 10 ms time constant |
 | Sequencer | 1 to 64 steps per channel (independent polyrhythms); events are split at their exact sample offset |
 | Anti-click | 5 ms linear ramps on mute, solo, `TIGHT` and `MONO <120`; 10 ms ramps on the isolator kills and the X-Y pad; 12 ms time constant on `KILL SUB` |
-| Latency | the limiter lookahead of 1.5 ms is reported to the host (66 samples at 44.1 kHz, 72 at 48 kHz) |
+| Latency | the limiter lookahead of 1.5 ms plus the 33-sample delay of its true-peak detector is reported to the host (99 samples at 44.1 kHz, 105 at 48 kHz) |
 | Output ceiling | -0.300457 dB (0.966 linear), see section 7.9 |
 | Real-time safety | no heap allocation inside `processBlock`; lock-free atomics between UI and audio |
 
@@ -525,16 +525,16 @@ $w$ is `dj_filter` (-1 to +1). The host shows `BYPASS` for $|w| \le 0.012$; the 
 
 ## 7.9 Output fader, limiter and meters
 
-The `OUT` fader (`master_vol`, 0 to 1.25) scales the signal before the limiter. The limiter has a 1.5 ms lookahead, estimates inter-sample peaks with a 4x Catmull-Rom interpolator, applies a fixed pre-gain of -1.5 dB and a threshold of -0.92 dB, and uses two release stages (fast 35 ms for transients, slow 140 ms for sustained bass; the larger of the two envelopes wins). A soft saturation holds the output under the ceiling.
+The `OUT` fader (`master_vol`, 0 to 1.25) scales the signal before the limiter. The limiter has a 1.5 ms lookahead and reads inter-sample peaks with a 4x oversampled true-peak detector, the method of ITU-R BS.1770 Annex 2: a polyphase windowed-sinc filter with 64 taps per phase (Kaiser window, beta 6) and a parabolic refinement of each local maximum. It applies a fixed pre-gain of -1.5 dB and a threshold of -0.92 dB, and uses two release stages (fast 35 ms for transients, slow 140 ms for sustained bass; the larger of the two envelopes wins). A soft saturation holds the output under the ceiling. `master_output_probe` drives the EBU Tech 3341 true-peak signals, sines and white noise to +6 dBTP into it at 44.1, 48 and 96 kHz and checks that the output stays at or below -0.30 dBTP.
 
 $$
 o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o & o > 1.5 \\ \dfrac{(o + 1.5)^2}{2\cdot 3} & |o| \le 1.5 \\ 0 & \text{otherwise} \end{cases} \qquad \text{ceiling} = 0.966\ (-0.3\ \mathrm{dB})
 $$
 
-The analyzer feeds the L/R peak and RMS meters, the gain-reduction meter, the oscilloscope, an 8-band spectrum and a short-term loudness readout. The loudness is the K-weighted power integrated with a 1.5 s time constant:
+The analyzer feeds the L/R peak and RMS meters, the gain-reduction meter, the oscilloscope, an 8-band spectrum and the loudness readouts, which follow EBU Tech 3341. Short-term loudness (`LUFS`) is the K-weighted power of both channels over a sliding rectangular window of 3 s, made of 300 sub-blocks of 10 ms and updated at every sub-block, with no gating. True peak (`dBTP`) is read by the same 4x detector as the limiter. The telemetry bar shows the short-term loudness and the highest true peak of the last 3 s; the oscilloscope header adds `PSR`, that true peak minus the short-term loudness; the master meter shows the short-term loudness. `master_output_probe` checks the EBU cases 1, 2, 9 and 11 (within 0.1 LU) and 15 to 23 (within +0.2/-0.4 dB) at 44.1, 48 and 96 kHz.
 
 $$
-\mathrm{LUFS}_{ST} = \mathrm{clamp}\big(-0.691 + 10\log_{10} P,\ -60,\ +6\big)
+\mathrm{LUFS}_{S} = \mathrm{clamp}\Big(-0.691 + 10\log_{10} \frac{1}{N M}\sum_{j=1}^{N} P_j,\ -60,\ +6\Big)\qquad N = 300,\ M = 10\ \mathrm{ms}\cdot f_s
 $$
 
 ---
@@ -1082,6 +1082,6 @@ File and symbol of the C++ source for every formula in this manual. At generatio
 | 24 | Chaosillator DUB, CRUSH and GATE modes | `src/core/Chaosillator.h, processBlock (DUB, CRUSH, GATE modes)` |
 | 25 | DJ wash cutoff, damping and mix | `src/PluginProcessor.cpp, processBlock (cachedDjK, cachedDjMix, fc); src/core/ParamText.h (djCutoffHz)` |
 | 26 | Limiter gain reduction and ceiling | `src/core/MasterLimiter.h, process (soft knee, softCeil); src/PluginProcessor.cpp (setThreshold, setCeiling)` |
-| 27 | Short-term loudness readout | `src/core/OutputAnalyzer.h (lufsCoef, shortTermLufsOut)` |
+| 27 | Short-term loudness readout | `src/core/OutputAnalyzer.h, closeSubBlock (P_j: sum of the K-weighted L^2 + R^2 of sub-block j)` |
 | 28 | Preset loudness trim | `src/core/FactoryPresets.h, applyLoudnessTrim` |
 | 29 | Host text conversions | `src/core/ParamText.h (Gain, Drive, djCutoffHz)` |

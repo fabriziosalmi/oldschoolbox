@@ -3,24 +3,35 @@
 #include <array>
 #include <cmath>
 #include "../voices/DspConstants.h"
+#include "TruePeak.h"
 
 // Master true-peak lookahead soft limiter.
 //
 // Features:
-//   1. 1.5 ms lookahead delay line (fixed-size RT-safe ring buffer, reported via getLatencySamples())
-//   2. 4-point Catmull-Rom 4× inter-sample True-Peak estimator
+//   1. 1.5 ms lookahead delay line plus the true-peak detector delay (fixed-size RT-safe ring
+//      buffer, reported via getLatencySamples())
+//   2. True-peak detector: 4x polyphase windowed-sinc interpolation with parabolic refinement
+//      (TruePeak.h), measured within 0.02 dB of a 16x reference on sines from 0.5 to 20 kHz.
+//      It replaced a Catmull-Rom 4x estimate that under-read high-frequency peaks by up to
+//      1.3 dB, so the output reached +0.39 dBTP on EBU Tech 3341 case 22 and +3.35 dBTP on
+//      white noise (48 kHz, input at +6 dBTP).
 //   3. Peak-hold across the lookahead window + smooth 1.5 ms attack ramp so fast 170 BPM
 //      kick transients are attenuated cleanly BEFORE hitting the output stage (no transient crunch)
-//   4. 80 ms release + -3 dB soft knee + -0.3 dBTP softCeil safety net
+//   4. Dual release (35 ms transient, 140 ms sustained) + 3 dB soft knee + -0.3 dBTP softCeil
+//      safety net on the samples
 class MasterLimiter
 {
 public:
     void prepare(double sr)
     {
         sampleRate       = std::max(8000.0, sr);
-        lookaheadSamples = std::clamp(static_cast<int>(std::round(0.0015 * sampleRate)), 1, kMaxLookahead - 1);
+        // The detector reads each sample TruePeakDetector::kDelay samples after it enters, so the
+        // delay line is that much longer: the gain still gets the full 1.5 ms to come down.
+        const int effectiveLookahead = std::clamp(static_cast<int>(std::round(0.0015 * sampleRate)), 1,
+                                                  kMaxLookahead - 1 - TruePeakDetector::kDelay);
+        lookaheadSamples = effectiveLookahead + TruePeakDetector::kDelay;
         // Attack time constant = lookahead / 4.5 -> reaches ~98.9% of target GR right as transient exits delay
-        const double attackSec = static_cast<double>(lookaheadSamples) / (4.5 * sampleRate);
+        const double attackSec = static_cast<double>(effectiveLookahead) / (4.5 * sampleRate);
         attackCoef    = static_cast<float>(std::exp(-1.0 / std::max(1.0, attackSec * sampleRate)));
         fastRelCoef   = static_cast<float>(std::exp(-1.0 / (0.035 * sampleRate))); // 35 ms transient recovery
         slowAtkCoef   = static_cast<float>(std::exp(-1.0 / (0.025 * sampleRate))); // 25 ms sustained-program detector
@@ -39,8 +50,8 @@ public:
         writePos  = 0;
         delayL.fill(0.0f);
         delayR.fill(0.0f);
-        histL = {};
-        histR = {};
+        tpL.reset();
+        tpR.reset();
     }
 
     int getLatencySamples() const noexcept { return lookaheadSamples; }
@@ -73,12 +84,8 @@ public:
         float outR = delayR[static_cast<size_t>(readPos)];
         writePos = (writePos + 1) & kMask;
 
-        // 4× Catmull-Rom cubic True-Peak estimator on incoming (lookahead) audio
-        histL[0] = histL[1]; histL[1] = histL[2]; histL[2] = histL[3]; histL[3] = inL;
-        histR[0] = histR[1]; histR[1] = histR[2]; histR[2] = histR[3]; histR[3] = inR;
-        const float peakL = cubicTruePeak(histL[0], histL[1], histL[2], histL[3]);
-        const float peakR = cubicTruePeak(histR[0], histR[1], histR[2], histR[3]);
-        const float peak  = std::max(peakL, peakR);
+        // True peak of the incoming (lookahead) audio
+        const float peak = std::max(tpL.process(inL), tpR.process(inR));
 
         // Hold peak across the lookahead window so gain stays down until transient exits
         if (peak >= holdPeak)
@@ -143,22 +150,6 @@ private:
     static constexpr int kMaxLookahead = 512; // power of 2 (covers 1.5 ms up to 192+ kHz)
     static constexpr int kMask         = kMaxLookahead - 1;
 
-    static float cubicTruePeak(float x0, float x1, float x2, float x3) noexcept
-    {
-        float pk = std::max(std::abs(x1), std::abs(x2));
-        const float c0 = x1;
-        const float c1 = 0.5f * (x2 - x0);
-        const float c2 = x0 - 2.5f * x1 + 2.0f * x2 - 0.5f * x3;
-        const float c3 = 0.5f * (x3 - x0) + 1.5f * (x1 - x2);
-        const float v25 = ((c3 * 0.25f + c2) * 0.25f + c1) * 0.25f + c0;
-        const float v50 = ((c3 * 0.50f + c2) * 0.50f + c1) * 0.50f + c0;
-        const float v75 = ((c3 * 0.75f + c2) * 0.75f + c1) * 0.75f + c0;
-        pk = std::max(pk, std::abs(v25));
-        pk = std::max(pk, std::abs(v50));
-        pk = std::max(pk, std::abs(v75));
-        return pk;
-    }
-
     float softCeil(float x) const noexcept
     {
         const float ax = std::abs(x);
@@ -191,6 +182,5 @@ private:
     int    writePos         = 0;
     std::array<float, kMaxLookahead> delayL {};
     std::array<float, kMaxLookahead> delayR {};
-    std::array<float, 4> histL {};
-    std::array<float, 4> histR {};
+    TruePeakDetector tpL, tpR;
 };

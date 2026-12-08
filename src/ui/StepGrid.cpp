@@ -1581,16 +1581,16 @@ void StepGrid::paintCoreFrameAndStatus(juce::Graphics& g)
             g.fillRoundedRectangle(x, ledY, isBarStart ? 6.0f : 5.0f, 10.0f, 1.5f);
         }
 
-        // Right-aligned live LUFS + dBTP Peak headroom
+        // Right-aligned short-term loudness (EBU 'S') + true peak of the last 3 s
         const float lufs = analyzerRef.getShortTermLufs();
-        const float pk   = std::max(analyzerRef.getPeakL(), analyzerRef.getPeakR());
-        const juce::String lufsTxt = (lufs > -55.0f) ? (juce::String(lufs, 1) + " LU") : "-inf LU";
-        const juce::String pkTxt   = (pk > 0.0005f)  ? (juce::String(20.0f * std::log10(pk), 1) + " dB") : "-inf dB";
+        const float tpDb = analyzerRef.getTruePeakDb();
+        const juce::String lufsTxt = (lufs > -55.0f) ? (juce::String(lufs, 1) + " LUFS") : "-inf LUFS";
+        const juce::String pkTxt   = (tpDb > -66.0f) ? (juce::String(tpDb, 1) + " dBTP") : "-inf dBTP";
         g.setFont(SpaceArt::monoFont(8.2f, true));
         g.setColour(lufs > -6.5f ? SpaceColours::themed(SpaceColours::neonOrange) : SpaceColours::themed(SpaceColours::neonCyan));
         g.drawText(lufsTxt, static_cast<int>(statusCard.getRight() - 156), static_cast<int>(statusCard.getY() + 7),
                    72, 16, juce::Justification::centredRight);
-        g.setColour(pk > 0.92f ? SpaceColours::neonRed : SpaceColours::txtMid());
+        g.setColour(tpDb > -0.72f ? SpaceColours::neonRed : SpaceColours::txtMid());
         g.drawText(pkTxt, static_cast<int>(statusCard.getRight() - 80), static_cast<int>(statusCard.getY() + 7),
                    72, 16, juce::Justification::centredRight);
     }
@@ -2888,25 +2888,23 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     const auto yellowCol = SpaceColours::themed(SpaceColours::neonYellow);
     const int animFrame = visualState.kickCount.load(std::memory_order_relaxed) & 1;
 
-    // Clean studio-instrument header: OSCILLOSCOPE | Short-Term LUFS | Crest Factor (DR) | Peak dBFS
-    const float pk   = std::max(analyzerRef.getPeakL(), analyzerRef.getPeakR());
-    const float rms  = std::max(analyzerRef.getRmsL(),  analyzerRef.getRmsR());
+    // Clean studio-instrument header: OSCILLOSCOPE | short-term loudness and PSR | true peak.
+    // PSR (peak to short-term loudness ratio) = true peak of the last 3 s minus LUFS-S.
+    const float tpDb = analyzerRef.getTruePeakDb();
     const float lufs = analyzerRef.getShortTermLufs();
-    const float crestDb = (pk > 0.001f && rms > 0.0005f)
-        ? std::clamp(20.0f * std::log10(pk / rms), 0.0f, 30.0f) : 0.0f;
-    const juce::String dbStr = (pk > 0.0005f)
-        ? ("OUT " + juce::String(20.0f * std::log10(pk), 1) + " dB")
-        : "OUT -inf dB";
+    const juce::String dbStr = (tpDb > -66.0f)
+        ? ("TP " + juce::String(tpDb, 1) + " dBTP")
+        : "TP -inf dBTP";
     const juce::String drStr = (lufs > -55.0f)
-        ? ("LUFS " + juce::String(lufs, 1) + "  DR " + juce::String(crestDb, 1) + " dB")
-        : "LUFS -inf  DR --";
+        ? (juce::String(lufs, 1) + " LUFS  PSR " + juce::String(analyzerRef.getPsrDb(), 1) + " dB")
+        : "-inf LUFS  PSR --";
 
     g.setFont(SpaceArt::monoFont(8.2f, true));
     g.setColour(greenCol.withAlpha(0.75f));
     g.drawText("OSCILLOSCOPE", static_cast<int>(oled.getX() + 12), static_cast<int>(oled.getY() + 8), 96, 14, juce::Justification::centredLeft);
     g.setColour(SpaceColours::themed(SpaceColours::neonCyan).withAlpha(0.88f));
     g.drawText(drStr, static_cast<int>(oled.getX() + 108), static_cast<int>(oled.getY() + 8), 165, 14, juce::Justification::centred);
-    g.setColour(pk > 0.92f ? SpaceColours::neonRed : SpaceColours::txtMid());
+    g.setColour(tpDb > -0.72f ? SpaceColours::neonRed : SpaceColours::txtMid());
     g.drawText(dbStr, static_cast<int>(oled.getRight() - 108), static_cast<int>(oled.getY() + 8), 96, 14, juce::Justification::centredRight);
 
     const auto scopeR = juce::Rectangle<float>(oled.getX() + 12.0f, oled.getY() + 26.0f, oled.getWidth() - 24.0f, 130.0f);

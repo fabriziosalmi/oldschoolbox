@@ -31,7 +31,7 @@ Il manuale segue l'ordine in cui si incontra lo strumento: flusso del segnale (q
 | Parametri | 91 parametri APVTS automatizzabili, smussati con costante di tempo di 10 ms |
 | Sequencer | da 1 a 64 step per canale (poliritmi indipendenti); gli eventi sono divisi al campione esatto |
 | Anti-click | rampe lineari di 5 ms su mute, solo, `TIGHT` e `MONO <120`; rampe di 10 ms sui kill dell'isolator e sul pad X-Y; costante di tempo di 12 ms su `KILL SUB` |
-| Latenza | il lookahead del limiter di 1.5 ms è comunicato all'host (66 campioni a 44.1 kHz, 72 a 48 kHz) |
+| Latenza | il lookahead del limiter di 1.5 ms più il ritardo di 33 campioni del suo rilevatore di true peak è comunicato all'host (99 campioni a 44.1 kHz, 105 a 48 kHz) |
 | Tetto di uscita | -0.300457 dB (0.966 lineare), vedi sezione 7.9 |
 | Sicurezza real-time | nessuna allocazione heap dentro `processBlock`; atomici lock-free tra UI e audio |
 
@@ -525,16 +525,16 @@ $w$ è `dj_filter` (da -1 a +1). L'host mostra `BYPASS` per $|w| \le 0.012$; il 
 
 ## 7.9 Fader di uscita, limiter e meter
 
-Il fader `OUT` (`master_vol`, da 0 a 1.25) scala il segnale prima del limiter. Il limiter ha un lookahead di 1.5 ms, stima i picchi inter-campione con un interpolatore Catmull-Rom 4x, applica un pre-guadagno fisso di -1.5 dB e una soglia di -0.92 dB, e usa due stadi di rilascio (veloce 35 ms per i transienti, lento 140 ms per i bassi sostenuti; vince il maggiore dei due inviluppi). Una saturazione morbida tiene l'uscita sotto il tetto.
+Il fader `OUT` (`master_vol`, da 0 a 1.25) scala il segnale prima del limiter. Il limiter ha un lookahead di 1.5 ms e legge i picchi inter-campione con un rilevatore di true peak sovracampionato 4x, il metodo di ITU-R BS.1770 Allegato 2: un filtro polifase a sinc finestrato con 64 coefficienti per fase (finestra di Kaiser, beta 6) e un affinamento parabolico di ogni massimo locale. Applica un pre-guadagno fisso di -1.5 dB e una soglia di -0.92 dB, e usa due stadi di rilascio (veloce 35 ms per i transienti, lento 140 ms per i bassi sostenuti; vince il maggiore dei due inviluppi). Una saturazione morbida tiene l'uscita sotto il tetto. `master_output_probe` vi spinge i segnali di true peak di EBU Tech 3341, seni e rumore bianco a +6 dBTP a 44.1, 48 e 96 kHz e verifica che l'uscita resti a -0.30 dBTP o sotto.
 
 $$
 o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o & o > 1.5 \\ \dfrac{(o + 1.5)^2}{2\cdot 3} & |o| \le 1.5 \\ 0 & \text{otherwise} \end{cases} \qquad \text{ceiling} = 0.966\ (-0.3\ \mathrm{dB})
 $$
 
-L'analizzatore alimenta i meter di picco e RMS L/R, il meter di gain reduction, l'oscilloscopio, uno spettro a 8 bande e una lettura di loudness a breve termine. La loudness è la potenza pesata K integrata con costante di tempo di 1.5 s:
+L'analizzatore alimenta i meter di picco e RMS L/R, il meter di gain reduction, l'oscilloscopio, uno spettro a 8 bande e le letture di loudness, che seguono EBU Tech 3341. La loudness a breve termine (`LUFS`) è la potenza pesata K dei due canali su una finestra rettangolare scorrevole di 3 s, fatta di 300 sotto-blocchi da 10 ms e aggiornata a ogni sotto-blocco, senza gating. Il true peak (`dBTP`) è letto dallo stesso rilevatore 4x del limiter. La barra di telemetria mostra la loudness a breve termine e il true peak più alto degli ultimi 3 s; l'intestazione dell'oscilloscopio aggiunge `PSR`, quel true peak meno la loudness a breve termine; il meter master mostra la loudness a breve termine. `master_output_probe` verifica i casi EBU 1, 2, 9 e 11 (entro 0.1 LU) e da 15 a 23 (entro +0.2/-0.4 dB) a 44.1, 48 e 96 kHz.
 
 $$
-\mathrm{LUFS}_{ST} = \mathrm{clamp}\big(-0.691 + 10\log_{10} P,\ -60,\ +6\big)
+\mathrm{LUFS}_{S} = \mathrm{clamp}\Big(-0.691 + 10\log_{10} \frac{1}{N M}\sum_{j=1}^{N} P_j,\ -60,\ +6\Big)\qquad N = 300,\ M = 10\ \mathrm{ms}\cdot f_s
 $$
 
 ---
@@ -1082,6 +1082,6 @@ File e simbolo del sorgente C++ per ogni formula di questo manuale. In fase di g
 | 24 | Chaosillator, modalità DUB, CRUSH e GATE | `src/core/Chaosillator.h, processBlock (DUB, CRUSH, GATE modes)` |
 | 25 | Taglio, smorzamento e mix del DJ wash | `src/PluginProcessor.cpp, processBlock (cachedDjK, cachedDjMix, fc); src/core/ParamText.h (djCutoffHz)` |
 | 26 | Gain reduction e tetto del limiter | `src/core/MasterLimiter.h, process (soft knee, softCeil); src/PluginProcessor.cpp (setThreshold, setCeiling)` |
-| 27 | Lettura della loudness a breve termine | `src/core/OutputAnalyzer.h (lufsCoef, shortTermLufsOut)` |
+| 27 | Lettura della loudness a breve termine | `src/core/OutputAnalyzer.h, closeSubBlock (P_j: sum of the K-weighted L^2 + R^2 of sub-block j)` |
 | 28 | Correzione di loudness dei preset | `src/core/FactoryPresets.h, applyLoudnessTrim` |
 | 29 | Conversioni del testo host | `src/core/ParamText.h (Gain, Drive, djCutoffHz)` |

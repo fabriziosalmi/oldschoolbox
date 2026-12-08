@@ -209,8 +209,9 @@ def ch_overview(doc: Doc) -> None:
 
     doc.h2("Technical specifications", "Specifiche tecniche")
     buses = ", ".join(d["buses"])
-    lat44 = round(0.0015 * 44100)
-    lat48 = round(0.0015 * 48000)
+    tp_delay = int(doc.v("tp_det", 0)) + 1
+    lat44 = round(doc.v("lim_look_s") * 44100) + tp_delay
+    lat48 = round(doc.v("lim_look_s") * 48000) + tp_delay
     rows = [
         [T("Version", "Versione"), f"`v{c['version']} MKII`"],
         [T("Plugin formats", "Formati plugin"),
@@ -240,10 +241,10 @@ def ch_overview(doc: Doc) -> None:
            f"rampe di {n(doc.v('iso_ramp_s') * 1000)} ms sui kill dell'isolator e sul pad X-Y; "
            f"costante di tempo di {n(doc.v('kill_fade_s') * 1000)} ms su `KILL SUB`")],
         [T("Latency", "Latenza"),
-         T(f"the limiter lookahead of {n(doc.v('lim_look_s') * 1000)} ms is reported to the host "
-           f"({lat44} samples at 44.1 kHz, {lat48} at 48 kHz)",
-           f"il lookahead del limiter di {n(doc.v('lim_look_s') * 1000)} ms è comunicato all'host "
-           f"({lat44} campioni a 44.1 kHz, {lat48} a 48 kHz)")],
+         T(f"the limiter lookahead of {n(doc.v('lim_look_s') * 1000)} ms plus the {tp_delay}-sample delay of "
+           f"its true-peak detector is reported to the host ({lat44} samples at 44.1 kHz, {lat48} at 48 kHz)",
+           f"il lookahead del limiter di {n(doc.v('lim_look_s') * 1000)} ms più il ritardo di {tp_delay} campioni "
+           f"del suo rilevatore di true peak è comunicato all'host ({lat44} campioni a 44.1 kHz, {lat48} a 48 kHz)")],
         [T("Output ceiling", "Tetto di uscita"),
          T(f"{n(20 * math.log10(doc.v('lim_ceil')))} dB ({n(doc.v('lim_ceil'))} linear), see section "
            f"{CH['master']}.9",
@@ -1186,17 +1187,26 @@ def ch_master(doc: Doc) -> None:
     thr_db = 20 * math.log10(v("lim_thr"))
     doc.p(T(
         "The `OUT` fader (`master_vol`, 0 to 1.25) scales the signal before the limiter. The limiter has a "
-        f"{n(v('lim_look_s') * 1000)} ms lookahead, estimates inter-sample peaks with a 4x Catmull-Rom "
-        f"interpolator, applies a fixed pre-gain of {n(v('lim_head_db'))} dB and a threshold of "
+        f"{n(v('lim_look_s') * 1000)} ms lookahead and reads inter-sample peaks with a 4x oversampled true-peak "
+        f"detector, the method of ITU-R BS.1770 Annex 2: a polyphase windowed-sinc filter with "
+        f"{2 * int(v('tp_det', 0))} taps per phase (Kaiser window, beta {n(v('tp_det', 1) / 10)}) and a parabolic "
+        f"refinement of each local maximum. It applies a fixed pre-gain of {n(v('lim_head_db'))} dB and a threshold of "
         f"{n(round(thr_db, 2))} dB, and uses two release stages (fast {n(v('lim_fast_rel_s') * 1000)} ms for "
         f"transients, slow {n(v('lim_slow_rel_s') * 1000)} ms for sustained bass; the larger of the two envelopes "
-        "wins). A soft saturation holds the output under the ceiling.",
+        "wins). A soft saturation holds the output under the ceiling. `master_output_probe` drives the EBU "
+        "Tech 3341 true-peak signals, sines and white noise to +6 dBTP into it at 44.1, 48 and 96 kHz and "
+        "checks that the output stays at or below -0.30 dBTP.",
         "Il fader `OUT` (`master_vol`, da 0 a 1.25) scala il segnale prima del limiter. Il limiter ha un lookahead "
-        f"di {n(v('lim_look_s') * 1000)} ms, stima i picchi inter-campione con un interpolatore Catmull-Rom 4x, "
-        f"applica un pre-guadagno fisso di {n(v('lim_head_db'))} dB e una soglia di {n(round(thr_db, 2))} dB, e usa "
+        f"di {n(v('lim_look_s') * 1000)} ms e legge i picchi inter-campione con un rilevatore di true peak "
+        f"sovracampionato 4x, il metodo di ITU-R BS.1770 Allegato 2: un filtro polifase a sinc finestrato con "
+        f"{2 * int(v('tp_det', 0))} coefficienti per fase (finestra di Kaiser, beta {n(v('tp_det', 1) / 10)}) e un "
+        f"affinamento parabolico di ogni massimo locale. Applica un pre-guadagno fisso di {n(v('lim_head_db'))} dB "
+        f"e una soglia di {n(round(thr_db, 2))} dB, e usa "
         f"due stadi di rilascio (veloce {n(v('lim_fast_rel_s') * 1000)} ms per i transienti, lento "
         f"{n(v('lim_slow_rel_s') * 1000)} ms per i bassi sostenuti; vince il maggiore dei due inviluppi). Una "
-        "saturazione morbida tiene l'uscita sotto il tetto."))
+        "saturazione morbida tiene l'uscita sotto il tetto. `master_output_probe` vi spinge i segnali di true "
+        "peak di EBU Tech 3341, seni e rumore bianco a +6 dBTP a 44.1, 48 e 96 kHz e verifica che l'uscita resti "
+        "a -0.30 dBTP o sotto."))
     doc.formula(
         r"o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o & o > @hk@ \\ \dfrac{(o + @hk@)^2}{2\cdot @kn@} & |o| \le @hk@ \\ 0 & \text{otherwise} \end{cases} "
         r"\qquad \text{ceiling} = @ce@\ (@cdb@\ \mathrm{dB})",
@@ -1205,16 +1215,33 @@ def ch_master(doc: Doc) -> None:
         hk=v("lim_knee") / 2, kn=v("lim_knee"), ce=v("lim_ceil"), cdb=round(20 * math.log10(v("lim_ceil")), 2))
     doc.p(T(
         f"The analyzer feeds the L/R peak and RMS meters, the gain-reduction meter, the oscilloscope, an 8-band "
-        f"spectrum and a short-term loudness readout. The loudness is the K-weighted power integrated with a "
-        f"{n(v('lufs_tc', 0))} s time constant:",
+        f"spectrum and the loudness readouts, which follow EBU Tech 3341. Short-term loudness (`LUFS`) is the "
+        f"K-weighted power of both channels over a sliding rectangular window of "
+        f"{n(v('lufs_blocks') * v('lufs_sub_s'))} s, made of {int(v('lufs_blocks'))} sub-blocks of "
+        f"{n(v('lufs_sub_s') * 1000)} ms and updated at every sub-block, with no gating. True peak (`dBTP`) is read "
+        f"by the same 4x detector as the limiter. The telemetry bar shows the short-term loudness and the highest "
+        f"true peak of the last {n(v('lufs_blocks') * v('lufs_sub_s'))} s; the oscilloscope header adds `PSR`, that "
+        "true peak minus the short-term loudness; the master meter shows the short-term loudness. "
+        "`master_output_probe` checks the EBU cases 1, 2, 9 and 11 (within 0.1 LU) and 15 to 23 (within "
+        "+0.2/-0.4 dB) at 44.1, 48 and 96 kHz.",
         f"L'analizzatore alimenta i meter di picco e RMS L/R, il meter di gain reduction, l'oscilloscopio, uno "
-        f"spettro a 8 bande e una lettura di loudness a breve termine. La loudness è la potenza pesata K "
-        f"integrata con costante di tempo di {n(v('lufs_tc', 0))} s:"))
+        f"spettro a 8 bande e le letture di loudness, che seguono EBU Tech 3341. La loudness a breve termine "
+        f"(`LUFS`) è la potenza pesata K dei due canali su una finestra rettangolare scorrevole di "
+        f"{n(v('lufs_blocks') * v('lufs_sub_s'))} s, fatta di {int(v('lufs_blocks'))} sotto-blocchi da "
+        f"{n(v('lufs_sub_s') * 1000)} ms e aggiornata a ogni sotto-blocco, senza gating. Il true peak (`dBTP`) è "
+        f"letto dallo stesso rilevatore 4x del limiter. La barra di telemetria mostra la loudness a breve termine "
+        f"e il true peak più alto degli ultimi {n(v('lufs_blocks') * v('lufs_sub_s'))} s; l'intestazione "
+        "dell'oscilloscopio aggiunge `PSR`, quel true peak meno la loudness a breve termine; il meter master "
+        "mostra la loudness a breve termine. "
+        "`master_output_probe` verifica i casi EBU 1, 2, 9 e 11 (entro 0.1 LU) e da 15 a 23 (entro +0.2/-0.4 dB) "
+        "a 44.1, 48 e 96 kHz."))
     doc.formula(
-        r"\mathrm{LUFS}_{ST} = \mathrm{clamp}\big(@o@ + 10\log_{10} P,\ @lo@,\ +@hi@\big)",
-        "src/core/OutputAnalyzer.h (lufsCoef, shortTermLufsOut)",
+        r"\mathrm{LUFS}_{S} = \mathrm{clamp}\Big(@o@ + 10\log_{10} \frac{1}{N M}\sum_{j=1}^{N} P_j,\ @lo@,\ +@hi@\Big)"
+        r"\qquad N = @nb@,\ M = @ms@\ \mathrm{ms}\cdot f_s",
+        "src/core/OutputAnalyzer.h, closeSubBlock (P_j: sum of the K-weighted L^2 + R^2 of sub-block j)",
         "Short-term loudness readout", "Lettura della loudness a breve termine",
-        o=v("lufs_off", 0), lo=v("lufs_off", 1), hi=v("lufs_off", 2))
+        o=v("lufs_off", 0), lo=v("lufs_off", 1), hi=v("lufs_off", 2), nb=int(v("lufs_blocks")),
+        ms=v("lufs_sub_s") * 1000)
 
 
 def ch_midi(doc: Doc) -> None:
