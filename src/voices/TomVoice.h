@@ -20,6 +20,7 @@ public:
     void prepare(double sr)
     {
         sampleRate = sr;
+        noiseGen.setSampleRate(sr);
         pitchFastCoeff = static_cast<float>(std::exp(-1.0 / (0.015 * sr)));
         pitchSlowCoeff = static_cast<float>(std::exp(-1.0 / (0.060 * sr)));
         bodyLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 8000.0 / sr));

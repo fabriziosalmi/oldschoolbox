@@ -21,6 +21,7 @@ public:
     void prepare(double sr)
     {
         sampleRate = sr;
+        noiseGen.setSampleRate(sr);
         pitchFastCoeff = static_cast<float>(std::exp(-1.0 / (0.008 * sr)));
         pitchSlowCoeff = static_cast<float>(std::exp(-1.0 / (0.040 * sr)));
         // BP noise: HP@1kHz + LP@8kHz

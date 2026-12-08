@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cmath>
 
@@ -51,20 +52,65 @@ inline float polyBlep(float t, float dt)
     return 0.0f;
 }
 
+// ── Sample-rate invariance: 44.1 kHz is the voicing reference ─────────────────
+// Every voice was tuned by ear at 44.1 kHz. The helpers below keep that sound at
+// any host rate, and return the exact legacy coefficients at 44.1 kHz so the
+// reference render stays bit-identical.
+constexpr double VOICING_SR = 44100.0;
+
+// White noise of fixed variance spreads its power over fs/2, so at 96 kHz the
+// audible band receives 44.1/96 of it (-3.4 dB) and noise-based sounds (snare
+// wires, hat shimmer, clicks) turn dull. sqrt(fs / 44.1k) keeps the spectral
+// density constant.
+inline float noiseDensityGain(double sr)
+{
+    return sr == VOICING_SR ? 1.0f : static_cast<float>(std::sqrt(sr / VOICING_SR));
+}
+
+// One-pole high-pass written as `lp += alpha * (x - lp); hp = x - lp;`.
+// With an impulse-invariant alpha and a cutoff of a few kHz, the LP leaks above
+// the cutoff at 44.1 kHz, so the HP also loses level in its pass band: the
+// filter is p(1 - z^-1) / (1 - p z^-1), an analog HP with broadband gain
+// 2p / (1 + p) and corner fs/pi * atan((1 - p) / (1 + p)). That gain and corner
+// are part of the voicing (e.g. -4 dB at 10 kHz per stage for a 4.8 kHz cutoff);
+// at 96 kHz the same formula gets closer to ideal and the voice comes out several
+// dB louder. Here the corner and the gain of the 44.1 kHz filter are rebuilt at
+// the host rate with the bilinear transform: alpha drives the same structure and
+// `gain` multiplies its output.
+struct VoicedOnePoleHp
+{
+    float alpha = 0.1f;
+    float gain  = 1.0f;
+};
+
+inline VoicedOnePoleHp voicedOnePoleHp(double cutoffHz, double sr)
+{
+    const double pRef = std::exp(-Dsp::TWO_PI * cutoffHz / VOICING_SR);
+    if (sr == VOICING_SR)
+        return { 1.0f - static_cast<float>(pRef), 1.0f };
+    const double gRef   = 2.0 * pRef / (1.0 + pRef);
+    const double corner = (VOICING_SR / Dsp::PI) * std::atan((1.0 - pRef) / (1.0 + pRef));
+    const double t      = std::tan(Dsp::PI * std::min(corner, 0.45 * sr) / sr);
+    const double p      = (1.0 - t) / (1.0 + t);
+    return { static_cast<float>(1.0 - p), static_cast<float>(gRef * (1.0 + p) / (2.0 * p)) };
+}
+
 // ── Xorshift32 noise ──────────────────────────────────────────────────────────
 struct NoiseGen
 {
     uint32_t state;
+    float    densityGain = 1.0f;   // set by setSampleRate(), see noiseDensityGain()
 
     explicit NoiseGen(uint32_t seed = 12345) : state(seed) {}
 
     void reset(uint32_t seed) { state = seed; }
+    void setSampleRate(double sr) { densityGain = noiseDensityGain(sr); }
 
     float tick()
     {
         state ^= state << 13;
         state ^= state >> 17;
         state ^= state << 5;
-        return static_cast<float>(static_cast<int32_t>(state)) / 2147483648.0f;
+        return static_cast<float>(static_cast<int32_t>(state)) / 2147483648.0f * densityGain;
     }
 };

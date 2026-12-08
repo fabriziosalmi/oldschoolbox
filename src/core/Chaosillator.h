@@ -96,6 +96,8 @@ public:
     void prepare(double sr)
     {
         sampleRate     = std::max(8000.0, sr);
+        // CRUSH hold rate is defined in Hz at the 44.1 kHz voicing rate (1.0 at 44.1 kHz exactly)
+        crushRateRatio = sampleRate == 44100.0 ? 1.0f : static_cast<float>(44100.0 / sampleRate);
         rampStep       = static_cast<float>(1.0 / (0.010 * sampleRate)); // 10 ms anti-click wet ramp
         smAlpha        = 1.0f - static_cast<float>(std::exp(-1.0 / (0.014 * sampleRate))); // 14 ms XY smoothing
         delSmoothAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.045 * sampleRate))); // 45 ms tape glide
@@ -285,7 +287,8 @@ public:
             else if (m == ModeCrush)
             {
                 // Continuous fractional SR decimator (zero integer step jumps!) + continuous bit-depth reduction
-                const float srStep = std::pow(0.035f, smX); // 1.0 (full SR) -> 0.035 (~1.5 kHz) smoothly
+                // Hold rate 44.1 kHz -> 1.54 kHz (0.035 x 44.1 kHz) at every host rate
+                const float srStep = std::min(1.0f, std::pow(0.035f, smX) * crushRateRatio);
                 crushPhase += srStep;
                 if (crushPhase >= 1.0f)
                 {
@@ -395,6 +398,7 @@ private:
     Svf svfHpL {}, svfHpR {};
     float crushHoldL = 0.0f, crushHoldR = 0.0f;
     float crushPhase = 0.0f;
+    float crushRateRatio = 1.0f;
     float gateEnv = 1.0f;
     float prevDryL = 0.0f, prevDryR = 0.0f;
     float dubHpL = 0.0f, dubHpPrevL = 0.0f, dubHpR = 0.0f, dubHpPrevR = 0.0f;

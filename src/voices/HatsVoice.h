@@ -19,10 +19,15 @@ public:
     void prepare(double sr)
     {
         sampleRate = sr;
-        // Resonant HP @ 4kHz (808-style hi-hat character)
-        hpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 4000.0 / sr));
+        // Resonant HP @ 4kHz (808-style hi-hat character), voiced at 44.1 kHz at every rate
+        const auto hpV = voicedOnePoleHp(4000.0, sr);
+        hpAlpha = hpV.alpha;
+        hpGain  = hpV.gain;
         // Band-pass for noise: HP@6kHz + LP@16kHz
-        noiseHpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 6000.0 / sr));
+        const auto noiseHpV = voicedOnePoleHp(6000.0, sr);
+        noiseHpAlpha = noiseHpV.alpha;
+        noiseHpGain  = noiseHpV.gain;
+        noiseGen.setSampleRate(sr);
         noiseLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 16000.0 / sr));
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
         declickTail = lastOut = 0.0f;
@@ -33,6 +38,7 @@ public:
         decB.reset();
         cachedTone = -1.0f;
         cachedDynHpAlpha = hpAlpha;
+        cachedDynHpGain  = hpGain;
     }
 
     void setParams(const Params& p)
@@ -119,7 +125,7 @@ public:
         // Band-passed noise (HP@6kHz + LP@16kHz — shimmer)
         float raw = noiseGen.tick();
         noiseHpState += noiseHpAlpha * (raw - noiseHpState);
-        float hp = raw - noiseHpState;
+        float hp = (raw - noiseHpState) * noiseHpGain;
         noiseLpState += noiseLpAlpha * (hp - noiseLpState);
         float n = noiseLpState * (1.0f - params.body * 0.4f) * envState * (0.60f + 0.40f * vel);
 
@@ -127,14 +133,15 @@ public:
         if (std::abs(params.tone - cachedTone) > 1.0e-6f)
         {
             cachedTone = params.tone;
-            cachedDynHpAlpha = 1.0f - static_cast<float>(
-                std::exp(-Dsp::TWO_PI * (2600.0 + params.tone * 4400.0) / sampleRate));
+            const auto dynV = voicedOnePoleHp(2600.0 + params.tone * 4400.0, sampleRate);
+            cachedDynHpAlpha = dynV.alpha;
+            cachedDynHpGain  = dynV.gain;
         }
         float mix = metallic + n;
         hpState += cachedDynHpAlpha * (mix - hpState);
-        float hp1 = mix - hpState;
+        float hp1 = (mix - hpState) * cachedDynHpGain;
         hpState2 += hpAlpha * (hp1 - hpState2);
-        float out = (hp1 - hpState2) * 0.78f;
+        float out = (hp1 - hpState2) * hpGain * 0.78f;
 
         // 2x oversampled polyphase half-band soft saturation + 20 Hz DC blocker
         // (keeps 6-osc metallic highs crystal clear with zero HF intermodulation foldback)
@@ -166,9 +173,9 @@ private:
     int      samplesRemaining = 0, durationSamples = 0;
     float    phases[6] = {};          // normalised [0,1) for polyBLEP
     float    vel = 1.0f;
-    float    hpState = 0.0f, hpState2 = 0.0f, hpAlpha = 0.5f;
-    float    cachedTone = -1.0f, cachedDynHpAlpha = 0.5f;
-    float    noiseHpState = 0.0f, noiseHpAlpha = 0.1f;
+    float    hpState = 0.0f, hpState2 = 0.0f, hpAlpha = 0.5f, hpGain = 1.0f;
+    float    cachedTone = -1.0f, cachedDynHpAlpha = 0.5f, cachedDynHpGain = 1.0f;
+    float    noiseHpState = 0.0f, noiseHpAlpha = 0.1f, noiseHpGain = 1.0f;
     float    noiseLpState = 0.0f, noiseLpAlpha = 0.1f;
     float    envCoeff = 0.999f, envState = 1.0f;
     float    ringCoeff = 0.999f, ringState = 1.0f;

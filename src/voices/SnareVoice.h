@@ -21,7 +21,10 @@ public:
     {
         sampleRate = sr;
         // Noise band-pass: HP@2kHz + LP@10kHz for realistic snare sizzle
-        noiseHpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 2000.0 / sr));
+        const auto noiseHpV = voicedOnePoleHp(2000.0, sr);   // voiced at 44.1 kHz at every rate
+        noiseHpAlpha = noiseHpV.alpha;
+        noiseHpGain  = noiseHpV.gain;
+        noiseGen.setSampleRate(sr);
         noiseLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 10000.0 / sr));
         // Output LP @ 14kHz (analog bandwidth)
         outLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 14000.0 / sr));
@@ -112,9 +115,9 @@ public:
         // 2-pole (12 dB/oct) HP@2kHz + LP@10kHz band-passed noise (tighter, cleaner snare wires)
         float raw = noiseGen.tick();
         noiseHpState  += noiseHpAlpha * (raw - noiseHpState);
-        const float hp1 = raw - noiseHpState;
+        const float hp1 = (raw - noiseHpState) * noiseHpGain;
         noiseHpState2 += noiseHpAlpha * (hp1 - noiseHpState2);
-        const float hp = hp1 - noiseHpState2;
+        const float hp = (hp1 - noiseHpState2) * noiseHpGain;
         noiseLpState  += noiseLpAlpha * (hp - noiseLpState);
         // Two-stage noise: fast "crack" burst (velocity-driven) over the slower
         // wire-buzz tail.
@@ -176,7 +179,7 @@ private:
     float    bodyPunchEnv = 0.0f, bodyPunchCoeff = 0.99f;   // fast attack thwack
     float    noiseFastEnv = 0.0f, noiseFastCoeff = 0.99f;   // fast noise crack
     float    pitchSweepEnv = 1.0f, pitchSweepCoeff = 0.999f;
-    float    noiseHpState = 0.0f, noiseHpState2 = 0.0f, noiseHpAlpha = 0.1f;
+    float    noiseHpState = 0.0f, noiseHpState2 = 0.0f, noiseHpAlpha = 0.1f, noiseHpGain = 1.0f;
     float    noiseLpState = 0.0f, noiseLpAlpha = 0.1f;
     float    outLpState = 0.0f, outLpAlpha = 0.1f;
     float    dcCoeff = 0.997f, dcX1 = 0.0f, dcY1 = 0.0f;
