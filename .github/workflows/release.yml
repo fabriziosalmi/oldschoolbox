@@ -235,19 +235,12 @@ jobs:
           merge-multiple: true
 
       - name: Build PDF Manuals (EN + IT)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pandoc curl xz-utils fonts-dejavu-core
-          TYPST_VER="v0.13.1"
-          curl -fsSL "https://github.com/typst/typst/releases/download/${TYPST_VER}/typst-x86_64-unknown-linux-musl.tar.xz" | tar -xJ --strip-components=1 -C /tmp
-          export PATH="/tmp:${PATH}"
-          TAG="${GITHUB_REF_NAME:-manual}"; TAG="${TAG//\//-}"
-          python3 scripts/generate_manuals.py --pdf --out-dir release-assets --tag "${TAG}"
+        run: bash scripts/build_manual_pdfs.sh release-assets "${GITHUB_REF_NAME:-manual}"
 
       - name: Generate SHA256SUMS
         run: |
           cd release-assets
-          sha256sum * > SHA256SUMS.txt
+          sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release

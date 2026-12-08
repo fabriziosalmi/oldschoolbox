@@ -73,3 +73,14 @@ jobs:
         run: |
           killall -9 AudioComponentRegistrar 2>/dev/null || true
           auval -v aumu Osb0 Fblb
+
+  manual-pdf:
+    # The release job builds the PDF manuals on ubuntu-24.04 with this same script: a template
+    # or manual change that breaks that toolchain fails here, before a tag is pushed.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Build PDF manuals with the release toolchain
+        run: bash scripts/build_manual_pdfs.sh "${RUNNER_TEMP}/manual-pdf" ci
