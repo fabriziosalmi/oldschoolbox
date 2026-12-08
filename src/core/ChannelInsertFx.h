@@ -56,11 +56,16 @@ public:
 
         // Snare short room combs (4 prime-ish ms lengths)
         static constexpr double kCombMs[4] = { 17.3, 23.1, 29.7, 37.9 };
+        // Right-channel decorrelation offset: 11 samples at the 44.1 kHz voicing rate (0.25 ms),
+        // kept constant in time so the room width does not narrow at 96 kHz.
+        const int rightOffset = static_cast<int>(std::round(11.0 * sampleRate / 44100.0));
+        snareCombMaxLen = 0;
         for (int k = 0; k < 4; ++k)
         {
             const int len = std::max(8, static_cast<int>(std::round(kCombMs[k] * 0.001 * sampleRate)));
             snareCombL[static_cast<size_t>(k)].assign(static_cast<size_t>(len), 0.0f);
-            snareCombR[static_cast<size_t>(k)].assign(static_cast<size_t>(len + 11), 0.0f);
+            snareCombR[static_cast<size_t>(k)].assign(static_cast<size_t>(len + rightOffset), 0.0f);
+            snareCombMaxLen = std::max(snareCombMaxLen, len + rightOffset);
             snareCombPosL[static_cast<size_t>(k)] = 0;
             snareCombPosR[static_cast<size_t>(k)] = 0;
         }
@@ -109,6 +114,7 @@ public:
             dl.hpL = dl.hpPrevL = dl.hpR = dl.hpPrevR = dl.lpL = dl.lpR = 0.0f;
             dl.tailPeak = 0.0f;
             dl.tailHold = 0;
+            dl.contentHold = 0;
         }
         for (auto& fl : flangers)
         {
@@ -118,6 +124,19 @@ public:
         }
         snareTailPeak = 0.0f;
         snareTailHold = 0;
+        snareContentHold = 0;
+    }
+
+    // True while the room (snare) or dub delay (tom, perc 1, perc 2) of a channel still holds
+    // audible echoes. The processor keeps running the channel's insert chain on silence while
+    // this is true, so tails ring out after the voice has finished instead of freezing and
+    // resuming on the next hit. Based on what was written into the line during the last delay
+    // period, not on the output peak, which dips between echoes.
+    bool hasAudibleTail(int ch) const noexcept
+    {
+        if (ch == 1) return snareContentHold > 0;
+        if (ch >= 3 && ch <= 5) return delays[static_cast<size_t>(ch - 3)].contentHold > 0;
+        return false;
     }
 
     bool isEnabled(int ch, int slot) const noexcept
@@ -238,7 +257,7 @@ public:
                 {
                     const float inM = 0.5f * (L + R) * st.env1;
                     st.hp1L = hp280Alpha * (st.hp1L + inM - st.hp1PrevL); st.hp1PrevL = inM;
-                    float sumL = 0.0f, sumR = 0.0f;
+                    float sumL = 0.0f, sumR = 0.0f, written = 0.0f;
                     for (int k = 0; k < 4; ++k)
                     {
                         const size_t ki = static_cast<size_t>(k);
@@ -246,8 +265,11 @@ public:
                         int& pL = snareCombPosL[ki]; int& pR = snareCombPosR[ki];
                         const float oL = bL[static_cast<size_t>(pL)];
                         const float oR = bR[static_cast<size_t>(pR)];
-                        bL[static_cast<size_t>(pL)] = fastTanh(st.hp1L + oL * 0.60f);
-                        bR[static_cast<size_t>(pR)] = fastTanh(st.hp1L + oR * 0.60f);
+                        const float wrL = fastTanh(st.hp1L + oL * 0.60f);
+                        const float wrR = fastTanh(st.hp1L + oR * 0.60f);
+                        bL[static_cast<size_t>(pL)] = wrL;
+                        bR[static_cast<size_t>(pR)] = wrR;
+                        written = std::max(written, std::max(std::abs(wrL), std::abs(wrR)));
                         if (++pL >= static_cast<int>(bL.size())) pL = 0;
                         if (++pR >= static_cast<int>(bR.size())) pR = 0;
                         sumL += (k & 1) ? -oL : oL;
@@ -261,6 +283,8 @@ public:
                     snareTailPeak = std::max(pk, snareTailPeak * 0.9985f);
                     if (want1) snareTailHold = static_cast<int>(sampleRate * 0.12);
                     else if (snareTailHold > 0) --snareTailHold;
+                    if (written > kTailFloor) snareContentHold = snareCombMaxLen + 2;
+                    else if (snareContentHold > 0) --snareContentHold;
                 }
                 break;
             }
@@ -375,6 +399,7 @@ private:
         float lpL = 0.0f, lpR = 0.0f;
         float tailPeak = 0.0f;
         int   tailHold = 0;
+        int   contentHold = 0;     // samples left before the line holds nothing audible
     };
 
     struct Flanger
@@ -444,9 +469,15 @@ private:
         dl.lpL += lp5500Alpha * (dl.hpL - dl.lpL);
         dl.lpR += lp5500Alpha * (dl.hpR - dl.lpR);
 
-        dl.bufL[static_cast<size_t>(dl.writePos)] = fastTanh(dl.lpL * 1.05f) * 0.94f;
-        dl.bufR[static_cast<size_t>(dl.writePos)] = fastTanh(dl.lpR * 1.05f) * 0.94f;
+        const float wrL = fastTanh(dl.lpL * 1.05f) * 0.94f;
+        const float wrR = fastTanh(dl.lpR * 1.05f) * 0.94f;
+        dl.bufL[static_cast<size_t>(dl.writePos)] = wrL;
+        dl.bufR[static_cast<size_t>(dl.writePos)] = wrR;
         if (++dl.writePos >= dl.size) dl.writePos = 0;
+        if (std::max(std::abs(wrL), std::abs(wrR)) > kTailFloor)
+            dl.contentHold = static_cast<int>(dl.smDelay) + 4;
+        else if (dl.contentHold > 0)
+            --dl.contentHold;
 
         L += dL * wetGain;
         R += dR * wetGain;
@@ -477,6 +508,9 @@ private:
     std::array<int, 4>                snareCombPosL {}, snareCombPosR {};
     float snareTailPeak = 0.0f;
     int   snareTailHold = 0;
+    int   snareContentHold = 0;    // samples left before the room combs hold nothing audible
+    int   snareCombMaxLen = 0;
+    static constexpr float kTailFloor = 1.0e-4f;   // -80 dBFS
 
     std::array<DubDelay, 3> delays {};
     std::array<Flanger, 2>  flangers {};
