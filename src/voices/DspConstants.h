@@ -67,6 +67,18 @@ inline float noiseDensityGain(double sr)
     return sr == VOICING_SR ? 1.0f : static_cast<float>(std::sqrt(sr / VOICING_SR));
 }
 
+// Fixed-length voices (kick, tom) stop after a set duration while their envelope is still
+// 30-35 dB below peak, which steps the output to zero: an audible click on the last hit
+// before a break. The last VOICE_END_FADE_SEC are faded with a raised cosine instead.
+// 25 ms is one period of the lowest tune (40 Hz), so the fade adds no energy above the
+// fundamental band. `remaining` counts the samples left after the current one (0 = last).
+constexpr double VOICE_END_FADE_SEC = 0.025;
+inline float voiceEndFade(int remaining, int fadeSamples) noexcept
+{
+    if (remaining >= fadeSamples) return 1.0f;
+    return 0.5f - 0.5f * std::cos(Dsp::PI_F * static_cast<float>(remaining) / static_cast<float>(fadeSamples));
+}
+
 // One-pole high-pass written as `lp += alpha * (x - lp); hp = x - lp;`.
 // With an impulse-invariant alpha and a cutoff of a few kHz, the LP leaks above
 // the cutoff at 44.1 kHz, so the HP also loses level in its pass band: the

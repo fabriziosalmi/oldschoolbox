@@ -51,6 +51,7 @@ public:
         vel = std::clamp(velocity, 0.0f, 1.0f);
         durationSamples  = static_cast<int>(sampleRate * params.decay * 3.0);
         samplesRemaining = durationSamples;
+        endFadeSamples   = std::max(1, std::min(durationSamples, static_cast<int>(VOICE_END_FADE_SEC * sampleRate)));
         phase      = 0.0;
         phaseMem   = 0.0;
         pitchFast  = 1.0f;
@@ -136,6 +137,7 @@ public:
             declickTail *= declickCoeff;
         }
         else declickTail = 0.0f;
+        out *= voiceEndFade(samplesRemaining, endFadeSamples);
         lastOut = out;
         return out;
     }
@@ -164,5 +166,6 @@ private:
     NoiseGen noiseGen { 55555 };
     uint32_t hitCounter = 0;
     int      attackSamples = 22, attackCounter = 22;
+    int      endFadeSamples = 1;
     float    declickCoeff = 0.985f, declickTail = 0.0f, lastOut = 0.0f;
 };

@@ -6,7 +6,7 @@
 
 // TB-303-inspired acid voice with:
 // - HP in feedback loop (303 reso loses bass)
-// - 4× oversampling (cleaner resonance/drive harmonics)
+// - oversampled to ~176-192 kHz at every host rate (cleaner resonance/drive harmonics)
 // - Accent shortens decay (circuit side-effect)
 // - Capacitor accumulation (envelope doesn't reset on legato)
 // - Asymmetric slide (up faster, down slower — RC circuit behavior)
@@ -27,7 +27,14 @@ struct BassVoice
     void prepare(double sr)
     {
         sampleRate = sr;
-        osRate = sr * 4.0;  // 4× oversampling for acid resonance/drive
+        // Oversample to ~176-192 kHz at every host rate: 4x up to 48 kHz, 2x at 88.2/96 kHz,
+        // 1x from 176.4 kHz. The ladder, shaper, fold and the 96-tap decimation FIR then run at
+        // the rate they were voiced at (44.1k x 4), so a 96 kHz session sounds like 48 kHz: 4x
+        // there meant a 384 kHz stream whose FIR transition (5.5 * fs / taps) was twice as wide,
+        // -2.6 dB at 18 kHz. A steeper FIR instead overshoots the accent attack by ~1 dB.
+        // 44.1 and 48 kHz are bit-identical to before; 96 kHz costs half the inner loop.
+        osFactor = sr < 80000.0 ? 4 : (sr < 160000.0 ? 2 : 1);
+        osRate = sr * osFactor;
         releaseCoeff = static_cast<float>(std::exp(-1.0 / (0.015 * sr)));
         smoothAlpha  = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sr)));
         glideAlphaUp   = 1.0f - static_cast<float>(std::exp(-1.0 / (0.045 * sr)));  // ~45ms RC slide up
@@ -148,6 +155,13 @@ struct BassVoice
             return 0.0f;
         }
         --samplesRemaining;
+        // Length cap (2.5 s) reached, or a late note-off running out of time: finish with the
+        // normal 15 ms release instead of stepping to zero (a held MIDI note used to click off).
+        if (samplesRemaining == 0 && ampEnv >= 0.0001f)
+        {
+            releasing = true;
+            samplesRemaining = static_cast<int>(0.2 * sampleRate); // 15 ms * ln(1e4) = 138 ms to -80 dB
+        }
 
         // Release
         if (releasing) {
@@ -225,7 +239,7 @@ struct BassVoice
         const auto lCoeffs = computeLadderCoeffs(modCutoff, modReso, accResAmt);
         const double dt = (currentFreq * drift) / osRate;
         const float  fd = static_cast<float>(dt);
-        for (int os = 0; os < 4; ++os)
+        for (int os = 0; os < osFactor; ++os)
         {
             phase += dt; if (phase >= 1.0) phase -= 1.0;
             const float t = static_cast<float>(phase);
@@ -304,7 +318,8 @@ struct BassVoice
 
 private:
     Params params;
-    double sampleRate = 44100.0, osRate = 88200.0;
+    double sampleRate = 44100.0, osRate = 176400.0;
+    int    osFactor = 4;
     double phase = 0.0, subPhase = 0.0;
     double currentFreq = 110.0, targetFreq = 110.0;
     float vel = 1.0f, ampEnv = 0.0f, ampDecayCoeff = 0.9999f;
