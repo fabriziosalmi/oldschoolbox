@@ -157,8 +157,13 @@ public:
 
         const float pitchSweep = pitchEnvState * 0.7f + pitchEnvSlow * 0.3f;
         const float extraPitch = params.tune * params.pitchEnv * (3.0f + params.pitchEnv * 3.6f);
+        // 808 "sigh": the pitch also follows the body level, +8% (about 1.3 semitones) at full
+        // level relaxing to the set tune as the hit decays, like the level-dependent pitch drop of
+        // an analog bass drum (Plaits analog_bass_drum models it as self-FM). The sub follows it
+        // (subFreq below).
         const double freq = static_cast<double>(std::clamp(params.tune + extraPitch * pitchSweep,
-                                                           25.0f, 1300.0f));
+                                                           25.0f, 1300.0f))
+                          * (1.0 + 0.08 * static_cast<double>(bodyEnv));
 
         // ── Main body oscillator (2x oversampled with K1 Split-Band Dual-Stage Drive @ 85 Hz) ──
         const double phaseInc = (Dsp::TWO_PI * freq) / sampleRate;

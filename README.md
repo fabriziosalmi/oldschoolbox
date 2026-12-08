@@ -87,6 +87,7 @@ Muted or non-soloed channels still tick their sidechain envelopes to avoid state
 - 2x oversampled body oscillator via `fastSin` (parabolic approximation)
 - HP-filtered click transient at 3 kHz
 - Asymmetric tanh drive with even-harmonic bias
+- Level-dependent pitch (808 "sigh"): the body starts 8% sharp at full level and relaxes to the set tune as it decays
 - Output LP filter at 12 kHz (bandwidth limiting)
 
 ### Snare (SnareVoice)
