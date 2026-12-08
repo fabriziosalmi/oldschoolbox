@@ -128,6 +128,22 @@ std::vector<float> renderPair(const BassVoice::Params& params, int note1, int no
     return audio;
 }
 
+// Spectral brightness of [startSec, endSec): RMS of the first difference over RMS of the signal.
+// Level-independent, so the legato amp bump (ampEnv >= 0.78) does not count as a brighter filter.
+double brightness(const std::vector<float>& audio, double startSec, double endSec)
+{
+    const int start = std::max(1, static_cast<int>(startSec * sampleRate));
+    const int end = std::min(static_cast<int>(endSec * sampleRate), static_cast<int>(audio.size()));
+    double sig = 0.0, dif = 0.0;
+    for (int i = start; i < end; ++i)
+    {
+        const double s = audio[static_cast<size_t>(i)];
+        const double d = s - static_cast<double>(audio[static_cast<size_t>(i - 1)]);
+        sig += s * s;
+        dif += d * d;
+    }
+    return std::sqrt(dif / std::max(1e-30, sig));
+}
 }
 
 int main()
@@ -191,6 +207,19 @@ int main()
         ok &= check(std::abs(plainHz / target - 1.0) < 0.02, "plain note starts at its own pitch");
         ok &= check(slidHz < 0.8 * target, "slid note glides");
         ok &= check(std::abs(settledHz / target - 1.0) < 0.02, "slid note reaches its pitch");
+    }
+
+    // A slid note keeps the running filter envelope: the filter goes on closing through the slide
+    // instead of reopening. Same note slid into itself, brightness 5-25 ms after the slide against
+    // the 20 ms before it.
+    {
+        const BassVoice::Params swept { 300.0f, 0.30f, 0.80f, 0.50f, 0.0f };
+        const auto slid = renderPair(swept, 48, 48, true);
+        const double before = brightness(slid, stepSec - 0.020, stepSec);
+        const double after = brightness(slid, stepSec + 0.005, stepSec + 0.025);
+        std::printf("slide filter env: brightness before %.4f, after %.4f, ratio %.3f\n",
+                    before, after, after / before);
+        ok &= check(after < before * 1.05, "slid note does not reopen the filter");
     }
 
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;

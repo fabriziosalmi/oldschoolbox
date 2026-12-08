@@ -146,7 +146,8 @@ Hardware-modeled 303 emulation with the following techniques:
 - **Thermal drift**: slow LFO at 0.15 Hz modulating pitch by 2 cents
 - **Self-oscillation tuning**: feedback gain calibrated for clean sine at high resonance
 - **Accent side-effect**: accent increases filter decay time, not just level
-- **Capacitor accumulation**: filter envelope does not reset on legato (charge buildup)
+- **Capacitor accumulation**: stacked legato accents accumulate charge on the accent sweep
+- **Legato filter envelope**: a slid note keeps the running filter sweep instead of reopening it
 - **Asymmetric slide**: only slid notes glide, faster ascending than descending; a plain note starts at its own pitch
 - **Gate click transient**: 0.5 ms DC bump at note onset
 - **VCA bleed**: 0.03% signal leakage when gate is closed

@@ -8,7 +8,7 @@
 // - HP in feedback loop (303 reso loses bass)
 // - oversampled to ~176-192 kHz at every host rate (cleaner resonance/drive harmonics)
 // - Accent shortens decay (circuit side-effect)
-// - Capacitor accumulation (envelope doesn't reset on legato)
+// - Legato keeps the running filter envelope; stacked accents accumulate charge
 // - Asymmetric slide on slid notes only (up faster, down slower — RC circuit behavior)
 // - Gate click transient (VCA DC bump)
 // - VCA bleed (subtle oscillator leakage when "off")
@@ -127,10 +127,10 @@ struct BassVoice
             attackRamp = 0.0f;
         }
 
-        // Capacitor accumulation: slide/legato changes pitch without a hard envelope reset.
-        if (!retrigger)
-            filterEnv = std::min(1.0f, filterEnv + 0.85f);  // accumulate charge
-        else
+        // A slid note keeps the running filter envelope, as on the TB-303, where a slide holds the
+        // gate and the envelope is not retriggered: the first note's sweep carries on through the
+        // slide instead of reopening (it used to add 0.85 of a full sweep).
+        if (retrigger)
             filterEnv = 1.0f;
 
         // Gate click transient (VCA DC bump — ~0.5ms)
