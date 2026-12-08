@@ -465,21 +465,42 @@ int main(int argc, char** argv)
         std::fflush(stdout);
     }
 
-    // Factory preset loudness (full mix, 140 BPM, 8 bars, 44.1 kHz)
-    std::printf("\n%-24s %8s %8s\n", "factory preset", "LUFS", "peak");
+    // Factory preset loudness: full mix, 8 bars at the preset's nominal tempo (the BPM in its
+    // name, 130 for the house/techno/garage presets that have none), 44.1 kHz, AUTO off.
+    // Gate: every preset within +-1 LU of the factory target, unless its master fader and all
+    // channel levels are already at the top of their range (quieter by sound design; listed).
+    std::printf("\n%-24s %5s %8s %8s %8s %7s  %s\n", "factory preset", "BPM", "LUFS", "peak", "to tgt", "master", "verdict");
     double lo = 1e9, hi = -1e9;
     const auto& presets = FactoryPresets::all();
     for (const auto& preset : presets)
     {
-        const auto r = render([&preset](OldSchoolBoxProcessor& p) {
+        float bpm = 130.0f;
+        {
+            const juce::String nm(preset.name);
+            const int n = nm.fromLastOccurrenceOf(" ", false, false).getIntValue();
+            if (n >= 60 && n <= 250) bpm = static_cast<float>(n);
+        }
+        float masterAfter = 0.0f;
+        bool  atMaxLevel = false;
+        const auto r = render([&preset, &masterAfter, &atMaxLevel](OldSchoolBoxProcessor& p) {
             Scenes::apply(preset.snapshot, p.sequencer);
             FactoryPresets::applyParams(preset, p.apvts);
             setParam(p, ParamId::AUTO_ENABLE, 0.0f);
-        }, 44100.0, 8 * 4 * 60.0 / 140.0, 140.0f);
+            masterAfter = p.apvts.getRawParameterValue(ParamId::MASTER_VOL)->load();
+            atMaxLevel = masterAfter >= 1.249f;
+            for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+                atMaxLevel = atMaxLevel && p.apvts.getRawParameterValue(ParamId::vol(ch))->load() >= 0.999f;
+        }, 44100.0, 8 * 4 * 60.0 / bpm, bpm);
         const auto m = measure(r);
         lo = std::min(lo, m.lufs); hi = std::max(hi, m.lufs);
-        std::printf("%-24s %8.1f %8.2f%s\n", preset.name, m.lufs, m.peakDb, m.finite ? "" : "  NaN/Inf");
-        if (!m.finite) ++failures;
+        const double toTarget = FactoryPresets::kLoudnessTargetLufs - m.lufs;
+        std::string verdict = "ok";
+        if (!m.finite) verdict = "FAIL NaN/Inf";
+        else if (std::abs(toTarget) > 1.0)
+            verdict = (toTarget > 0.0 && atMaxLevel) ? "quieter by design (all levels at max)" : "FAIL off target";
+        if (verdict.rfind("FAIL", 0) == 0) ++failures;
+        std::printf("%-24s %5.0f %8.1f %8.2f %+8.1f %7.3f  %s\n", preset.name, bpm, m.lufs, m.peakDb, toTarget,
+                    masterAfter, verdict.c_str());
         if (csv) std::fprintf(csv, "preset,%s,44100,%.2f,%.2f,%.0f,%.1f,%.6f,%d\n", preset.name, m.peakDb, m.lufs,
                               m.centroidHz, m.decayMs, m.dc, m.finite ? 1 : 0);
     }
