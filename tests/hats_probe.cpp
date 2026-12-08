@@ -9,6 +9,7 @@
 
 #include "voices/DspConstants.h"
 #include "voices/HatsVoice.h"
+#include "PhaserSrChecks.h"
 
 namespace
 {
@@ -100,6 +101,7 @@ int main()
     ok &= check(finite && bounded, "hat finite + bounded");
     ok &= check(blepLo * 3.0 < hardLo, "band-limiting cuts alias energy");
     ok &= check(hiHf > loHf * 1.15, "velocity brightens timbre");
+    ok &= phsr::phaserChecks();
 
     return ok ? 0 : 1;
 }

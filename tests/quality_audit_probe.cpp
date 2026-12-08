@@ -333,7 +333,6 @@ struct Scenario
 // says so, and its entry must be removed here so the gate covers it again.
 struct KnownIssue { const char* name; const char* why; };
 constexpr KnownIssue kKnownIssues[] = {
-    { "insert HATS FX2",  "phaser feedback goes through a 1-sample delay (22.7 us at 44.1 kHz, 10.4 us at 96 kHz)" },
     { "sampler B pad4",   "tone 0.86 at 96 kHz, cause not traced yet" },
 };
 
