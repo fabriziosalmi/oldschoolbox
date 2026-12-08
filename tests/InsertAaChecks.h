@@ -108,7 +108,7 @@ inline std::vector<double> runFormer(const Insert& ins, const std::vector<double
 }
 
 // Amplitude (dB) of the component at f in the second half of y, by correlation after removing
-// the mean (the TOM tape drive carries DC).
+// the mean (the former TOM tape drive carried a constant 0.10).
 inline double toneDb(const std::vector<double>& y, double f, double fs)
 {
     double c = 0.0, sn = 0.0, mean = 0.0;

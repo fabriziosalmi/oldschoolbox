@@ -345,9 +345,12 @@ public:
             {
                 if (st.env2 > 0.0f)
                 {
-                    // fastTanh((x + 0.05) * 2.8), 2x oversampled with first-order ADAA
-                    auto tapeL = [&st](float x) noexcept { return fastTanhAdaa(2.8 * x + kShaperBias, st.adaaU1L, st.adaaF1L) * 0.72f; };
-                    auto tapeR = [&st](float x) noexcept { return fastTanhAdaa(2.8 * x + kShaperBias, st.adaaU1R, st.adaaF1R) * 0.72f; };
+                    // fastTanh((x + 0.05) * 2.8), 2x oversampled with first-order ADAA. The bias makes the
+                    // curve asymmetric (even harmonics); its resting value fastTanh(0.14) is subtracted,
+                    // as in the RAT, so silence stays silent: when the voice ends the processor stops the
+                    // strip, and a resting 0.10 would step to zero there (-21.5 dBFS at the output).
+                    auto tapeL = [&st](float x) noexcept { return (fastTanhAdaa(2.8 * x + kShaperBias, st.adaaU1L, st.adaaF1L) - fastTanh(0.14f)) * 0.72f; };
+                    auto tapeR = [&st](float x) noexcept { return (fastTanhAdaa(2.8 * x + kShaperBias, st.adaaU1R, st.adaaF1R) - fastTanh(0.14f)) * 0.72f; };
                     const float dL = voicing(oversample2x(L, st.upL, st.dnL, tapeL), st.toneL, kVoicingAdaa);
                     const float dR = voicing(oversample2x(R, st.upR, st.dnR, tapeR), st.toneR, kVoicingAdaa);
                     L += st.env2 * (dL - L);
