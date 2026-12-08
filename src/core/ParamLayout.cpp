@@ -1,6 +1,7 @@
 #include "ParamLayout.h"
 #include "ParamIds.h"
 #include "BusLayout.h"
+#include "ParamText.h"
 #include <algorithm>
 #include <cmath>
 
@@ -16,7 +17,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     {
         layout.add(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{ id, 1 }, name,
-            juce::NormalisableRange<float>(lo, hi, step), def));
+            juce::NormalisableRange<float>(lo, hi, step), def, ParamText::attributes(id, def)));
     };
 
     // Volume (all 8 channels)
@@ -24,14 +25,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
         layout.add(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{ ParamId::vol(ch), 1 },
             juce::String(OsbBus::NAMES[ch]) + " Volume",
-            juce::NormalisableRange<float>(0.f, 1.f), 0.8f));
+            juce::NormalisableRange<float>(0.f, 1.f), 0.8f, ParamText::attributes(ParamId::vol(ch), 0.8f)));
 
     // Pan (all 8 channels) — 0 = left, 0.5 = centre, 1 = right
     for (int ch = 0; ch < OsbBus::COUNT; ++ch)
         layout.add(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{ ParamId::pan(ch), 1 },
             juce::String(OsbBus::NAMES[ch]) + " Pan",
-            juce::NormalisableRange<float>(0.f, 1.f), 0.5f));
+            juce::NormalisableRange<float>(0.f, 1.f), 0.5f, ParamText::attributes(ParamId::pan(ch), 0.5f)));
 
     // ── Kick (7 params) ──
     addF(ParamId::KICK_TUNE,     "Kick Tune",     40.f,  120.f, 0.1f,   60.f);
@@ -92,7 +93,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
 
     // ── Bass1 (saw 303) ──
     layout.add(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{ ParamId::BASS1_CUTOFF, 1 }, "Bass1 Cutoff", makeLogCutoffRange(), 450.f));
+        juce::ParameterID{ ParamId::BASS1_CUTOFF, 1 }, "Bass1 Cutoff", makeLogCutoffRange(), 450.f,
+        ParamText::attributes(ParamId::BASS1_CUTOFF, 450.f)));
     addF(ParamId::BASS1_RESO,   "Bass1 Reso",    0.f,  1.f,     0.01f, 0.55f);
     addF(ParamId::BASS1_ENVMOD, "Bass1 EnvMod",  0.f,  1.f,     0.01f, 0.45f);
     addF(ParamId::BASS1_DECAY,  "Bass1 Decay",   0.01f, 1.f,    0.001f, 0.22f);
@@ -100,7 +102,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
 
     // ── Bass2 (acid 303) ──
     layout.add(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{ ParamId::BASS2_CUTOFF, 1 }, "Bass2 Cutoff", makeLogCutoffRange(), 400.f));
+        juce::ParameterID{ ParamId::BASS2_CUTOFF, 1 }, "Bass2 Cutoff", makeLogCutoffRange(), 400.f,
+        ParamText::attributes(ParamId::BASS2_CUTOFF, 400.f)));
     addF(ParamId::BASS2_RESO,   "Bass2 Reso",    0.f,  1.f,     0.01f, 0.65f);
     addF(ParamId::BASS2_ENVMOD, "Bass2 EnvMod",  0.f,  1.f,     0.01f, 0.55f);
     addF(ParamId::BASS2_DECAY,  "Bass2 Decay",   0.01f, 1.f,    0.001f, 0.20f);

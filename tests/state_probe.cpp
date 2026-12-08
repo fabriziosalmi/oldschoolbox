@@ -626,6 +626,118 @@ static void testUpdateCheckerParsing()
     std::printf("PASS: UpdateChecker semver + per-arch asset matching\n");
 }
 
+// Host text: every float parameter shows a value with its unit, and typing back what the host
+// shows lands on the same value (VST3/AU getText -> getValueForText -> getText is stable).
+static void testParamTextRoundTrip()
+{
+    auto proc = std::make_unique<OldSchoolBoxProcessor>();
+    // The text overrides are private in AudioParameterFloat; hosts call them through the base.
+    auto base = [](juce::AudioParameterFloat* f) -> juce::AudioProcessorParameter& { return *f; };
+    auto param = [&](const juce::String& id) {
+        auto* p = dynamic_cast<juce::AudioParameterFloat*>(proc->apvts.getParameter(id));
+        CHECK(p != nullptr);
+        return p;
+    };
+    auto textAt = [&](const juce::String& id, float plain) {
+        auto* p = param(id);
+        return base(p).getText(p->convertTo0to1(plain), 1024);
+    };
+    auto typed = [&](const juce::String& id, const char* text) {
+        auto* p = param(id);
+        return p->convertFrom0to1(base(p).getValueForText(text));
+    };
+    auto expectText = [&](const juce::String& id, float plain, const char* want) {
+        const juce::String got = textAt(id, plain);
+        if (got != want)
+        {
+            std::fprintf(stderr, "FAIL param text %s @ %g: got '%s' want '%s'\n",
+                         id.toRawUTF8(), static_cast<double>(plain), got.toRawUTF8(), want);
+            std::abort();
+        }
+    };
+    auto expectTyped = [&](const juce::String& id, const char* text, float want, float tol) {
+        const float got = typed(id, text);
+        if (std::abs(got - want) > tol)
+        {
+            std::fprintf(stderr, "FAIL typed %s '%s': got %g want %g\n",
+                         id.toRawUTF8(), text, static_cast<double>(got), static_cast<double>(want));
+            std::abort();
+        }
+    };
+
+    int floats = 0, points = 0;
+    for (auto* bp : proc->getParameters())
+    {
+        auto* p = dynamic_cast<juce::AudioParameterFloat*>(bp);
+        if (p == nullptr) continue;
+        ++floats;
+        const auto& r = p->getNormalisableRange();
+        for (int k = 0; k <= 400; ++k)
+        {
+            const float norm = r.convertTo0to1(r.snapToLegalValue(r.convertFrom0to1(static_cast<float>(k) / 400.0f)));
+            const juce::String t = base(p).getText(norm, 1024);
+            const float back = base(p).getValueForText(t);
+            const juce::String t2 = base(p).getText(back, 1024);
+            const bool hasUnit = t.containsAnyOf("%CLRHOBdhmsz");
+            // Value error allowed: one 0.01 step of a 0..1 range (the drive dB curve is flatter
+            // than 0.1 dB per step near the top, so two adjacent steps can print the same text).
+            if (!hasUnit || t2 != t || std::abs(back - norm) > 0.0101f)
+            {
+                std::fprintf(stderr, "FAIL round trip %s @ norm %.4f: '%s' -> norm %.4f -> '%s'%s\n",
+                             p->getParameterID().toRawUTF8(), static_cast<double>(norm), t.toRawUTF8(),
+                             static_cast<double>(back), t2.toRawUTF8(), hasUnit ? "" : " (no unit)");
+                std::abort();
+            }
+            for (int len : { 4, 6, 8, 16 })
+                CHECK(base(p).getText(norm, len).length() <= len);
+            ++points;
+        }
+    }
+    CHECK(floats >= 70);
+
+    // Values read from the DSP formulas, written before the first run.
+    expectText(ParamId::KICK_DECAY,   0.45f,  "450 ms");
+    expectText(ParamId::DELAY_TIME,   2.0f,   "2.00 s");
+    expectText("vol_0",               0.8f,   "-1.9 dB");
+    expectText("vol_0",               0.0f,   "-inf dB");
+    expectText(ParamId::MASTER_VOL,   1.0f,   "0.0 dB");
+    expectText(ParamId::MASTER_VOL,   0.995f, "0.0 dB");
+    expectText(ParamId::MASTER_VOL,   1.25f,  "+1.9 dB");
+    expectText(ParamId::MASTER_DRIVE, 1.0f,   "+18.6 dB");
+    expectText(ParamId::MASTER_DRIVE, 0.0f,   "Off");
+    expectText(ParamId::PERC1_DRIVE,  1.0f,   "+15.6 dB");
+    expectText(ParamId::KICK_DRIVE,   0.3f,   "+12.7 dB");
+    expectText(ParamId::BASS1_CUTOFF, 20.0f,  "20.0 Hz");
+    expectText(ParamId::BASS1_CUTOFF, 450.0f, "450 Hz");
+    expectText(ParamId::KICK_TUNE,    60.0f,  "60.0 Hz (B1)");
+    expectText(ParamId::DJ_FILTER,    0.0f,   "BYPASS");
+    expectText(ParamId::DJ_FILTER,    0.5f,   "HP 513 Hz");
+    expectText(ParamId::DJ_FILTER,   -1.0f,   "LP 160 Hz");
+    expectText("pan_0",               0.5f,   "C");
+    expectText("pan_0",               0.2f,   "L 60%");
+    expectText(ParamId::SNARE_SNAP,   0.5f,   "50%");
+
+    // Shorthands a user types into a host field.
+    expectTyped(ParamId::KICK_DECAY,   "0.3 s",   0.3f,   1e-4f);
+    expectTyped(ParamId::KICK_DECAY,   "300",     0.3f,   1e-4f);
+    expectTyped(ParamId::KICK_DECAY,   "0,3",     0.3f,   1e-4f);
+    expectTyped(ParamId::KICK_DECAY,   "300 ms",  0.3f,   1e-4f);
+    expectTyped(ParamId::KICK_TUNE,    "A1",      55.0f,  0.051f);
+    expectTyped(ParamId::BASS1_CUTOFF, "1.2k",    1200.f, 0.5f);
+    expectTyped("vol_0",               "-6",      0.5012f, 1e-3f);
+    expectTyped("vol_0",               "-inf",    0.0f,   0.0f);
+    expectTyped("vol_0",               "loud",    0.8f,   1e-6f); // unparsable: default, never silence
+    expectTyped("pan_0",               "L 30",    0.35f,  1e-4f);
+    expectTyped("pan_0",               "30R",     0.65f,  1e-4f);
+    expectTyped(ParamId::DJ_FILTER,    "HP 513 Hz", 0.5f, 0.0026f);
+    expectTyped(ParamId::DJ_FILTER,    "bypass",  0.0f,   1e-6f);
+    expectTyped(ParamId::SNARE_SNAP,   "45%",     0.45f,  1e-4f);
+
+    std::printf("PASS: host parameter text: %d float params x 401 points round-trip with units, short text fits, typed shorthands parse\n",
+                floats);
+    (void) points;
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -691,6 +803,7 @@ int main(int argc, char** argv)
     testDjLivePerformance();
     testMultiSampleRateOddBlocksCorruptXmlAndCpuBudget();
     testUpdateCheckerParsing();
+    testParamTextRoundTrip();
 
     // Verify MIDI Controller presets + state persistence + headless CC flush
     {
