@@ -139,16 +139,16 @@ The kick is described in detail because it carries the most processing. The othe
 A fast and a slow pitch envelope are blended and scale the oscillator frequency; the sub oscillator runs at half that frequency with a floor, so it follows the sweep without dropping below the sound-system range.
 
 $$
-f(t) = \mathrm{clamp}\!\Big(T + T\,P\,(3 + 3.6\,P)\,\big(0.7\,e_f(t) + 0.3\,e_s(t)\big),\ 25,\ 1300\Big) \qquad f_{sub}(t) = \max\!\big(34,\ \tfrac{f(t)}{2}\big)
+\begin{aligned} f(t) &= \mathrm{clamp}\!\Big(T + T\,P\,(3 + 3.6\,P)\,\big(0.7\,e_f(t) + 0.3\,e_s(t)\big),\ 25,\ 1300\Big)\,\big(1 + 0.08\,b(t)\big) \\ f_{sub}(t) &= \max\!\big(34,\ \tfrac{f(t)}{2}\big) \end{aligned}
 $$
 
-Here $T$ is `kick_tune` in Hz, $P$ is `kick_pitchenv`, and $e_f$, $e_s$ are exponential envelopes that start at 1: $e_f$ has time constant $10 + 16\,(1 - P)$ ms and $e_s$ has $60 + 45\,D$ ms, with $D$ = `kick_decay` in seconds.
+Here $T$ is `kick_tune` in Hz, $P$ is `kick_pitchenv`, and $e_f$, $e_s$ are exponential envelopes that start at 1: $e_f$ has time constant $10 + 16\,(1 - P)$ ms and $e_s$ has $60 + 45\,D$ ms, with $D$ = `kick_decay` in seconds. $b(t)$ is the body envelope (1 at the hit, time constant $\tau_{body}$ below): the body starts 8% sharp and relaxes to the set pitch as it decays, the level-dependent pitch drop of an analog bass drum.
 
 $$
 \tau_{body} = 0.3\,D\ \mathrm{s} \qquad \tau_{sub} = 1.35\,D\ \mathrm{s} \qquad y = (0.52\,\mathrm{body} + 0.41\,\mathrm{sub})\,v_{body} + 0.17\,\mathrm{click} + 0.24\,\mathrm{beater}
 $$
 
-The drive acts only above 85 Hz: the low band gets a light `tanh`, the high band two cascaded saturators whose gain is $1 + 11\,\mathrm{drive}$ (valve A) and $1 + 2.8\,\mathrm{drive}$ (valve B). The sub weight survives full drive. The rumble layer is a four-tap feedback network (taps at 19.1, 29.3, 43.7, 91.0 ms) with a 190 Hz low-pass, ducked at note on. After the mix a 20 Hz DC blocker, a 14.5 kHz low-pass and a `tanh` soft ceiling with gain $1.1 + 0.28\,\mathrm{drive}$ close the voice.
+Body and sub are scaled by $v_{body} = 0.55 + 0.45\,v$ for the hit velocity $v$. The drive acts only above 85 Hz: the low band gets a light `tanh`, the high band two cascaded saturators whose gain is $1 + 11\,\mathrm{drive}$ (valve A) and $1 + 2.8\,\mathrm{drive}$ (valve B). The sub weight survives full drive. The rumble layer is a four-tap feedback network (taps at 19.1, 29.3, 43.7, 91.0 ms) with a 190 Hz low-pass, ducked at note on. After the mix a 20 Hz DC blocker, a 14.5 kHz low-pass and a `tanh` soft ceiling with gain $1.1 + 0.28\,\mathrm{drive}$ close the voice.
 
 The kick note-on also triggers both bass sidechain duckers and the master effects ducking envelope (section 3.4).
 
@@ -179,10 +179,10 @@ $$
 $m$ is `bassN_envmod`, $e$ the filter envelope (1 at the hit, decaying) and $r$ the accent resonance envelope scaled by the accent depth, so the envelope opens the filter by up to 4.6 octaves and an accent adds up to 2.1 more. The cutoff knob itself is logarithmic: $f_{knob} = 20 \cdot 1000^{x}$ Hz for the normalised knob position $x$ (20 Hz to 20 kHz).
 
 $$
-R = 1 - (1 - \mathrm{reso})^{1.65} \qquad k = 5.2\,R + 1.6\,r \qquad \tau_{amp} = \max(0.045\ \mathrm{s},\ 1.35\,D)
+R = 1 - (1 - \mathrm{reso})^{1.65} \qquad k = 5.2\,R + 1.6\,r \qquad \tau_{amp} = \max(0.045\ \mathrm{s},\ 1.35\,D) \qquad \tau_{r} = 0.015\,(1 + 2\,\mathrm{reso})\ \mathrm{s}
 $$
 
-The ladder feedback gain $k$ reaches self-oscillation at high resonance. Slides glide up with a 45 ms and down with a 65 ms time constant. The oscillator and ladder run oversampled: 4x below 80 kHz sample rate, 2x below 160 kHz, 1x above, with a 96-tap FIR decimator. An accent raises the step velocity by 0.35 (section 4.4).
+The ladder feedback gain $k$ reaches self-oscillation at high resonance. The accent sweep $r$ decays with $\tau_r$, so a resonant accent rings longer and a dry one snaps; stacked legato accents add up. Only a slid note glides: a plain note starts at its own pitch and restarts the filter envelope, while a slid note keeps the running filter envelope and glides up with a 45 ms and down with a 65 ms time constant. The oscillator and ladder run oversampled: 4x below 80 kHz sample rate, 2x below 160 kHz, 1x above, with a 96-tap FIR decimator. An accent raises the step velocity by 0.35 (section 4.4).
 
 ## 3.4 Sidechain and effect ducking
 
@@ -1056,10 +1056,10 @@ File and symbol of the C++ source for every formula in this manual. At generatio
 
 | N | Formula | Source |
 |----|--------------------|--------------------------------|
-| 1 | Kick pitch and sub frequency | `src/voices/KickVoice.h, KickVoice::tick (extraPitch, pitchSweep, subFreq)` |
+| 1 | Kick pitch and sub frequency | `src/voices/KickVoice.h, KickVoice::tick (extraPitch, pitchSweep, bodyEnv, subFreq)` |
 | 2 | Kick envelopes and mix | `src/voices/KickVoice.h, KickVoice::noteOn (bodyDecayCoeff, subDecayCoeff) and tick (core dry mix)` |
 | 3 | 303 filter cutoff | `src/voices/BassVoice.h, BassVoice::tick (envOct, accentOct, baseCutoff, modCutoff)` |
-| 4 | 303 resonance, feedback gain and amplitude envelope | `src/voices/BassVoice.h, BassVoice::tick (cachedBaseReso), computeLadderCoeffs (k), updateEnvelopeCoeffs` |
+| 4 | 303 resonance, feedback gain and envelopes | `src/voices/BassVoice.h, BassVoice::tick (cachedBaseReso), computeLadderCoeffs (k), updateEnvelopeCoeffs, accentSweepTau` |
 | 5 | Kick sidechain and effect ducking | `src/core/VoiceBank.h (sidechain ducker), src/core/VoiceBank.cpp (fxDuck.trigger, fxDuck.prepare)` |
 | 6 | Swing and micro-timing | `src/core/TransportSync.h, TransportSync::process (swingFactor, ppqPerPair, nominalPpq, scheduledPpq)` |
 | 7 | Probability, humanise and 303 note | `src/core/TransportSync.h, TransportSync::process (probability gate, humanise, bass note and accent)` |

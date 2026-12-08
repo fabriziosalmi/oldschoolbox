@@ -445,21 +445,25 @@ def ch_voices(doc: Doc) -> None:
         "il sub gira a metà di quella frequenza con un minimo, così segue il glide senza scendere sotto la gamma "
         "da sound system."))
     doc.formula(
-        r"f(t) = \mathrm{clamp}\!\Big(T + T\,P\,(@a@ + @b@\,P)\,\big(@w1@\,e_f(t) + @w2@\,e_s(t)\big),\ 25,\ 1300\Big) "
-        r"\qquad f_{sub}(t) = \max\!\big(@floor@,\ \tfrac{f(t)}{2}\big)",
-        "src/voices/KickVoice.h, KickVoice::tick (extraPitch, pitchSweep, subFreq)",
+        r"\begin{aligned} f(t) &= \mathrm{clamp}\!\Big(T + T\,P\,(@a@ + @b@\,P)\,\big(@w1@\,e_f(t) + @w2@\,e_s(t)\big),\ 25,\ 1300\Big)\,\big(1 + @sigh@\,b(t)\big) \\ "
+        r"f_{sub}(t) &= \max\!\big(@floor@,\ \tfrac{f(t)}{2}\big) \end{aligned}",
+        "src/voices/KickVoice.h, KickVoice::tick (extraPitch, pitchSweep, bodyEnv, subFreq)",
         "Kick pitch and sub frequency", "Intonazione e frequenza del sub del kick",
         a=v("k_extra_pitch", 0), b=v("k_extra_pitch", 1), w1=v("k_sweep", 0), w2=v("k_sweep", 1),
-        floor=v("k_sub_floor"))
+        sigh=v("k_sigh"), floor=v("k_sub_floor"))
     doc.p(T(
         f"Here $T$ is `kick_tune` in Hz, $P$ is `kick_pitchenv`, and $e_f$, $e_s$ are exponential envelopes that "
         f"start at 1: $e_f$ has time constant ${n(fast0 * 1000)} + {n(fast1 * 1000)}\\,(1 - P)$ ms and $e_s$ has "
         f"${n(v('k_pitch_slow', 0) * 1000)} + {n(v('k_pitch_slow', 1) * 1000)}\\,D$ ms, with $D$ = `kick_decay` in "
-        "seconds.",
+        f"seconds. $b(t)$ is the body envelope (1 at the hit, time constant $\\tau_{{body}}$ below): the body starts "
+        f"{n(v('k_sigh') * 100)}% sharp and relaxes to the set pitch as it decays, the level-dependent pitch drop "
+        "of an analog bass drum.",
         f"$T$ è `kick_tune` in Hz, $P$ è `kick_pitchenv`, ed $e_f$, $e_s$ sono inviluppi esponenziali che partono "
         f"da 1: $e_f$ ha costante di tempo ${n(fast0 * 1000)} + {n(fast1 * 1000)}\\,(1 - P)$ ms ed $e_s$ ha "
         f"${n(v('k_pitch_slow', 0) * 1000)} + {n(v('k_pitch_slow', 1) * 1000)}\\,D$ ms, con $D$ = `kick_decay` "
-        "in secondi."))
+        f"in secondi. $b(t)$ è l'inviluppo del corpo (1 al colpo, costante di tempo $\\tau_{{body}}$ qui sotto): il corpo parte "
+        f"{n(v('k_sigh') * 100)}% più acuto e scende all'intonazione impostata mentre decade, il calo di "
+        "intonazione dipendente dal livello di una cassa analogica."))
     doc.formula(
         r"\tau_{body} = @tb@\,D\ \mathrm{s} \qquad \tau_{sub} = @ts@\,D\ \mathrm{s} \qquad "
         r"y = (@wb@\,\mathrm{body} + @wsub@\,\mathrm{sub})\,v_{body} + @wc@\,\mathrm{click} + @wbe@\,\mathrm{beater}",
@@ -468,14 +472,16 @@ def ch_voices(doc: Doc) -> None:
         tb=v("k_body_tau"), ts=v("k_sub_tau"), wb=v("k_mix", 0), wsub=v("k_mix", 1), wc=v("k_mix", 2),
         wbe=v("k_mix", 3))
     doc.p(T(
-        f"The drive acts only above {n(v('k_split_hz'))} Hz: the low band gets a light `tanh`, the high band two "
+        f"Body and sub are scaled by $v_{{body}} = {n(v('k_velbody', 0))} + {n(v('k_velbody', 1))}\\,v$ for the "
+        f"hit velocity $v$. The drive acts only above {n(v('k_split_hz'))} Hz: the low band gets a light `tanh`, the high band two "
         f"cascaded saturators whose gain is $1 + {n(v('k_valve_a'))}\\,\\mathrm{{drive}}$ (valve A) and "
         f"$1 + {n(v('k_valve_b'))}\\,\\mathrm{{drive}}$ (valve B). The sub weight survives full drive. The rumble layer "
         f"is a four-tap feedback network (taps at {v_str(d, 'k_rumble_taps')} ms) with a {n(v('k_rumble_lp'))} Hz "
         f"low-pass, ducked at note on. After the mix a {n(v('k_dc_hz'))} Hz DC blocker, a "
         f"{n(v('k_out_hz') / 1000)} kHz low-pass and a `tanh` soft ceiling with gain "
         f"${n(v('k_ceiling', 0))} + {n(v('k_ceiling', 1))}\\,\\mathrm{{drive}}$ close the voice.",
-        f"Il drive agisce solo sopra {n(v('k_split_hz'))} Hz: la banda bassa riceve una `tanh` leggera, quella "
+        f"Corpo e sub sono scalati da $v_{{body}} = {n(v('k_velbody', 0))} + {n(v('k_velbody', 1))}\\,v$, con $v$ "
+        f"la velocity del colpo. Il drive agisce solo sopra {n(v('k_split_hz'))} Hz: la banda bassa riceve una `tanh` leggera, quella "
         f"alta due saturatori in cascata con guadagno $1 + {n(v('k_valve_a'))}\\,\\mathrm{{drive}}$ (valvola A) e "
         f"$1 + {n(v('k_valve_b'))}\\,\\mathrm{{drive}}$ (valvola B). Il peso del sub sopravvive al drive massimo. "
         f"Il layer rumble è una rete di feedback a quattro tap (tap a {v_str(d, 'k_rumble_taps')} ms) con "
@@ -577,18 +583,26 @@ def ch_voices(doc: Doc) -> None:
         "20 kHz)."))
     doc.formula(
         r"R = 1 - (1 - \mathrm{reso})^{@pw@} \qquad k = @k1@\,R + @k2@\,r \qquad "
-        r"\tau_{amp} = \max(@amin@\ \mathrm{s},\ @amul@\,D)",
-        "src/voices/BassVoice.h, BassVoice::tick (cachedBaseReso), computeLadderCoeffs (k), updateEnvelopeCoeffs",
-        "303 resonance, feedback gain and amplitude envelope", "Risonanza, guadagno di feedback e inviluppo di ampiezza 303",
-        pw=v("b_reso_pow"), k1=v("b_k", 0), k2=v("b_k", 1), amin=v("b_amp_tau", 0), amul=v("b_amp_tau", 1))
+        r"\tau_{amp} = \max(@amin@\ \mathrm{s},\ @amul@\,D) \qquad \tau_{r} = @as0@\,(1 + @as1@\,\mathrm{reso})\ \mathrm{s}",
+        "src/voices/BassVoice.h, BassVoice::tick (cachedBaseReso), computeLadderCoeffs (k), updateEnvelopeCoeffs, accentSweepTau",
+        "303 resonance, feedback gain and envelopes", "Risonanza, guadagno di feedback e inviluppi 303",
+        pw=v("b_reso_pow"), k1=v("b_k", 0), k2=v("b_k", 1), amin=v("b_amp_tau", 0), amul=v("b_amp_tau", 1),
+        as0=v("b_accsweep", 0), as1=v("b_accsweep", 1))
     doc.p(T(
-        "The ladder feedback gain $k$ reaches self-oscillation at high resonance. Slides glide up with a "
+        "The ladder feedback gain $k$ reaches self-oscillation at high resonance. The accent sweep $r$ decays with "
+        "$\\tau_r$, so a resonant accent rings longer and a dry one snaps; stacked legato accents add up. Only a "
+        "slid note glides: a plain note starts at its own pitch and restarts the filter envelope, while a slid note "
+        "keeps the running filter envelope and glides up with a "
         f"{n(v('b_glide_up') * 1000)} ms and down with a {n(v('b_glide_down') * 1000)} ms time constant. The "
         "oscillator and ladder run oversampled: 4x below 80 kHz sample rate, 2x below 160 kHz, 1x above, with a "
         f"{n(v('b_fir_taps'))}-tap FIR decimator. An accent raises the step velocity by {n(v('accent_vel'))} "
         "(section 4.4).",
-        "Il guadagno di feedback $k$ del ladder arriva all'auto-oscillazione con risonanza alta. Gli slide salgono "
-        f"con costante di {n(v('b_glide_up') * 1000)} ms e scendono con {n(v('b_glide_down') * 1000)} ms. "
+        "Il guadagno di feedback $k$ del ladder arriva all'auto-oscillazione con risonanza alta. Lo sweep "
+        "dell'accent $r$ decade con $\\tau_r$: con risonanza alta l'accent suona più a lungo, senza risonanza è più "
+        "secco; gli accent legati in fila si sommano. Solo una nota con slide glissa: una nota normale parte già "
+        "alla sua intonazione e riparte con l'inviluppo del filtro, mentre una nota con slide mantiene "
+        "l'inviluppo del filtro in corso e sale con costante di "
+        f"{n(v('b_glide_up') * 1000)} ms e scende con {n(v('b_glide_down') * 1000)} ms. "
         "Oscillatore e ladder girano sovracampionati: 4x sotto 80 kHz di sample rate, 2x sotto 160 kHz, 1x sopra, "
         f"con un decimatore FIR a {n(v('b_fir_taps'))} tap. Un accent alza la velocity dello step di "
         f"{n(v('accent_vel'))} (sezione 4.4)."))

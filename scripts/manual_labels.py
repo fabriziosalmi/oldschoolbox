@@ -145,7 +145,7 @@ def diagrams_for(lang: str, data: dict) -> dict[str, str]:
         "osc": "SAW + SUB", "osc_2": T("polyBLEP saw", "saw polyBLEP"), "osc_3": T("sub at f/2", "sub a f/2"),
         "sqr": T("SQUARE SHAPER", "SHAPER QUADRO"),
         "sqr_2": f"tanh((saw+{n(v('b_sqr_shape', 0))})*{n(v('b_sqr_shape', 1))})",
-        "sqr_3": f"HPF {n(v('b_sqr_hp'))} Hz",
+        "sqr_3": f"ADAA, HPF {n(v('b_sqr_hp'))} Hz",
         "pre": "PRE-DRIVE", "pre_2": "1 + 1.1*acc + 0.25*res",
         "ladder": T("DIODE LADDER", "SCALA DI DIODI"), "ladder_2": T("cutoff from envelopes", "taglio dagli inviluppi"),
         "ladder_3": f"k = {n(v('b_k', 0))}*res + {n(v('b_k', 1))}*acc",

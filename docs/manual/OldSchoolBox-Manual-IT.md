@@ -139,16 +139,16 @@ Il kick è descritto in dettaglio perché ha l'elaborazione più ricca. Le altre
 Un inviluppo di intonazione veloce e uno lento sono miscelati e modulano la frequenza dell'oscillatore; il sub gira a metà di quella frequenza con un minimo, così segue il glide senza scendere sotto la gamma da sound system.
 
 $$
-f(t) = \mathrm{clamp}\!\Big(T + T\,P\,(3 + 3.6\,P)\,\big(0.7\,e_f(t) + 0.3\,e_s(t)\big),\ 25,\ 1300\Big) \qquad f_{sub}(t) = \max\!\big(34,\ \tfrac{f(t)}{2}\big)
+\begin{aligned} f(t) &= \mathrm{clamp}\!\Big(T + T\,P\,(3 + 3.6\,P)\,\big(0.7\,e_f(t) + 0.3\,e_s(t)\big),\ 25,\ 1300\Big)\,\big(1 + 0.08\,b(t)\big) \\ f_{sub}(t) &= \max\!\big(34,\ \tfrac{f(t)}{2}\big) \end{aligned}
 $$
 
-$T$ è `kick_tune` in Hz, $P$ è `kick_pitchenv`, ed $e_f$, $e_s$ sono inviluppi esponenziali che partono da 1: $e_f$ ha costante di tempo $10 + 16\,(1 - P)$ ms ed $e_s$ ha $60 + 45\,D$ ms, con $D$ = `kick_decay` in secondi.
+$T$ è `kick_tune` in Hz, $P$ è `kick_pitchenv`, ed $e_f$, $e_s$ sono inviluppi esponenziali che partono da 1: $e_f$ ha costante di tempo $10 + 16\,(1 - P)$ ms ed $e_s$ ha $60 + 45\,D$ ms, con $D$ = `kick_decay` in secondi. $b(t)$ è l'inviluppo del corpo (1 al colpo, costante di tempo $\tau_{body}$ qui sotto): il corpo parte 8% più acuto e scende all'intonazione impostata mentre decade, il calo di intonazione dipendente dal livello di una cassa analogica.
 
 $$
 \tau_{body} = 0.3\,D\ \mathrm{s} \qquad \tau_{sub} = 1.35\,D\ \mathrm{s} \qquad y = (0.52\,\mathrm{body} + 0.41\,\mathrm{sub})\,v_{body} + 0.17\,\mathrm{click} + 0.24\,\mathrm{beater}
 $$
 
-Il drive agisce solo sopra 85 Hz: la banda bassa riceve una `tanh` leggera, quella alta due saturatori in cascata con guadagno $1 + 11\,\mathrm{drive}$ (valvola A) e $1 + 2.8\,\mathrm{drive}$ (valvola B). Il peso del sub sopravvive al drive massimo. Il layer rumble è una rete di feedback a quattro tap (tap a 19.1, 29.3, 43.7, 91.0 ms) con passa-basso a 190 Hz, abbassata al note on. Dopo il mix chiudono la voce un blocco DC a 20 Hz, un passa-basso a 14.5 kHz e un soft ceiling `tanh` con guadagno $1.1 + 0.28\,\mathrm{drive}$.
+Corpo e sub sono scalati da $v_{body} = 0.55 + 0.45\,v$, con $v$ la velocity del colpo. Il drive agisce solo sopra 85 Hz: la banda bassa riceve una `tanh` leggera, quella alta due saturatori in cascata con guadagno $1 + 11\,\mathrm{drive}$ (valvola A) e $1 + 2.8\,\mathrm{drive}$ (valvola B). Il peso del sub sopravvive al drive massimo. Il layer rumble è una rete di feedback a quattro tap (tap a 19.1, 29.3, 43.7, 91.0 ms) con passa-basso a 190 Hz, abbassata al note on. Dopo il mix chiudono la voce un blocco DC a 20 Hz, un passa-basso a 14.5 kHz e un soft ceiling `tanh` con guadagno $1.1 + 0.28\,\mathrm{drive}$.
 
 Il note on del kick attiva anche i due ducker sidechain dei bassi e l'inviluppo di ducking degli effetti master (sezione 3.4).
 
@@ -179,10 +179,10 @@ $$
 $m$ è `bassN_envmod`, $e$ l'inviluppo del filtro (1 al colpo, poi in decadimento) ed $r$ l'inviluppo di risonanza dell'accent scalato dalla profondità dell'accent: l'inviluppo apre il filtro fino a 4.6 ottave e un accent ne aggiunge fino a 2.1. La manopola cutoff è logaritmica: $f_{knob} = 20 \cdot 1000^{x}$ Hz per la posizione normalizzata $x$ (da 20 Hz a 20 kHz).
 
 $$
-R = 1 - (1 - \mathrm{reso})^{1.65} \qquad k = 5.2\,R + 1.6\,r \qquad \tau_{amp} = \max(0.045\ \mathrm{s},\ 1.35\,D)
+R = 1 - (1 - \mathrm{reso})^{1.65} \qquad k = 5.2\,R + 1.6\,r \qquad \tau_{amp} = \max(0.045\ \mathrm{s},\ 1.35\,D) \qquad \tau_{r} = 0.015\,(1 + 2\,\mathrm{reso})\ \mathrm{s}
 $$
 
-Il guadagno di feedback $k$ del ladder arriva all'auto-oscillazione con risonanza alta. Gli slide salgono con costante di 45 ms e scendono con 65 ms. Oscillatore e ladder girano sovracampionati: 4x sotto 80 kHz di sample rate, 2x sotto 160 kHz, 1x sopra, con un decimatore FIR a 96 tap. Un accent alza la velocity dello step di 0.35 (sezione 4.4).
+Il guadagno di feedback $k$ del ladder arriva all'auto-oscillazione con risonanza alta. Lo sweep dell'accent $r$ decade con $\tau_r$: con risonanza alta l'accent suona più a lungo, senza risonanza è più secco; gli accent legati in fila si sommano. Solo una nota con slide glissa: una nota normale parte già alla sua intonazione e riparte con l'inviluppo del filtro, mentre una nota con slide mantiene l'inviluppo del filtro in corso e sale con costante di 45 ms e scende con 65 ms. Oscillatore e ladder girano sovracampionati: 4x sotto 80 kHz di sample rate, 2x sotto 160 kHz, 1x sopra, con un decimatore FIR a 96 tap. Un accent alza la velocity dello step di 0.35 (sezione 4.4).
 
 ## 3.4 Sidechain e ducking degli effetti
 
@@ -1056,10 +1056,10 @@ File e simbolo del sorgente C++ per ogni formula di questo manuale. In fase di g
 
 | N | Formula | Sorgente |
 |----|--------------------|--------------------------------|
-| 1 | Intonazione e frequenza del sub del kick | `src/voices/KickVoice.h, KickVoice::tick (extraPitch, pitchSweep, subFreq)` |
+| 1 | Intonazione e frequenza del sub del kick | `src/voices/KickVoice.h, KickVoice::tick (extraPitch, pitchSweep, bodyEnv, subFreq)` |
 | 2 | Inviluppi e mix del kick | `src/voices/KickVoice.h, KickVoice::noteOn (bodyDecayCoeff, subDecayCoeff) and tick (core dry mix)` |
 | 3 | Frequenza di taglio del filtro 303 | `src/voices/BassVoice.h, BassVoice::tick (envOct, accentOct, baseCutoff, modCutoff)` |
-| 4 | Risonanza, guadagno di feedback e inviluppo di ampiezza 303 | `src/voices/BassVoice.h, BassVoice::tick (cachedBaseReso), computeLadderCoeffs (k), updateEnvelopeCoeffs` |
+| 4 | Risonanza, guadagno di feedback e inviluppi 303 | `src/voices/BassVoice.h, BassVoice::tick (cachedBaseReso), computeLadderCoeffs (k), updateEnvelopeCoeffs, accentSweepTau` |
 | 5 | Sidechain del kick e ducking degli effetti | `src/core/VoiceBank.h (sidechain ducker), src/core/VoiceBank.cpp (fxDuck.trigger, fxDuck.prepare)` |
 | 6 | Swing e micro-timing | `src/core/TransportSync.h, TransportSync::process (swingFactor, ppqPerPair, nominalPpq, scheduledPpq)` |
 | 7 | Probabilità, humanize e nota 303 | `src/core/TransportSync.h, TransportSync::process (probability gate, humanise, bass note and accent)` |
