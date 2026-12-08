@@ -321,6 +321,10 @@ def ch_start(doc: Doc) -> None:
           f"Riesegui la scansione dei plugin nel DAW. Per verificare l'Audio Unit da Terminale: `auval -v aumu "
           f"{d['cmake']['plugin_code']} {d['cmake']['mfg_code']}`."),
     ])
+    doc.p(T("From v0.9.7 the app, the VST3, the AU and the DMG are signed with a Developer ID and notarized by "
+            "Apple, with the ticket stapled, so Gatekeeper opens them without an online check.",
+            "Dalla v0.9.7 l'app, il VST3, l'AU e il DMG sono firmati con un Developer ID e notarizzati da Apple, "
+            "con il ticket allegato, quindi Gatekeeper li apre senza bisogno di un controllo online."))
     doc.h3("Windows (x64 and ARM64)")
     doc.numbered([
         T(f"Extract `OldSchoolBox-v{ver}-Windows-x64.zip` (or the `ARM64` zip). The MSVC runtime is linked "
