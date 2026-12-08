@@ -380,7 +380,7 @@ L'intestazione di ogni canale ha due toggle a icona, `FX1` e `FX2`, prima di `LF
 | Can. | Canale | FX 1 | FX 2 |
 |----|--------|--------------------|--------------------|
 | 1 | **KICK** | Hard Tekno Over-Clip (2x OS >85 Hz, sub intact) | Build-Up HPF 180 Hz (instant low-cut) |
-| 2 | **SNARE** | Short Dub Plate / Room (0.55 s) | SP-1200 Crunch (10-bit / grit) |
+| 2 | **SNARE** | Short Dub Plate / Room (0.55 s) | SP-1200 Crunch (6-bit / grit) |
 | 3 | **HATS** | Stereo Beat Auto-Pan (L/R motion) | Metallic Phaser Sweep (2-bar) |
 | 4 | **TOM** | Tribal Dub Delay 3/16 (BPM synced) | Analog Tape Drive (warm saturation) |
 | 5 | **PERC 1** | Jet Flanger (beat-synced Hermite) | Dub Delay 2/3 Beat (BPM synced) |
@@ -470,7 +470,9 @@ $$
 o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o\,(1 - 1/R) & o > W/2 \\ \dfrac{(o + W/2)^2}{2W}\,(1 - 1/R) & |o| \le W/2 \\ 0 & \text{otherwise} \end{cases} \qquad g = 10^{\,(\mathrm{makeup}\cdot\min(1,\,\mathrm{GR}/6) - \mathrm{GR})/20}
 $$
 
-Anche i tempi seguono $a$: attacco $10 - 6\,a$ ms, rilascio $180 - 60\,a$ ms, finestra RMS $26 - 10\,a$ ms. $E_{dB}$ è il livello del detector in dB e $W$ l'ampiezza del knee. Con $a = 1$ la soglia è -3.5 dB con rapporto 4.6:1.
+Anche i tempi seguono $a$: attacco $10 - 6\,a$ ms, rilascio $180 - 60\,a$ ms, finestra RMS $26 - 10\,a$ ms. $E_{dB}$ è il livello del detector in dB e $W$ l'ampiezza del knee. Con $a = 1$ la soglia è -15.5 dB con rapporto 4.6:1.
+
+Il makeup cresce con la riduzione fino a 6 dB di essa, quindi ne restituisce il 45 % con $a = 0.5$ e il 90 % con $a = 1$. Il meter accanto a `GLUE` mostra quanto perde il segnale dopo il makeup, $-20\log_{10} g$, non $\mathrm{GR}$.
 
 ## 7.6 Mono-maker e TIGHT
 

@@ -2,13 +2,13 @@
 #include <algorithm>
 #include <cmath>
 #include "../voices/DspConstants.h"
+#include "HalfBand2x.h"
 
 // Stereo Master Drive — "Mackie 1202 Redline" emulation (2× polyphase half-band IIR oversampled).
 // Asymmetric analog console soft-clipper + parallel bite + DC blocker.
 //
-// Uses a 4-coefficient polyphase allpass half-band filter pair (HIIR-style 8th-order elliptic
-// equivalent: >60 dB stopband attenuation, flat passband <0.01 dB up to ~0.43 Fs) for both
-// 1->2 upsampling and 2->1 downsampling, eliminating boxcar HF droop and heavy-drive aliasing.
+// Runs 2x oversampled through HalfBand2x (4-coefficient polyphase allpass half-band pair, see
+// HalfBand2x.h for its measured response), eliminating boxcar HF droop and heavy-drive aliasing.
 class MasterDrive
 {
 public:
@@ -50,48 +50,6 @@ public:
     }
 
 private:
-    // 2-branch, 4-coefficient polyphase half-band IIR allpass coefficients
-    // (Laurent de Soras HIIR / Krukowski design for 2× oversampling).
-    static constexpr float kA0 = 0.07986642623635751f;
-    static constexpr float kA1 = 0.5453536510711322f;
-    static constexpr float kB0 = 0.28382934487410993f;
-    static constexpr float kB1 = 0.8344118914807379f;
-
-    struct ApSection
-    {
-        float x1 = 0.0f;
-        float y1 = 0.0f;
-
-        inline float tick(float x, float c) noexcept
-        {
-            const float y = c * (x - y1) + x1;
-            x1 = x;
-            y1 = y;
-            return y;
-        }
-    };
-
-    struct HalfBandState
-    {
-        ApSection a0 {}, a1 {};
-        ApSection b0 {}, b1 {};
-
-        inline void upsample(float x, float& u0, float& u1) noexcept
-        {
-            u0 = a1.tick(a0.tick(x, kA0), kA1);
-            u1 = b1.tick(b0.tick(x, kB0), kB1);
-        }
-
-        inline float downsample(float y0, float y1) noexcept
-        {
-            // Cross-pair branches (y0 -> B, y1 -> A) so both paths share identical total
-            // phase delay (A + B) across the passband and cancel out-of-phase above Nyquist.
-            const float d0 = b1.tick(b0.tick(y0, kB0), kB1);
-            const float d1 = a1.tick(a0.tick(y1, kA0), kA1);
-            return 0.5f * (d0 + d1);
-        }
-    };
-
     // Overflow-safe 1st antiderivative of tanh(x): AD1(x) = ln(cosh(x)) = |x| + ln(1 + e^(-2|x|)) - ln(2)
     static inline float ad1Tanh(float x) noexcept
     {
@@ -131,7 +89,7 @@ private:
         return y;
     }
 
-    float processOversampled(float x, HalfBandState& up, HalfBandState& dn,
+    float processOversampled(float x, HalfBand2x& up, HalfBand2x& dn,
                              float& dcPrev, float& dcOut,
                              float& prevX, float& prevAd1, float amount) noexcept
     {
@@ -155,7 +113,7 @@ private:
     float dcOutL = 0.0f, dcOutR = 0.0f;
     float adaaPrevXL = 0.0f, adaaPrevAd1L = 0.0f;
     float adaaPrevXR = 0.0f, adaaPrevAd1R = 0.0f;
-    HalfBandState upL {}, upR {};
-    HalfBandState dnL {}, dnR {};
+    HalfBand2x upL {}, upR {};
+    HalfBand2x dnL {}, dnR {};
     bool wasActive = false;
 };

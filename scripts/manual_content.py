@@ -1114,7 +1114,17 @@ def ch_master(doc: Doc) -> None:
         f"rilascio ${n(v('gc_release', 0) * 1000)} - {n(v('gc_release', 1) * 1000)}\\,a$ ms, finestra RMS "
         f"${n(v('gc_rms', 0) * 1000)} - {n(v('gc_rms', 1) * 1000)}\\,a$ ms. $E_{{dB}}$ è il livello del detector in "
         "dB e $W$ l'ampiezza del knee. Con $a = 1$ la soglia è "
-        f"{n(v('gc_thr', 0) * -1 - v('gc_thr', 1))} dB con rapporto {n(v('gc_ratio', 0) + v('gc_ratio', 1))}:1."))
+        f"{n(v('gc_thr', 0) - v('gc_thr', 1))} dB con rapporto {n(v('gc_ratio', 0) + v('gc_ratio', 1))}:1."))
+    give_back = round(100 * v('gc_makeup') / v('gc_makeup_ref'))
+    doc.p(T(
+        "The makeup grows with the reduction up to "
+        f"{n(v('gc_makeup_ref'))} dB of it, so it gives back {n(round(give_back * 0.5))} % of it at $a = 0.5$ and "
+        f"{n(give_back)} % at $a = 1$. The meter next to `GLUE` shows what the signal loses after the makeup, "
+        "$-20\\log_{10} g$, not $\\mathrm{GR}$.",
+        "Il makeup cresce con la riduzione fino a "
+        f"{n(v('gc_makeup_ref'))} dB di essa, quindi ne restituisce il {n(round(give_back * 0.5))} % con $a = 0.5$ e "
+        f"il {n(give_back)} % con $a = 1$. Il meter accanto a `GLUE` mostra quanto perde il segnale dopo il "
+        "makeup, $-20\\log_{10} g$, non $\\mathrm{GR}$."))
 
     doc.h2("Mono-maker and TIGHT", "Mono-maker e TIGHT")
     doc.p(T(

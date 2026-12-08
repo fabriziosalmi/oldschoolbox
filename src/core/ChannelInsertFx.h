@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 #include "../voices/DspConstants.h"
+#include "HalfBand2x.h"
 
 // Per-Channel Insert FX Bank (8 channels x 2 toggleable icon FX, 100% RT-safe).
 // Every FX uses 5 ms anti-click ramps, zero runtime allocations, NaN/Inf guards,
@@ -13,7 +14,7 @@
 //
 // Channel mapping:
 //   CH 0 KICK  : FX1 = Hard Tekno Over-Clip (2x OS >85 Hz) | FX2 = Build-Up HPF 180 Hz
-//   CH 1 SNARE : FX1 = Short Dub Room/Plate (0.55 s)       | FX2 = SP-1200 Crunch
+//   CH 1 SNARE : FX1 = Short Dub Room/Plate (0.55 s)       | FX2 = SP-1200 Crunch (6-bit)
 //   CH 2 HATS  : FX1 = Stereo Beat Auto-Pan                | FX2 = Metallic Phaser Sweep
 //   CH 3 TOM   : FX1 = Tribal Dub Delay 3/16 (BPM sync)    | FX2 = Analog Tape Drive
 //   CH 4 PERC1 : FX1 = Jet Flanger (Hermite 4-pt)          | FX2 = Dub Delay 2/3 beat (BPM sync)
@@ -29,7 +30,7 @@ public:
     {
         static const char* kTips[NUM_CHANNELS][2] = {
             { "KICK FX1: Hard Tekno Over-Clip (2x OS >85 Hz, sub intact)", "KICK FX2: Build-Up HPF 180 Hz (instant low-cut)" },
-            { "SNARE FX1: Short Dub Plate / Room (0.55 s)",                "SNARE FX2: SP-1200 Crunch (10-bit / grit)" },
+            { "SNARE FX1: Short Dub Plate / Room (0.55 s)",                "SNARE FX2: SP-1200 Crunch (6-bit / grit)" },
             { "HATS FX1: Stereo Beat Auto-Pan (L/R motion)",               "HATS FX2: Metallic Phaser Sweep (2-bar)" },
             { "TOM FX1: Tribal Dub Delay 3/16 (BPM synced)",               "TOM FX2: Analog Tape Drive (warm saturation)" },
             { "PERC 1 FX1: Jet Flanger (beat-synced Hermite)",             "PERC 1 FX2: Dub Delay 2/3 Beat (BPM synced)" },
@@ -212,16 +213,13 @@ public:
                 {
                     st.lp1L += split85Alpha * (L - st.lp1L);
                     st.lp1R += split85Alpha * (R - st.lp1R);
-                    const float hiL = L - st.lp1L;
-                    const float hiR = R - st.lp1R;
-                    const float mL = 0.5f * (st.prevL + hiL); st.prevL = hiL;
-                    const float mR = 0.5f * (st.prevR + hiR); st.prevR = hiR;
                     auto clipHi = [](float x) noexcept {
                         const float v = x * 3.8f;
                         return fastTanh(v + 0.14f * x * x) * 0.72f;
                     };
-                    const float cL = st.lp1L + 0.5f * (clipHi(mL) + clipHi(hiL));
-                    const float cR = st.lp1R + 0.5f * (clipHi(mR) + clipHi(hiR));
+                    // 2x oversampled (the polynomial inside the clip has no closed-form ADAA)
+                    const float cL = st.lp1L + voicing(oversample2x(L - st.lp1L, st.upL, st.dnL, clipHi), st.toneL, kVoicingPlain);
+                    const float cR = st.lp1R + voicing(oversample2x(R - st.lp1R, st.upR, st.dnR, clipHi), st.toneR, kVoicingPlain);
                     L += st.env1 * (cL - L);
                     R += st.env1 * (cR - R);
                 }
@@ -240,7 +238,8 @@ public:
             {
                 if (st.env2 > 0.0f)
                 {
-                    // Continuous fractional ~14 kHz SR decimation + 10-bit crunch
+                    // Continuous fractional ~14 kHz SR decimation + crunch to steps of 1/24
+                    // (49 levels over +-1, about 6 bits)
                     st.phase += static_cast<float>(14000.0 / sampleRate);
                     if (st.phase >= 1.0f)
                     {
@@ -321,10 +320,11 @@ public:
             {
                 if (st.env2 > 0.0f)
                 {
-                    const float mL = 0.5f * (st.prevL + L); st.prevL = L;
-                    const float mR = 0.5f * (st.prevR + R); st.prevR = R;
-                    const float dL = 0.5f * (fastTanh((mL + 0.05f) * 2.8f) + fastTanh((L + 0.05f) * 2.8f)) * 0.72f;
-                    const float dR = 0.5f * (fastTanh((mR + 0.05f) * 2.8f) + fastTanh((R + 0.05f) * 2.8f)) * 0.72f;
+                    // fastTanh((x + 0.05) * 2.8), 2x oversampled with first-order ADAA
+                    auto tapeL = [&st](float x) noexcept { return fastTanhAdaa(2.8 * x + kShaperBias, st.adaaU1L, st.adaaF1L) * 0.72f; };
+                    auto tapeR = [&st](float x) noexcept { return fastTanhAdaa(2.8 * x + kShaperBias, st.adaaU1R, st.adaaF1R) * 0.72f; };
+                    const float dL = voicing(oversample2x(L, st.upL, st.dnL, tapeL), st.toneL, kVoicingAdaa);
+                    const float dR = voicing(oversample2x(R, st.upR, st.dnR, tapeR), st.toneR, kVoicingAdaa);
                     L += st.env2 * (dL - L);
                     R += st.env2 * (dR - R);
                 }
@@ -346,14 +346,11 @@ public:
             {
                 if (st.env1 > 0.0f)
                 {
-                    const float mL = 0.5f * (st.prevL + L); st.prevL = L;
-                    const float mR = 0.5f * (st.prevR + R); st.prevR = R;
-                    auto rat = [](float x) noexcept {
-                        const float b = x * 4.2f + 0.14f;
-                        return (fastTanh(b) - fastTanh(0.14f)) * 0.68f;
-                    };
-                    const float rL = 0.5f * (rat(mL) + rat(L));
-                    const float rR = 0.5f * (rat(mR) + rat(R));
+                    // (fastTanh(4.2x + 0.14) - fastTanh(0.14)) * 0.68, 2x oversampled with first-order ADAA
+                    auto ratL = [&st](float x) noexcept { return (fastTanhAdaa(4.2 * x + kShaperBias, st.adaaU1L, st.adaaF1L) - fastTanh(0.14f)) * 0.68f; };
+                    auto ratR = [&st](float x) noexcept { return (fastTanhAdaa(4.2 * x + kShaperBias, st.adaaU1R, st.adaaF1R) - fastTanh(0.14f)) * 0.68f; };
+                    const float rL = voicing(oversample2x(L, st.upL, st.dnL, ratL), st.toneL, kVoicingAdaa);
+                    const float rR = voicing(oversample2x(R, st.upR, st.dnR, ratR), st.toneR, kVoicingAdaa);
                     st.dcOutL = (rL - st.dcPrevL) + dcAlpha * st.dcOutL; st.dcPrevL = rL;
                     st.dcOutR = (rR - st.dcPrevR) + dcAlpha * st.dcOutR; st.dcPrevR = rR;
                     L += st.env1 * (st.dcOutL - L);
@@ -378,6 +375,35 @@ public:
     }
 
 private:
+    // Resting input of the ADAA shapers: 4.2 * 0 + 0.14 (RAT) and (0 + 0.05) * 2.8 (tape).
+    static constexpr double kShaperBias = 0.14;
+    // The saturating inserts used to average the shaper over the plain sample and the midpoint
+    // with the previous one. Its small-signal response, 0.75 + 0.25 z^-1 (-1.7 dB at 10 kHz,
+    // -6 dB at Nyquist), is part of their voicing: a 2-tap filter on the oversampled output keeps
+    // it. With ADAA, which adds its own two-point mean at twice the rate (cos(w / 4)), 0.833
+    // matches it within 0.07 dB up to 18 kHz.
+    static constexpr float kVoicingPlain = 0.75f;
+    static constexpr float kVoicingAdaa  = 0.833f;
+
+    // A memoryless shaper run 2x oversampled: up through one half-band, shape both samples in
+    // order (an ADAA shaper carries state from one to the next), down through the other.
+    template <class Shaper>
+    static inline float oversample2x(float x, HalfBand2x& up, HalfBand2x& dn, Shaper&& shape) noexcept
+    {
+        float u0 = 0.0f, u1 = 0.0f;
+        up.upsample(x, u0, u1);
+        const float y0 = shape(u0);
+        const float y1 = shape(u1);
+        return dn.downsample(y0, y1);
+    }
+
+    static inline float voicing(float y, float& prev, float a) noexcept
+    {
+        const float out = a * y + (1.0f - a) * prev;
+        prev = y;
+        return out;
+    }
+
     struct ChState
     {
         float env1 = 0.0f, env2 = 0.0f;
@@ -388,6 +414,11 @@ private:
         float ap1L = 0.0f, ap2L = 0.0f, ap1R = 0.0f, ap2R = 0.0f;
         float phase = 0.0f, holdL = 0.0f, holdR = 0.0f;
         float dcPrevL = 0.0f, dcOutL = 0.0f, dcPrevR = 0.0f, dcOutR = 0.0f;
+        // 2x oversampling, ADAA and voicing state of the saturating inserts (KICK FX1, TOM FX2, BASS / ACID FX1)
+        HalfBand2x upL {}, upR {}, dnL {}, dnR {};
+        double adaaU1L = kShaperBias, adaaF1L = fastTanhIntegral(kShaperBias);
+        double adaaU1R = kShaperBias, adaaF1R = fastTanhIntegral(kShaperBias);
+        float toneL = 0.0f, toneR = 0.0f;
     };
 
     struct DubDelay

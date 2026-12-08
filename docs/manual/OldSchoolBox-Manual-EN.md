@@ -380,7 +380,7 @@ Each strip header has two icon toggles, `FX1` and `FX2`, before `LFO`. The effec
 | Ch | Channel | FX 1 | FX 2 |
 |----|--------|--------------------|--------------------|
 | 1 | **KICK** | Hard Tekno Over-Clip (2x OS >85 Hz, sub intact) | Build-Up HPF 180 Hz (instant low-cut) |
-| 2 | **SNARE** | Short Dub Plate / Room (0.55 s) | SP-1200 Crunch (10-bit / grit) |
+| 2 | **SNARE** | Short Dub Plate / Room (0.55 s) | SP-1200 Crunch (6-bit / grit) |
 | 3 | **HATS** | Stereo Beat Auto-Pan (L/R motion) | Metallic Phaser Sweep (2-bar) |
 | 4 | **TOM** | Tribal Dub Delay 3/16 (BPM synced) | Analog Tape Drive (warm saturation) |
 | 5 | **PERC 1** | Jet Flanger (beat-synced Hermite) | Dub Delay 2/3 Beat (BPM synced) |
@@ -471,6 +471,8 @@ o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o\,(1 - 1/R) & o > 
 $$
 
 Timing also follows $a$: attack $10 - 6\,a$ ms, release $180 - 60\,a$ ms, RMS window $26 - 10\,a$ ms. $E_{dB}$ is the detector level in dB and $W$ the knee width. At $a = 1$ the threshold is -15.5 dB with ratio 4.6:1.
+
+The makeup grows with the reduction up to 6 dB of it, so it gives back 45 % of it at $a = 0.5$ and 90 % at $a = 1$. The meter next to `GLUE` shows what the signal loses after the makeup, $-20\log_{10} g$, not $\mathrm{GR}$.
 
 ## 7.6 Mono-maker and TIGHT
 
