@@ -2,6 +2,12 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **macOS Release Packaging Retries the DMG Check Too:** `hdiutil verify` failed with "Resource temporarily unavailable" right after a good `hdiutil create` (it stopped the first v0.9.7 release run). One attempt of the release job is now create plus verify, retried up to 5 times with a pause of 10 to 40 s. `scripts/notarize_macos_release.sh` does the same when it rebuilds the DMG.
+- **Notarization Script Finds the Repository:** `scripts/notarize_macos_release.sh` called `gh` from its work folder, outside the repository, so without `GH_REPO` it could not read the draft and reported "is not a draft". It now resolves the repository before it leaves the current folder (or takes `GH_REPO`), makes a relative `--from-dir` absolute, and says when it cannot read the release.
+
 ## [0.9.7] - 2026-12-08
 
 ### Changed

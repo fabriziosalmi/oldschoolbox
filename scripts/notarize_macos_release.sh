@@ -21,6 +21,7 @@
 #   scripts/notarize_macos_release.sh <tag> [--from-dir DIR] [--no-upload]
 #     --from-dir DIR  take the zip and the DMG from DIR instead of the draft (test runs)
 #     --no-upload     leave the signed files in the work folder and change nothing on GitHub
+# Run it from the repository, or set GH_REPO=owner/name to name the GitHub repository.
 set -euo pipefail
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -48,6 +49,23 @@ case "${OSB_SIGN_IDENTITY}" in "Developer ID Application:"*) ;; *) die "OSB_SIGN
 BASE="OldSchoolBox-${TAG}-macOS-universal"
 ZIP="${BASE}.zip"
 DMG="${BASE}.dmg"
+
+# Everything below runs in the work folder, outside the repository: resolve what depends on
+# the current folder first. gh finds the repository from the git remote of the current folder,
+# so pin it in GH_REPO; a relative --from-dir is made absolute.
+if [ -n "${FROM_DIR}" ]; then
+  FROM_DIR="$(cd "${FROM_DIR}" && pwd)" || die "--from-dir folder not found"
+fi
+if [ -z "${FROM_DIR}" ] || [ "${UPLOAD}" = 1 ]; then
+  command -v gh >/dev/null || die "gh not found"
+  if [ -z "${GH_REPO:-}" ]; then
+    GH_REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" \
+      || die "cannot tell the GitHub repository: run from the repository or set GH_REPO=owner/name"
+  fi
+  export GH_REPO
+  echo "repository: ${GH_REPO}"
+fi
+
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/osb-notarize.XXXXXX")"
 echo "work folder: ${WORK}"
 cd "${WORK}"
@@ -56,9 +74,9 @@ cd "${WORK}"
 if [ -n "${FROM_DIR}" ]; then
   cp "${FROM_DIR}/${ZIP}" "${FROM_DIR}/${DMG}" .
 else
-  command -v gh >/dev/null || die "gh not found"
-  [ "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = "true" ] \
-    || die "release ${TAG} is not a draft: notarize before publishing"
+  is_draft="$(gh release view "${TAG}" --json isDraft --jq .isDraft)" \
+    || die "cannot read release ${TAG} of ${GH_REPO}"
+  [ "${is_draft}" = "true" ] || die "release ${TAG} is not a draft: notarize before publishing"
   gh release download "${TAG}" --pattern "${ZIP}" --pattern "${DMG}" --pattern SHA256SUMS.txt
 fi
 [ -f "${ZIP}" ] && [ -f "${DMG}" ] || die "missing ${ZIP} or ${DMG}"
@@ -110,15 +128,15 @@ mkdir -p "${STAGE}/Plugins"
 cp -R "${APP}" "${STAGE}/"
 cp -R "${VST3}" "${AU}" "${STAGE}/Plugins/"
 ln -s /Applications "${STAGE}/Applications"
-for attempt in 1 2 3 4 5; do
-  if hdiutil create -volname "OldSchoolBox ${TAG}" -srcfolder "${STAGE}" -ov -format UDZO "out/${DMG}"; then
+for attempt in 1 2 3 4 5; do  # same create + verify retry as release.yml
+  if hdiutil create -volname "OldSchoolBox ${TAG}" -srcfolder "${STAGE}" -ov -format UDZO "out/${DMG}" \
+     && hdiutil verify "out/${DMG}"; then
     break
   fi
-  [ "${attempt}" -lt 5 ] || die "hdiutil create failed ${attempt} times"
+  [ "${attempt}" -lt 5 ] || die "hdiutil create or verify failed ${attempt} times"
   rm -f "out/${DMG}"
   sleep $((attempt * 10))
 done
-hdiutil verify "out/${DMG}"
 codesign --force --timestamp --sign "${OSB_SIGN_IDENTITY}" "out/${DMG}"
 notarize "out/${DMG}"
 xcrun stapler staple "out/${DMG}"

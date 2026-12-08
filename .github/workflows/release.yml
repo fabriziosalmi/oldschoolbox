@@ -69,22 +69,24 @@ jobs:
           cp -R build/OldSchoolBox_artefacts/Release/AU/OldSchoolBox.component "${DMG_STAGE}/Plugins/"
           ln -s /Applications "${DMG_STAGE}/Applications"
           codesign --force --deep --sign - "${DMG_STAGE}/OldSchoolBox.app"
-          # hdiutil create fails now and then on GitHub macOS runners with "Resource busy"
-          # (it stopped the first v0.9.6 release run): retry with a growing pause.
+          # hdiutil fails now and then on GitHub macOS runners: create with "Resource busy"
+          # (first v0.9.6 release run), verify with "Resource temporarily unavailable" right
+          # after a good create (first v0.9.7 release run). One attempt is create plus verify,
+          # retried with a growing pause.
           DMG="dist/OldSchoolBox-${TAG}-macOS-universal.dmg"
           for attempt in 1 2 3 4 5; do
-            if hdiutil create -volname "OldSchoolBox ${TAG}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG}"; then
+            if hdiutil create -volname "OldSchoolBox ${TAG}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG}" \
+               && hdiutil verify "${DMG}"; then
               break
             fi
             if [ "${attempt}" -eq 5 ]; then
-              echo "hdiutil create failed ${attempt} times" >&2
+              echo "hdiutil create or verify failed ${attempt} times" >&2
               exit 1
             fi
             rm -f "${DMG}"
-            echo "hdiutil create failed (attempt ${attempt}), retrying in $((attempt * 10)) s"
+            echo "hdiutil create or verify failed (attempt ${attempt}), retrying in $((attempt * 10)) s"
             sleep $((attempt * 10))
           done
-          hdiutil verify "${DMG}"
           rm -rf "${DMG_STAGE}"
 
       - name: Upload macOS Artifact
