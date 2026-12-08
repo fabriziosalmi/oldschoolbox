@@ -2,7 +2,10 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
-## [Unreleased]
+## [0.9.7] - 2026-12-08
+
+### Changed
+- **macOS Release Is Signed with a Developer ID and Notarized:** The release workflow creates the GitHub release as a draft. `scripts/notarize_macos_release.sh` then signs the app, the VST3 and the AU with a Developer ID and the hardened runtime, notarizes and staples them, rebuilds the zip and the DMG, notarizes and staples the DMG, checks everything with `codesign`, `stapler` and `spctl`, and replaces the two files and their checksums in the draft before it is published. The signing certificate and the notarization credentials stay in the maintainer's keychain. Up to v0.9.6 Gatekeeper rejected the app, the AU and the DMG ("no usable signature"), and the VST3 signature no longer matched its resources.
 
 ### Fixed
 - **Saturating Inserts Alias 9 to 17 dB Less:** `KICK` FX1 over-clip, `TOM` FX2 tape drive and `BASS` / `ACID` FX1 RAT run 2x oversampled through the half-band pair of the master drive (the RAT and the tape also with first-order ADAA) instead of averaging the shaper over the sample and the midpoint with the previous one. On band-limited saws at 110 and 219 Hz the inharmonic content goes from -39.5 to -45.0 dB down to -50.7 to -61.8 dB. A 2-tap filter keeps the former small-signal response (-1.7 dB at 10 kHz) within 0.07 dB from 0.1 to 16 kHz. Each active RAT or tape insert costs 0.10% more of a core; the over-clip costs less. `aa_probe` gates the aliasing and the response of each insert.

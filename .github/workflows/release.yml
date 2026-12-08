@@ -257,7 +257,11 @@ jobs:
           sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Create GitHub Release
+      # The release starts as a draft: the macOS zip and DMG are ad-hoc signed here and get their
+      # Developer ID signature, notarization and stapled tickets on the maintainer's Mac with
+      # scripts/notarize_macos_release.sh, which replaces them in the draft and updates
+      # SHA256SUMS.txt. The draft is published after that.
+      - name: Create GitHub Release (draft)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >
@@ -266,3 +270,4 @@ jobs:
           release-assets/*
           --title "OldSchoolBox ${GITHUB_REF_NAME}"
           --generate-notes
+          --draft
