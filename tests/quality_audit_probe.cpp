@@ -6,7 +6,8 @@
 //   - integrated loudness on the audible band (20 kHz 8th-order low-pass, then ITU-R
 //     BS.1770-4 K-weighting, 400 ms blocks, -70 LUFS absolute and -10 LU relative gates)
 //   - spectral centroid below 16 kHz (tone)
-//   - decay time from the envelope peak down to -40 dB (envelopes, tails)
+//   - decay time from the envelope peak (its first point within 1 dB) down to -40 dB
+//   - true peak of every factory preset, stock and pushed into the limiter (16x reference)
 //   - sample peak, DC offset, finiteness
 //
 // A professional instrument sounds the same at every host sample rate. The SR gate fails
@@ -19,6 +20,7 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include "core/FactoryPresets.h"
+#include "TruePeakRef.h"
 #include "SpectralProbe.h"
 #include "voices/KickVoice.h"
 #include "voices/SnareVoice.h"
@@ -43,6 +45,12 @@ constexpr double kLoudnessTolLu   = 1.0;   // |LUFS(96k) - LUFS(44.1k)|
 constexpr double kRatioTol        = 0.10;  // centroid and decay ratio within +-10 %
 constexpr double kPeakCeilingDb   = -0.2;  // limiter ceiling is -0.3 dBTP
 constexpr double kDcTol           = 1.0e-3;
+// Measurement anchor: the first 5 ms envelope point within kAnchorDb of the loudest one. The
+// loudest point itself is a coin toss on a plateau (a sustained hit, or a loop of equal hits):
+// 'sampler B pad2' peaks at 12 ms at 44.1 kHz and at 26 ms at 96 kHz within 0.01 dB of each
+// other, and the spectral segment and the decay start moved with it.
+constexpr double kAnchorDb        = 1.0;
+constexpr double kPresetMaxDbtp   = -0.30; // limiter ceiling: no preset, even pushed, goes over it
 
 struct Render
 {
@@ -230,10 +238,17 @@ Metrics measure(const Render& r)
     m.dc = dc / static_cast<double>(std::max<size_t>(1, n));
     m.lufs = integratedLufs(r);
 
-    // 5 ms RMS envelope on a 1 ms hop -> peak position and -40 dB decay time
+    // 5 ms RMS envelope on a 1 ms hop -> anchor and -40 dB decay time. The frames start on the
+    // grid of the onset (first sample within 20 dB of the peak), so they move with the signal: on
+    // a grid fixed to sample 0, a 17-sample delay moved 'voice SNARE' band<16k by 0.9 dB.
     const size_t win = static_cast<size_t>(0.005 * r.sr), hop = static_cast<size_t>(0.001 * r.sr);
+    double monoPeak = 0.0;
+    for (float v : mono) monoPeak = std::max(monoPeak, static_cast<double>(std::abs(v)));
+    size_t onset = 0;
+    while (onset < n && std::abs(mono[onset]) < 0.1 * monoPeak) ++onset;
+    const size_t s0 = onset % hop;
     std::vector<double> env;
-    for (size_t s = 0; s + win <= n; s += hop)
+    for (size_t s = s0; s + win <= n; s += hop)
     {
         double acc = 0.0;
         for (size_t i = s; i < s + win; ++i) acc += static_cast<double>(mono[i]) * mono[i];
@@ -242,10 +257,13 @@ Metrics measure(const Render& r)
     size_t pk = 0;
     for (size_t i = 0; i < env.size(); ++i) if (env[i] > env[pk]) pk = i;
     if (env.empty() || env[pk] < 1.0e-6) return m;
+    const double near = env[pk] * std::pow(10.0, -kAnchorDb / 20.0);
+    size_t on = 0;
+    while (env[on] < near) ++on;
     const double thr = env[pk] * std::pow(10.0, -40.0 / 20.0);
-    size_t last = pk;
-    for (size_t i = pk; i < env.size(); ++i) if (env[i] > thr) last = i;
-    m.decayMs = static_cast<double>(last - pk) * 1000.0 * static_cast<double>(hop) / r.sr;
+    size_t last = on;
+    for (size_t i = on; i < env.size(); ++i) if (env[i] > thr) last = i;
+    m.decayMs = static_cast<double>(last - on) * 1000.0 * static_cast<double>(hop) / r.sr;
 
     // Hard cut (click): a steady signal above -50 dB re peak (no more than 6 dB lower than
     // 2 ms earlier) whose 1 ms RMS envelope then falls by more than 40 dB within 2 ms.
@@ -278,12 +296,12 @@ Metrics measure(const Render& r)
     const int seg = static_cast<int>(0.18 * r.sr);
     int fft = 1;
     while (fft < seg) fft <<= 1;
-    const int off = std::max(0, static_cast<int>(pk * hop) - static_cast<int>(0.002 * r.sr));
+    const long off = static_cast<long>(s0 + on * hop) - static_cast<long>(0.002 * r.sr);
     std::vector<std::complex<double>> bins(static_cast<size_t>(fft), { 0.0, 0.0 });
     for (int i = 0; i < seg; ++i)
     {
-        const size_t idx = static_cast<size_t>(off + i);
-        const double x = idx < mono.size() ? static_cast<double>(mono[idx]) : 0.0;
+        const long idx = off + i;  // the render starts in silence: before sample 0 is zero
+        const double x = idx >= 0 && idx < static_cast<long>(n) ? static_cast<double>(mono[static_cast<size_t>(idx)]) : 0.0;
         bins[static_cast<size_t>(i)] = { x * (0.5 - 0.5 * std::cos(2.0 * M_PI * i / (seg - 1))), 0.0 };
     }
     spec::fft(bins, false);
@@ -476,6 +494,21 @@ int main(int argc, char** argv)
         const auto r44 = render(sc.setup, 44100.0, sc.seconds);
         const auto r96 = render(sc.setup, 96000.0, sc.seconds);
         const auto a = measure(r44), b = measure(r96);
+        // A pure delay must move no metric (a latency change of the master chain is not a change of
+        // sound): render-start silence is prepended to each render and every metric compared.
+        bool delayVariant = false;
+        for (const auto* rr : { &r44, &r96 })
+            for (size_t d : { 17u, 50u })
+            {
+                Render dl = *rr;
+                dl.L.insert(dl.L.begin(), d, 0.0f);
+                dl.R.insert(dl.R.begin(), d, 0.0f);
+                const auto md = measure(dl);
+                const auto& m0 = rr == &r44 ? a : b;
+                if (std::abs(md.bandDb - m0.bandDb) > 1.0e-9 || std::abs(md.centroidHz - m0.centroidHz) > 1.0e-9
+                    || std::abs(md.decayMs - m0.decayMs) > 1.0e-9)
+                    delayVariant = true;
+            }
         if (const char* want = std::getenv("OSB_ENV"); want != nullptr && sc.name == want)
         {
             // Diagnostic: 50 ms RMS envelope of the 44.1 kHz render, dB re full scale
@@ -494,6 +527,7 @@ int main(int argc, char** argv)
                              mm->peakDb, mm->lufs, mm->centroidHz, mm->decayMs, mm->dc, mm->finite ? 1 : 0);
 
         std::string why;
+        if (delayVariant) why += "delay-variant ";
         const bool silent = a.lufs < -60.0;
         if (!a.finite || !b.finite) why += "NaN/Inf ";
         if (silent) why += "silent ";
@@ -537,7 +571,9 @@ int main(int argc, char** argv)
     // name, 130 for the house/techno/garage presets that have none), 44.1 kHz, AUTO off.
     // Gate: every preset within +-1 LU of the factory target, unless its master fader and all
     // channel levels are already at the top of their range (quieter by sound design; listed).
-    std::printf("\n%-24s %5s %8s %8s %8s %7s  %s\n", "factory preset", "BPM", "LUFS", "peak", "to tgt", "master", "verdict");
+    const TruePeakRef tpRef;
+    double worstTp = -200.0, worstHotTp = -200.0;
+    std::printf("\n%-24s %5s %8s %8s %8s %8s %7s  %s\n", "factory preset", "BPM", "LUFS", "peak", "dBTP", "to tgt", "master", "verdict");
     double lo = 1e9, hi = -1e9;
     const auto& presets = FactoryPresets::all();
     for (const auto& preset : presets)
@@ -567,12 +603,29 @@ int main(int argc, char** argv)
         else if (std::abs(toTarget) > 1.0)
             verdict = (toTarget > 0.0 && atMaxLevel) ? "quieter by design (all levels at max)" : "FAIL off target";
         if (verdict.rfind("FAIL", 0) == 0) ++failures;
-        std::printf("%-24s %5.0f %8.1f %8.2f %+8.1f %7.3f  %s\n", preset.name, bpm, m.lufs, m.peakDb, toTarget,
-                    masterAfter, verdict.c_str());
+        const double tp = TruePeakRef::toDb(std::max(tpRef.peak(r.L), tpRef.peak(r.R)));
+        worstTp = std::max(worstTp, tp);
+        // The same preset pushed into the limiter: master fader and every channel level at the top.
+        const auto hot = render([&preset](OldSchoolBoxProcessor& p) {
+            Scenes::apply(preset.snapshot, p.sequencer);
+            FactoryPresets::applyParams(preset, p.apvts);
+            setParam(p, ParamId::AUTO_ENABLE, 0.0f);
+            setParam(p, ParamId::MASTER_VOL, 1.25f);
+            for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+                setParam(p, ParamId::vol(ch), 1.0f);
+        }, 44100.0, 4 * 4 * 60.0 / bpm, bpm);
+        const double hotTp = TruePeakRef::toDb(std::max(tpRef.peak(hot.L), tpRef.peak(hot.R)));
+        worstHotTp = std::max(worstHotTp, hotTp);
+        std::printf("%-24s %5.0f %8.1f %8.2f %8.2f %+8.1f %7.3f  %s  (hot: %.2f dBTP)\n", preset.name, bpm, m.lufs, m.peakDb, tp,
+                    toTarget, masterAfter, verdict.c_str(), hotTp);
         if (csv) std::fprintf(csv, "preset,%s,44100,%.2f,%.2f,%.0f,%.1f,%.6f,%d\n", preset.name, m.peakDb, m.lufs,
                               m.centroidHz, m.decayMs, m.dc, m.finite ? 1 : 0);
     }
     std::printf("preset loudness spread: %.1f LU (min %.1f, max %.1f)\n", hi - lo, lo, hi);
+    const bool tpOver = std::max(worstTp, worstHotTp) > kPresetMaxDbtp;
+    std::printf("preset output true peak: worst %.2f dBTP, pushed into the limiter %.2f dBTP (max %.2f)  %s\n", worstTp,
+                worstHotTp, kPresetMaxDbtp, tpOver ? "FAIL over the limiter ceiling" : "ok");
+    if (tpOver) ++failures;
     if (csv) std::fclose(csv);
 
     failures += voiceEndGate();

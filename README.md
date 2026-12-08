@@ -6,7 +6,7 @@ All 8 synth and drum voices (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, `PERC 2`,
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Format](https://img.shields.io/badge/format-VST3%20%7C%20AU%20%7C%20Standalone-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/version-0.9.5--MKII-orange)
+![Version](https://img.shields.io/badge/version-0.9.6--MKII-orange)
 
 ![OldSchoolBox MKII](screenshot.png)
 
@@ -32,12 +32,12 @@ Signal chain:
   --> SpiralFx (4-pt Hermite Jet Flanger + 3/16 gated dub delay + fastTanh drive from Perc1/Perc2/Samplers)
   --> Master Delay (4-pt Hermite stereo, BPM-synced or free, wet HPF @ 300 Hz, kick-ducked, DUB THROW)
   --> Master Reverb (Dattorro 1997 modulated figure-8 plate tank, 160 Hz input HPF, 250 Hz wet HPF, kick-ducked)
-  --> Master Glue Compressor (65 Hz SC HPF, RMS+Peak)
+  --> Master Glue Compressor (90 Hz SC HPF, RMS+Peak)
   --> M/S Mono-Maker (LR4 Side HPF @ 120 Hz) + TIGHT 40 Hz low-cut
   --> Chaosillator X-Y Pad (dual parallel LP+HP SVF, 4-pt Hermite Dub, continuous Crush, 2x OS Gate)
   --> 3-Band LR4 DJ Isolator (LOW/MID/HIGH) + Bipolar WASH (LP/HP) + Momentary KILL SUB (24 dB/oct HPF @ 120 Hz)
-  --> C1 Soft-Knee Dual-Release True-Peak Limiter (-0.3 dBTP ceiling)
-  --> Output Analyzer (peak/RMS meter, GR meter, phase-locked CRT scope, 8-band spectrum)
+  --> C1 Soft-Knee Dual-Release True-Peak Limiter (4x FIR true-peak detector, -0.3 dBTP ceiling)
+  --> Output Analyzer (peak/RMS meter, EBU short-term LUFS, true peak, PSR, GR meter, CRT scope, 8-band spectrum)
 ```
 
 Mute/Solo logic is evaluated per voice before rendering.
@@ -131,11 +131,11 @@ Muted or non-soloed channels still tick their sidechain envelopes to avoid state
 
 ### BASS -- Round Offbeat 303
 
-- Saw oscillator with sub-oscillator at 30% mix
+- Saw oscillator with sub-oscillator at 25% mix
 - 4x oversampled ZDF 18 dB/oct diode ladder filter with 96-tap FIR decimator
 - 4x oversampled Devil Fish Filter-FM and sample-rate-invariant 18 Hz DC blocker
 - Filter envelope modulation with configurable depth and decay
-- Sidechain ducking from kick (configurable amount and release)
+- Sidechain ducking from kick below about 120 Hz only (dynamic low shelf at 150 Hz; configurable amount and release), so the upper harmonics keep their level
 
 ### ACID -- Acid 303 Clone
 
@@ -235,17 +235,18 @@ Jon Dattorro (1997) modulated figure-8 plate tank with 160 Hz input HPF, 250 Hz 
 
 ### Compressor (GlueCompressor)
 
-Stereo bus glue compressor with 65 Hz sidechain HPF, RMS+Peak detection, 3 ms attack, and 100 ms release. A single `COMP` knob maps to threshold, ratio, and auto makeup gain. Stereo-linked detection keeps the image stable under heavy compression.
+Stereo bus glue compressor with 90 Hz sidechain HPF, RMS+Peak detection, attack from 10 to 4 ms and release from 180 to 120 ms as `COMP` rises. A single `COMP` knob maps to threshold, ratio, and auto makeup gain. Stereo-linked detection keeps the image stable under heavy compression.
 
 ### Limiter
 
-Peak-following True-Peak soft limiter (`MasterLimiter`) with 2x inter-sample peak estimation, C1-continuous 3 dB quadratic soft-knee, dual-stage release (35 ms / 140 ms), and `-0.3 dBTP` ceiling (`0.966` linear). Ensures the signal never exceeds the ceiling regardless of voice count, drive, reverb tail, or delay feedback accumulation.
+Lookahead true-peak soft limiter (`MasterLimiter`): 1.5 ms lookahead, a 4x oversampled true-peak detector (ITU-R BS.1770 Annex 2 method: polyphase windowed-sinc FIR, 64 taps per phase, with parabolic refinement of each local maximum), C1-continuous 3 dB quadratic soft-knee, dual-stage release (35 ms / 140 ms), and `-0.3 dBTP` ceiling (`0.966` linear). `master_output_probe` drives the EBU Tech 3341 true-peak signals, sines and white noise to +6 dBTP into it at 44.1, 48 and 96 kHz and checks that the output stays at or below -0.30 dBTP; `quality_audit_probe` checks the same on every factory preset, stock and with every level at the top. Latency: 1.5 ms plus 33 samples (99 samples at 44.1 kHz).
 
 ### Output Analyzer
 
 Post-limiter tap drives:
 
 - L/R peak meter with 300 ms decay envelope and RMS overlay (30 ms one-pole)
+- Short-term loudness per EBU Tech 3341 (`LUFS`, K-weighted, sliding rectangular 3 s window updated every 10 ms), true peak (`dBTP`, highest of the last 3 s, same 4x detector as the limiter) and `PSR` (true peak minus short-term loudness); `master_output_probe` checks EBU cases 1, 2, 9, 11 and 15 to 23 at 44.1, 48 and 96 kHz
 - 8-band spectrum analyzer using Chamberlin SVF bandpasses at 60 / 125 / 250 /
   500 / 1k / 2k / 4k / 8k Hz with 150 ms band-peak envelopes
 

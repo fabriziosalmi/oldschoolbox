@@ -1,10 +1,16 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cmath>
+#include "TruePeak.h"
 
 // Output meter (peak + RMS, atomic for UI) + 8-band spectrum analyzer.
+// Loudness and true peak follow EBU Tech 3341: short-term loudness is the ITU-R BS.1770
+// K-weighted power over a sliding rectangular 3 s window (300 sub-blocks of 10 ms, updated at
+// 100 Hz, not gated, no further smoothing); true peak is 4x oversampled (TruePeak.h). PSR is the
+// highest true peak of the last 3 s minus the short-term loudness.
 // Spectrum uses Chamberlin state-variable bandpass filters per band — cheap,
 // no FFT, no FIFO, no threading concerns. Each band drives a peak envelope
 // follower written atomically for the UI.
@@ -82,9 +88,20 @@ public:
             k2A2 = static_cast<float>((1.0 - K2 / Q2 + K2 * K2) / a0_2);
 
             k1L = {}; k1R = {}; k2L = {}; k2R = {};
-            lufsCoef = 1.0f - static_cast<float>(std::exp(-1.0 / (1.50 * fs))); // ~3 s short-term window equivalent
-            lufsPowLocal = 0.0f;
+            subLen = std::max(1, static_cast<int>(std::lround(0.010 * fs)));
+            subCount = 0;
+            subPow = 0.0;
+            subTp = 0.0f;
+            powRing.fill(0.0);
+            tpRing.fill(0.0f);
+            ringPos = 0;
+            shortTermLocal = -60.0f;
+            tp3sLocal = tpMaxLocal = 0.0f;
+            tpL.reset();
+            tpR.reset();
             shortTermLufsOut.store(-60.0f, std::memory_order_relaxed);
+            truePeakOut.store(0.0f, std::memory_order_relaxed);
+            truePeakMaxOut.store(0.0f, std::memory_order_relaxed);
         }
 
         peakLLocal = peakRLocal = 0.0f;
@@ -156,7 +173,7 @@ public:
         corrDenL += corrCoef * (L * L - corrDenL);
         corrDenR += corrCoef * (R * R - corrDenR);
 
-        // ITU-R BS.1770 K-weighted Short-Term LUFS power integrator
+        // ITU-R BS.1770 K-weighted power, summed per 10 ms sub-block
         auto runBq = [](float x, Bq& st, float b0, float b1, float b2, float a1, float a2) -> float {
             const float y = b0 * x + st.z1;
             st.z1 = b1 * x - a1 * y + st.z2;
@@ -165,8 +182,10 @@ public:
         };
         const float kwL = runBq(runBq(L, k1L, k1B0, k1B1, k1B2, k1A1, k1A2), k2L, k2B0, k2B1, k2B2, k2A1, k2A2);
         const float kwR = runBq(runBq(R, k1R, k1B0, k1B1, k1B2, k1A1, k1A2), k2R, k2B0, k2B1, k2B2, k2A1, k2A2);
-        const float instPow = kwL * kwL + kwR * kwR;
-        lufsPowLocal += lufsCoef * (instPow - lufsPowLocal);
+        subPow += static_cast<double>(kwL) * kwL + static_cast<double>(kwR) * kwR;
+        subTp = std::max(subTp, std::max(tpL.process(L), tpR.process(R)));
+        if (++subCount >= subLen)
+            closeSubBlock();
 
         // Spectrum: mono mix through 8 SVF bandpasses
         const float mono = (L + R) * 0.5f;
@@ -202,10 +221,9 @@ public:
         const float corr = (corrDenL + corrDenR > 1.0e-7f) ? std::clamp(corrNum / denom, -1.0f, 1.0f) : 1.0f;
         phaseCorrOut.store(corr, std::memory_order_relaxed);
 
-        const float lufsDb = (lufsPowLocal > 1.0e-7f)
-            ? std::clamp(-0.691f + 10.0f * std::log10(lufsPowLocal), -60.0f, 6.0f)
-            : -60.0f;
-        shortTermLufsOut.store(lufsDb, std::memory_order_relaxed);
+        shortTermLufsOut.store(shortTermLocal, std::memory_order_relaxed);
+        truePeakOut.store(tp3sLocal, std::memory_order_relaxed);
+        truePeakMaxOut.store(tpMaxLocal, std::memory_order_relaxed);
 
         for (int b = 0; b < NUM_BANDS; ++b)
         {
@@ -230,7 +248,15 @@ public:
     float getChaosBPeak() const { return chaosBPeakOut.load(std::memory_order_relaxed); }
     float getCompGrDb()  const { return compGrDbOut.load(std::memory_order_relaxed); }
     float getPhaseCorr() const { return phaseCorrOut.load(std::memory_order_relaxed); }
+    // Short-term loudness in LUFS (EBU Tech 3341 'S'); -60 means silence.
     float getShortTermLufs() const { return shortTermLufsOut.load(std::memory_order_relaxed); }
+    // Highest true peak of the last 3 s, and since the last reset, in dBTP.
+    float getTruePeakDb() const    { return toDb(truePeakOut.load(std::memory_order_relaxed)); }
+    float getTruePeakMaxDb() const { return toDb(truePeakMaxOut.load(std::memory_order_relaxed)); }
+    // Peak to short-term loudness ratio in dB; meaningful only while getShortTermLufs() > -60.
+    float getPsrDb() const { return getTruePeakDb() - getShortTermLufs(); }
+    // UI thread: the audio thread clears the true-peak maximum at its next 10 ms sub-block.
+    void resetTruePeakMax() { tpMaxResetRequest.store(true, std::memory_order_relaxed); }
     float getBand(int b) const
     {
         return b >= 0 && b < NUM_BANDS
@@ -245,6 +271,35 @@ public:
 
 private:
     static std::size_t bandIndex(int b) { return static_cast<std::size_t>(b); }
+    static float toDb(float a) { return 20.0f * std::log10(std::max(a, 1.0e-6f)); }
+
+    static constexpr int kSubBlocks = 300;  // 300 x 10 ms = 3 s
+
+    void closeSubBlock()
+    {
+        powRing[static_cast<std::size_t>(ringPos)] = subPow;
+        tpRing[static_cast<std::size_t>(ringPos)] = subTp;
+        ringPos = (ringPos + 1) % kSubBlocks;
+        if (tpMaxResetRequest.exchange(false, std::memory_order_relaxed))
+            tpMaxLocal = 0.0f;
+        tpMaxLocal = std::max(tpMaxLocal, subTp);
+        subPow = 0.0;
+        subTp = 0.0f;
+        subCount = 0;
+
+        double sum = 0.0;
+        float tp = 0.0f;
+        for (int i = 0; i < kSubBlocks; ++i)
+        {
+            sum += powRing[static_cast<std::size_t>(i)];
+            tp = std::max(tp, tpRing[static_cast<std::size_t>(i)]);
+        }
+        const double meanPow = sum / (static_cast<double>(kSubBlocks) * subLen);
+        shortTermLocal = meanPow > 1.0e-10
+            ? static_cast<float>(std::clamp(-0.691 + 10.0 * std::log10(meanPow), -60.0, 6.0))
+            : -60.0f;
+        tp3sLocal = tp;
+    }
 
     double sampleRate     = 44100.0;
     float  peakReleaseCoef = 0.999f;
@@ -276,8 +331,14 @@ private:
     float k1B0 = 1.0f, k1B1 = 0.0f, k1B2 = 0.0f, k1A1 = 0.0f, k1A2 = 0.0f;
     float k2B0 = 1.0f, k2B1 = 0.0f, k2B2 = 0.0f, k2A1 = 0.0f, k2A2 = 0.0f;
     Bq    k1L {}, k1R {}, k2L {}, k2R {};
-    float lufsCoef = 0.000015f;
-    float lufsPowLocal = 0.0f;
+    int subLen = 441, subCount = 0, ringPos = 0;
+    double subPow = 0.0;
+    float subTp = 0.0f, shortTermLocal = -60.0f, tp3sLocal = 0.0f, tpMaxLocal = 0.0f;
+    std::array<double, kSubBlocks> powRing {};
+    std::array<float, kSubBlocks> tpRing {};
+    TruePeakDetector tpL, tpR;
+    std::atomic<float> truePeakOut { 0.0f }, truePeakMaxOut { 0.0f };
+    std::atomic<bool> tpMaxResetRequest { false };
     std::array<std::atomic<float>, NUM_BANDS> bandEnv;
     std::array<float, SCOPE_SIZE> scopeLocal {};
     std::array<std::atomic<float>, SCOPE_SIZE> scopeOut {};

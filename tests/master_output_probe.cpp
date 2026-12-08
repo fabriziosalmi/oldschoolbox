@@ -10,6 +10,8 @@
 #include "core/MasterLimiter.h"
 #include "core/Chaosillator.h"
 #include "core/PlateReverb.h"
+#include "TruePeakMeterChecks.h"
+#include "DuckShelfChecks.h"
 
 namespace
 {
@@ -164,7 +166,8 @@ int main()
         ok &= check(hfRatio > 0.88, "half-band drive preserves 14kHz air");
     }
 
-    // 2. Lookahead limiter catches sudden 2.5x transient cleanly within ceiling and reports 1.5 ms latency
+    // 2. Lookahead limiter catches sudden 2.5x transient cleanly within ceiling and reports its
+    //    latency: 1.5 ms of lookahead plus the true-peak detector's delay
     {
         MasterLimiter lim;
         lim.prepare(sampleRate);
@@ -184,7 +187,8 @@ int main()
                 grAtTransient = lim.getGainReductionDb();
         }
         std::printf("limiter lat=%d maxOut=%.5f grAtTransient=%.2f dB\n", lat, maxOut, grAtTransient);
-        ok &= check(lat == 66 && maxOut <= 0.9661f && grAtTransient > 6.0f, "lookahead limiter tames transient before exit");
+        ok &= check(lat == 66 + TruePeakDetector::kDelay && maxOut <= 0.9661f && grAtTransient > 6.0f,
+                    "lookahead limiter tames transient before exit");
     }
 
     // 3. GlueCompressor 90 Hz 2-pole SC HPF reduces GR on 45 Hz sub compared to 500 Hz mid
@@ -351,6 +355,9 @@ int main()
         ok &= check(revFinite && revPeak > 0.02f && revPeak < 1.5f && stereoDiff > 0.01f,
                     "dattorro plate reverb bounded, finite, and decorrelated stereo");
     }
+
+    ok &= tpm::truePeakAndMeterChecks();
+    ok &= duckchk::duckShelfChecks();
 
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

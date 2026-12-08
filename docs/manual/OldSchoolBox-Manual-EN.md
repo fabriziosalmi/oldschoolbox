@@ -1,184 +1,294 @@
 ---
 title: "OldSchoolBox MKII"
-subtitle: "8-Channel Procedural Acid & Free Tekno Groovebox - Reference Manual"
-version: "0.9.5"
+subtitle: "Reference Manual: 8-Channel Procedural Acid and Free Tekno Groovebox"
+version: "0.9.6"
 author: "Fabrizio Salmi (fabrizio.salmi@gmail.com)"
 date: "2026-12-08"
 lang: en
 toc_title: "Table of Contents"
 cover_image: "screenshot.png"
-spec_strip: "8 Voices · Dual Sampler A/B · 91 APVTS Parameters · VST3 / AU (Osb0/Fblb) / Standalone · MIT"
+spec_strip: "8 voices | Dual sampler A/B | 91 automatable parameters | VST3 / AU (Osb0/Fblb) / Standalone | MIT"
 ---
 
-# 1. System Overview & Audio Architecture
+# 1. Overview and Signal Flow
 
-OldSchoolBox MKII is a cross-platform, real-time procedural Acid and Free Tekno groovebox built on JUCE 8. Every drum voice and both 303 basslines are synthesized from scratch with zero static sample packs required, paired with two independent underground sample buses (`SAMPLER A` and `SAMPLER B`), a dedicated `SpiralFx` dub unit, a `Chaosillator` X-Y performance FX pad, a beat-synced 8-channel LFO bank, and a sound-system master chain.
+## 1.1 What OldSchoolBox MKII is
 
-## 1.1 Technical Specifications
+OldSchoolBox MKII is a cross-platform, real-time procedural Acid and Free Tekno groovebox built on JUCE 8. Six drum voices and two 303 basslines are synthesized in real time. Two sampler buses (`SAMPLER A` and `SAMPLER B`) add built-in banks and your own WAV/AIFF files. A `SpiralFx` unit, a `Chaosillator` X-Y pad, a beat-synced LFO bank and a sound-system master chain complete the instrument.
+
+The manual follows the order in which you meet the instrument: signal flow (this chapter), first launch (chapter 2), the eight channels (chapter 3), the sequencer (chapter 4), the samplers (chapter 5), the channel strip (chapter 6), the master chain (chapter 7), MIDI (chapter 8), presets and export (chapter 9), host automation (chapter 10) and the reference tables (chapter 11).
+
+> How to read the numbers. Tables, parameter ranges, formulas and diagram labels are generated from the C++ sources by `scripts/generate_manuals.py`. A formula states the constant exactly as the code uses it; the last section of the reference chapter lists the source file of every formula. Identifiers, UI labels and parameter ids are printed in code style and are not translated.
+
+## 1.2 Technical specifications
 
 | Specification | Value |
-|---------------|-------|
-| Version | `v0.9.5 MKII` |
-| Plugin Formats | VST3, Audio Unit (`aumu Osb0 Fblb` on macOS), Standalone App |
-| Supported Architectures | macOS Universal (`arm64` + `x86_64`), Windows (`x64` & `ARM64`, static MSVC runtime), Linux (`x86_64` & `arm64`) |
-| Output Bus Layout | 1 Stereo Main Bus (`Main`) + 8 Optional Per-Voice Aux Stereo Buses (`Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2`) |
-| Automatable Parameters | 91 APVTS parameters (10 ms per-sample smoothing, zero zipper noise) |
-| Sequencer Resolution | 1..64 steps per channel (independent polyrhythms), 1-sample-accurate sub-block event splitting |
-| Anti-Click Protection | 5 ms linear ramps on Mute/Solo/`TIGHT`/`MONO <120`, 10 ms ramps on Isolator & X-Y Pad, 12 ms on `KILL SUB` |
-| Real-Time Safety | Zero heap allocations (`operator new`) inside `processBlock`, lock-free UI/audio atomics |
-| Output Ceiling | `-0.3 dBTP` (`0.966` linear) 2x True-Peak soft limiter |
+|----|----------------|
+| Version | `v0.9.6 MKII` |
+| Plugin formats | VST3, Audio Unit (`aumu Osb0 Fblb` on macOS), Standalone app |
+| Architectures | macOS universal (`arm64` + `x86_64`), Windows (`x64` and `ARM64`, static MSVC runtime), Linux (`x86_64` and `arm64`) |
+| Output buses | 1 stereo main bus (`Main`) + 8 optional stereo aux buses (Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2) |
+| Parameters | 91 automatable APVTS parameters, smoothed with a 10 ms time constant |
+| Sequencer | 1 to 64 steps per channel (independent polyrhythms); events are split at their exact sample offset |
+| Anti-click | 5 ms linear ramps on mute, solo, `TIGHT` and `MONO <120`; 10 ms ramps on the isolator kills and the X-Y pad; 12 ms time constant on `KILL SUB` |
+| Latency | the limiter lookahead of 1.5 ms plus the 33-sample delay of its true-peak detector is reported to the host (99 samples at 44.1 kHz, 105 at 48 kHz) |
+| Output ceiling | -0.300457 dB (0.966 linear), see section 7.9 |
+| Real-time safety | no heap allocation inside `processBlock`; lock-free atomics between UI and audio |
 
-## 1.2 Signal Flow
+## 1.3 Signal flow
 
-```text
-[8 Synthesized Voices: KICK, SNARE, HATS, TOM, PERC 1, PERC 2, BASS, ACID]
-  -> 8x2 Per-Channel Header Insert FX (RT-safe, 5 ms anti-click, natural delay/reverb tails)
-  -> Per-voice Volume & Equal-Power Pan (-3 dB law) + 5 ms click-free Mute/Solo ramp
-  -> Per-voice Mono Crossover (< 300 Hz, or < 150 Hz in TIGHT mode)
-  -> Optional Per-Voice Aux Stereo Outputs (Buses 1..8) + Sum to Main Stereo Bus
-  -> Master Drive ("Mackie 1202 Redline", 1st-order ADAA ln(cosh(x)) asymmetric saturation)
-  -> Dual 4x16 Pad-Sequenced Sampler A & B (8 Tekno DNA banks + custom WAV/AIFF <= 8 s, kick-ducked)
-  -> SpiralFx (4-pt Hermite Jet Flanger + 3/16 gated decaying dub delay + fastTanh drive from Perc1/Perc2/Samplers)
-  -> Master Delay (4-pt Hermite cubic tape delay, free or BPM-synced, 300 Hz HPF, 6 kHz LP, DUB THROW)
-  -> Master Reverb (Dattorro 1997 modulated figure-8 plate tank, 160 Hz input HPF, 250 Hz wet HPF, kick-ducked)
-  -> Master 8 Hz DC Blocker -> Glue Compressor (65 Hz SC HPF, RMS+Peak detector)
-  -> LR4 (24 dB/oct) M/S Mono-Maker (Side HPF @ 120 Hz) + TIGHT 40 Hz low-cut
-  -> Chaosillator X-Y Pad (dual parallel LP+HP SVF, 4-pt Hermite Dub, continuous Crush, 2x OS Gate; MASTER or exclusive channel/group routing)
-  -> 3-Band LR4 DJ Isolator (LOW <250 Hz / MID 250..2500 Hz / HIGH >2500 Hz)
-  -> Bipolar DJ WASH Filter (SVF LP <-> Bypass <-> HP) + Momentary KILL SUB (24 dB/oct HPF @ 120 Hz)
-  -> Master Output Fader (OUT, 0..1.25) -> C1 Soft-Knee Dual-Release True-Peak Limiter (-0.3 dBTP)
-  -> Output Analyzer (L/R Peak+RMS meters, GR meter, phase-locked CRT oscilloscope, 8-band spectrum)
-```
+The diagram follows the order of the processing code in `PluginProcessor.cpp`; the generator checks that order and stops if it changes. Each voice is rendered, scaled by volume and pan, folded to mono below the crossover, passed through its two insert effects and added to the main bus. `PERC 1`, `PERC 2` and both samplers also feed the `SpiralFx` send. Everything after the sum is the master chain, described in chapter 7.
+
+![Figure 1. Signal flow from the voices to the main output.](diagrams/signal-flow-en.svg)
+
+*Figure 1. Signal flow from the voices to the main output.*
+
+- **Aux outputs** are tapped after the insert effects and before the sum, so a DAW can record each voice with its volume, pan and inserts but without the master chain.
+- **Chaosillator routing.** With the target `MASTER` the X-Y pad sits after `TIGHT` as drawn. With any other target, the selected channel or group is routed through the pad first and re-joins the main bus before `MASTER DRIVE`.
+- **Kick ducking.** Each kick hit also triggers an envelope that lowers the wet signal of the delay, the reverb and the samplers (section 3.4).
 
 ---
 
-# 2. Installation & First Launch
+# 2. Getting Started
 
-## 2.1 macOS (Universal: Apple Silicon & Intel)
+## 2.1 Installation
 
-1. Download `OldSchoolBox-v0.9.5-macOS-universal.dmg` (or `.zip`) from GitHub Releases.
+### macOS (Apple Silicon and Intel)
+
+1. Download `OldSchoolBox-v0.9.6-macOS-universal.dmg` (or `.zip`) from GitHub Releases.
 2. Open the DMG and drag `OldSchoolBox.app` into `/Applications`.
 3. Copy `Plugins/OldSchoolBox.vst3` to `~/Library/Audio/Plug-Ins/VST3/`.
 4. Copy `Plugins/OldSchoolBox.component` to `~/Library/Audio/Plug-Ins/Components/`.
-5. Rescan plugins in your DAW. You can verify the Audio Unit installation in Terminal with `auval -v aumu Osb0 Fblb`.
+5. Rescan plugins in your DAW. To check the Audio Unit in Terminal: `auval -v aumu Osb0 Fblb`.
 
-## 2.2 Windows (x64 & ARM64)
+### Windows (x64 and ARM64)
 
-1. Extract `OldSchoolBox-v0.9.5-Windows-x64.zip` (or `ARM64.zip`). The MSVC runtime is statically linked (no redistributable required).
-2. Run `OldSchoolBox.exe` for Standalone operation.
+1. Extract `OldSchoolBox-v0.9.6-Windows-x64.zip` (or the `ARM64` zip). The MSVC runtime is linked statically, so no redistributable is needed.
+2. Run `OldSchoolBox.exe` for Standalone use.
 3. Copy `OldSchoolBox.vst3` into `C:\Program Files\Common Files\VST3\`.
 
-## 2.3 Linux (x86_64 & arm64)
+### Linux (x86_64 and arm64)
 
-1. Extract `OldSchoolBox-v0.9.5-Linux-x86_64.tar.gz` (or `arm64.tar.gz`).
-2. Run `./OldSchoolBox` for Standalone operation.
+1. Extract `OldSchoolBox-v0.9.6-Linux-x86_64.tar.gz` (or the `arm64` archive).
+2. Run `./OldSchoolBox` for Standalone use.
 3. Copy `OldSchoolBox.vst3` into `~/.vst3/`.
 
-## 2.4 Startup State
+## 2.2 First launch
 
-By default, OldSchoolBox opens at **160 BPM with Kick soloed** for immediate soundcheck. When loaded inside a DAW, tempo and transport follow `AudioPlayHead`; when stopped or in Standalone, use `PLAY` (`Space`) and tap tempo (`T`).
+OldSchoolBox opens at 160 BPM with the Kick soloed, ready for a soundcheck. Inside a DAW, tempo and transport follow the host (`AudioPlayHead`). When the host is stopped, or in Standalone, use `PLAY` (`Space`) and tap tempo (`T`). The tempo is clamped to 40 to 240 BPM; when the host is not playing, the nudge control can shift it by up to 6 %.
 
----
+A first groove in five steps:
 
-# 3. Hardware Interface & Ergonomics
+1. Open `PRESET` in the top bar and pick one of the factory presets (section 9.1).
+2. Press `Space` to start the transport.
+3. Press `1` to `8` to toggle the mute of channels 1 to 8; mute changes follow the `QNT` setting (section 4.6).
+4. Turn the four main knobs of a channel; press `FLIP` for pan and the secondary parameters.
+5. Drag `EXPORT>` into your DAW to get a 4-bar WAV loop (section 9.3).
 
-## 3.1 Layout Zones
+## 2.3 Interface layout
 
-- **Studio Minimal Top Bar:** `OLDSCHOOLBOX` + clickable version badge, `PRESET` (12 Factory Presets + `.osb` User Presets), Undo/Redo (`[↺ ↻]`), centered Telemetry / Hover Hint Bar (`48.0 kHz` / live control description), unified `EXPORT>` (left-drag 4-bar WAV, click menu for WAV Loop / MIDI Clip / All Stems), auto-collapsing `AUTO` (`MUT`/`DRF` appear only when active), Settings Gear (`[⚙]` for 18 Themes + `.osbtheme`, 3 Knob Styles, 5 Visual FX modes, Zoom `65%..200%`, 11 MIDI CC Presets, MIDI In/Out, `PRO HUD`), and Help (`?`).
-- **8 Channel Strips (4 Left + 4 Right):** Left column holds `KICK`, `SNARE`, `HATS`, `TOM`; right column holds `PERC 1`, `PERC 2`, `BASS`, `ACID`. Each strip contains a vertical Volume fader, optical Peak-Hold meter, `M` (Mute), `S` (Solo), 2 icon-only header Insert FX toggles (`FX1` / `FX2`) before `LFO`, `FLIP` (Face A synth knobs / Face B Pan & secondary parameters), 4 Quick-Jam slots (`1 | 2 | 3 | 4`), and 4 main rotary knobs.
-- **Center Command Core (1U Status + 3U Screen):** Transport (`PLAY/STOP`, BPM, `QNT: 1B / 1/2B / 1/4 / OFF`, Scenes `A / B / C / D`, `REVERT`, `FILL`), header `PAT LEN` (`1B..4B` + step readout), and switchable screens: `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL` (4x16 Pad-Sequenced Sampler A/B), `CHAOS` (X-Y pad), and `SCOPE`.
-- **Bottom Bar (3x416 px Symmetric Bays):** `SAMPLER A` (left), `MASTER` FX + `OUT` fader + GR/L/R meters (center), `SAMPLER B` (right).
-- **PRO HUD Overlay (`Tab` / Gear menu):** Resizable 3-tab cockpit (`SEQ PRO` 64-step lane editor, `SAMPLER PRO` full-width CRT waveform & Euclidean gate, `CHAOS X-Y` pad).
+| Zone | Contents |
+|----|--------------------|
+| Top bar | `OLDSCHOOLBOX` with a clickable version badge, `PRESET` (factory and `.osb` user presets), undo and redo, a telemetry and hover-hint bar, `EXPORT>`, `AUTO` (`MUT` and `DRF` appear only while active), the settings gear (themes, knob styles, visual FX, zoom, MIDI) and help (`?`). |
+| Eight channel strips | Left column `KICK`, `SNARE`, `HATS`, `TOM`; right column `PERC 1`, `PERC 2`, `BASS`, `ACID`. Each strip has a vertical volume fader, a peak-hold meter, `M` (mute), `S` (solo), two insert effect toggles (`FX1`, `FX2`), `LFO`, `FLIP` (face A synth knobs, face B pan and secondary parameters), four quick-jam slots and four main knobs. |
+| Center | Transport (`PLAY/STOP`, BPM, `QNT`, scenes `A` to `D`, `REVERT`, `FILL`), `PAT LEN` and screens: `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL`, `CHAOS` and `SCOPE`. |
+| Bottom bar | `SAMPLER A` (left), `MASTER` effects with the `OUT` fader and the gain-reduction and L/R meters (center), `SAMPLER B` (right). |
+| PRO HUD | Resizable overlay opened with `Tab` or from the gear menu: `SEQ PRO` (64-step lane editor), `SAMPLER PRO` (full-width waveform and Euclidean gate) and `CHAOS X-Y`. |
 
-## 3.2 Knob, Fader & UI Gestures
+## 2.4 Knob, fader and mouse gestures
 
 | Gesture | Behavior |
-|---------|----------|
-| Drag | Standard continuous edit |
-| `Shift + Drag` | Surgical fine precision |
-| `Alt + Drag` | Spring-Back tweaking (snaps back to original value on mouse release) |
-| Double-click | Reset knob or fader to its musical default |
-| Mouse wheel | Micro-adjust value directly under cursor |
-| `Right-Click` on knob | 1-Click MIDI CC Learn (`Shift + Right-Click` clears CC binding) |
-| `Shift + Click` on `M` | Instant Mute bypass (ignores `QNT` boundary) |
-| `Right-Click` on Strip Header | Open Euclidean Rhythm Generator popup for that channel |
-| Click Gear (`[⚙]`) | Open Themes (18), Visual FX (6), Zoom, MIDI CC Presets (11), MIDI Out, Pro HUD |
-
-## 3.3 Hardware Themes (18 Skins + Custom `.osbtheme`), 3 Knob Styles & Visual FX (5 Modes)
-
-Available built-in themes: `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIANO LED`, `PORCELAIN`, `GAMEBOY`, `MIAMI 84`, `AMBER 82`, `TOXIC BIO`, `SAKURA`, `GOLD MK2`, `TEKNIVAL 23`, `ELECTRIBE EMX`, `MACKIE 1202`, `ACID PHOSPHOR`, `RUST BUNKER`. Custom JSON themes (`.osbtheme`) can be imported, exported, or placed in `~/Documents/OldSchoolBox/Themes/` via the Settings Gear (`[⚙]`). Each plugin instance stores its own theme and knob style independently and persists them in DAW project XML and `.osb` presets.
-
-**Knob Styles (independent of Theme):** `CLASSIC (NOTCH)` (satin-aluminum knurled), `METALLIC (DOT)` (CNC brushed bezel with recessed glowing dot), and `VINTAGE (FLUTED)` (6-lobed scalloped skirted knob with brushed silver cap).
-
-Visual FX (`VIZ`) runs 100% on the UI thread at 60 FPS with zero audio-thread cost across 5 modes: `0. OFF` (default), `1. SUBTLE`, `2. RAVE`, `3. STROBE`, and `4. NEGATIVE KICK [CTRL]` (full-console photographic negative inversion on kick hits). Before switching away from `OFF` for the first time, OldSchoolBox displays a mandatory photosensitivity & visual comfort confirmation dialog with an explicit consent checkbox. Default **Theme**, **Knob Style**, **VIZ**, and **Window Zoom** (`65%..200%`) are saved globally to `OldSchoolBox/OldSchoolBox.settings` for new instances.
-
-## 3.4 Per-Channel Header Insert FX (8x2 Icon Toggles)
-
-Each channel strip header includes two icon-only Insert FX toggles immediately before `LFO`. Every FX uses 5 ms anti-click ramps, zero heap allocations, and preserves natural delay/reverb tails when bypassed:
-
-| Ch | Channel | FX 1 (Left Icon) | FX 2 (Right Icon) |
-|----|---------|------------------|-------------------|
-| 1 | **KICK** | Hard Tekno Over-Clip (2x OS >85 Hz, sub intact) | Build-Up HPF 180 Hz (instant low-cut) |
-| 2 | **SNARE** | Short Dub Plate / Room (0.55 s) | SP-1200 Crunch (10-bit / grit) |
-| 3 | **HATS** | Stereo Beat Auto-Pan (L/R motion) | Metallic Phaser Sweep (2-bar) |
-| 4 | **TOM** | Tribal Dub Delay 3/16 (BPM synced) | Analog Tape Drive (warm saturation) |
-| 5 | **PERC 1** | Jet Flanger (beat-synced Hermite) | Dub Delay 2/3 Beat (BPM synced) |
-| 6 | **PERC 2** | Jet Flanger (beat-synced Hermite) | Dub Delay 2/3 Beat (BPM synced) |
-| 7 | **BASS** | RAT Acid Overdrive (2x OS diode clip) | Bass Filter HPF 135 Hz (kick clearance) |
-| 8 | **ACID** | RAT Acid Overdrive (2x OS diode clip) | Bass Filter HPF 135 Hz (kick clearance) |
+|--------|----------------|
+| Drag | Continuous edit |
+| `Shift + Drag` | Fine precision |
+| `Alt + Drag` | Spring-back: the value returns to where it was when you release the mouse |
+| Double-click | Reset to the musical default |
+| Mouse wheel | Micro-adjust the value under the cursor |
+| `Right-click` on a knob | MIDI CC learn (`Shift + Right-click` clears the binding) |
+| `Shift + Click` on `M` | Mute immediately, ignoring the `QNT` boundary |
+| `Right-click` on a strip header | Open the Euclidean generator for that channel (section 4.5) |
+| Gear icon | Themes, knob styles, visual FX, zoom, MIDI presets, MIDI output, `PRO HUD` |
 
 ---
 
-# 4. Sound Engine (8 Synthesized Voices)
+# 3. The Eight Channels and Their Voices
 
-1. **KICK (`KickVoice`):** Dual-stage pitch envelope (5 ms snap + 60 ms body), half-frequency sub oscillator (`34 Hz` floor), 2x oversampled body + asymmetric `fastTanh` drive, 3 kHz HP click transient, 12 kHz output LP. Triggers both Bass sidechain duckers (`SC_BASS1`, `SC_BASS2`) and the Master FX ducking envelope.
-2. **SNARE (`SnareVoice`):** Pitched body oscillator with attack sweep, 14 ms time-based HP snap transient, band-passed noise (2-10 kHz) with deterministic seed rotation, 1.8 ms retrigger de-click, `fastTanh` saturation, 14 kHz LP.
-3. **HATS (`HatsVoice`):** 6 band-limited (polyBLEP + Nyquist guard) TR-808 inharmonic square partials (`1.0, 1.4471, 1.6818, 1.9265, 2.5028, 3.7594`), dual ring/body envelopes, 6-16 kHz noise layer, tone-tracked 12 dB/oct resonant HPF.
-4. **TOM (`TomVoice`):** Dual-stage pitch sweep (15 ms + 60 ms), 1.5 kHz HP click + 2nd-harmonic punch transient, 8 kHz analog LP body, `fastTanh` saturation.
-5. **PERC 1 (`Perc1Voice`):** Dual inharmonic FM/ring-mod sine oscillators with 8 ms attack pitch sweep, 800 Hz-12 kHz bandpass, 2x oversampled `fastTanh` drive. Tapped into `SpiralFx`.
-6. **PERC 2 (`Perc2Voice`):** Dual-stage pitch sweep (8 ms + 40 ms), 1-8 kHz band-passed noise with faster noise decay envelope, 10 kHz LP tonal body. Tapped into `SpiralFx`.
-7. **BASS (`BassVoice` - Offbeat 303):** 4x oversampled ZDF 18 dB/oct diode ladder with 96-tap windowed-sinc FIR decimator, 4x OS Devil Fish Filter-FM, saw+sub oscillator mix, sub-bass resonance compensation, accent resonance envelope, sample-rate-invariant 18 Hz DC blocker, kick sidechain (`SC_BASS1`).
-8. **ACID (`BassVoice` - Acid 303):** 4x oversampled ZDF diode ladder with 2-pole 135 Hz HPF for screaming acid cuts, asymmetric square shaper, capacitor charge accumulation on legato, asymmetric slide portamento, fixed component-tolerance seed for bit-identical renders, sample-rate-invariant 18 Hz DC blocker, kick sidechain (`SC_BASS2`).
+## 3.1 Channel map
+
+| Ch | UI name | Bus | Voice class | MIDI trigger | Volume, pan |
+|----|--------|--------|------------|------------------------|------------|
+| 1 | **KICK** | `Kick` | `KickVoice` | note 36, any channel except 1, 2, 16 | `vol_0`, `pan_0` |
+| 2 | **SNARE** | `Snare` | `SnareVoice` | note 38, any channel except 1, 2, 16 | `vol_1`, `pan_1` |
+| 3 | **HATS** | `Hats` | `HatsVoice` | note 42, any channel except 1, 2, 16 | `vol_2`, `pan_2` |
+| 4 | **TOM** | `Tom` | `TomVoice` | note 45, any channel except 1, 2, 16 | `vol_3`, `pan_3` |
+| 5 | **PERC 1** | `Perc1` | `Perc1Voice` | note 48, any channel except 1, 2, 16 | `vol_4`, `pan_4` |
+| 6 | **PERC 2** | `Perc2` | `Perc2Voice` | note 50, any channel except 1, 2, 16 | `vol_5`, `pan_5` |
+| 7 | **BASS** | `Bass1` | `BassVoice` | any note, MIDI channel 1 | `vol_6`, `pan_6` |
+| 8 | **ACID** | `Bass2` | `BassVoice` | any note, MIDI channel 2 | `vol_7`, `pan_7` |
+
+## 3.2 Drum voices
+
+The kick is described in detail because it carries the most processing. The other five drum voices are summarised with the constants found in their source files; knob ranges are in the reference tables (chapter 11).
+
+### KICK (`KickVoice`)
+
+![Figure 2. Kick voice block diagram.](diagrams/kick-voice-en.svg)
+
+*Figure 2. Kick voice block diagram.*
+
+A fast and a slow pitch envelope are blended and scale the oscillator frequency; the sub oscillator runs at half that frequency with a floor, so it follows the sweep without dropping below the sound-system range.
+
+$$
+\begin{aligned} f(t) &= \mathrm{clamp}\!\Big(T + T\,P\,(3 + 3.6\,P)\,\big(0.7\,e_f(t) + 0.3\,e_s(t)\big),\ 25,\ 1300\Big)\,\big(1 + 0.08\,b(t)\big) \\ f_{sub}(t) &= \max\!\big(34,\ \tfrac{f(t)}{2}\big) \end{aligned}
+$$
+
+Here $T$ is `kick_tune` in Hz, $P$ is `kick_pitchenv`, and $e_f$, $e_s$ are exponential envelopes that start at 1: $e_f$ has time constant $10 + 16\,(1 - P)$ ms and $e_s$ has $60 + 45\,D$ ms, with $D$ = `kick_decay` in seconds. $b(t)$ is the body envelope (1 at the hit, time constant $\tau_{body}$ below): the body starts 8% sharp and relaxes to the set pitch as it decays, the level-dependent pitch drop of an analog bass drum.
+
+$$
+\tau_{body} = 0.3\,D\ \mathrm{s} \qquad \tau_{sub} = 1.35\,D\ \mathrm{s} \qquad y = (0.52\,\mathrm{body} + 0.41\,\mathrm{sub})\,v_{body} + 0.17\,\mathrm{click} + 0.24\,\mathrm{beater}
+$$
+
+Body and sub are scaled by $v_{body} = 0.55 + 0.45\,v$ for the hit velocity $v$. The drive acts only above 85 Hz: the low band gets a light `tanh`, the high band two cascaded saturators whose gain is $1 + 11\,\mathrm{drive}$ (valve A) and $1 + 2.8\,\mathrm{drive}$ (valve B). The sub weight survives full drive. The rumble layer is a four-tap feedback network (taps at 19.1, 29.3, 43.7, 91.0 ms) with a 190 Hz low-pass, ducked at note on. After the mix a 20 Hz DC blocker, a 14.5 kHz low-pass and a `tanh` soft ceiling with gain $1.1 + 0.28\,\mathrm{drive}$ close the voice.
+
+The kick note-on also triggers both bass sidechain duckers and the master effects ducking envelope (section 3.4).
+
+### The other drum voices
+
+| Voice | Constants in the source |
+|----|--------------------------------|
+| **SNARE** | Pitched body with partials at 1.47x and 2.13x of the swept frequency; sweep depth 1.5x with a 5 ms time constant; snap transient 14 ms; noise high-passed at 2000 Hz and low-passed at 10000 Hz; output low-pass 14000 Hz; length 3.5 x decay |
+| **HATS** | Six band-limited square partials at ratios 1.0x, 1.483x, 1.932x, 2.546x, 2.985x, 3.732x of $2800 + 2600\,\mathrm{tone}$ Hz; noise layer high-passed at 6000 Hz and low-passed at 16000 Hz; tone-tracked high-pass $2600 + 4400\,\mathrm{tone}$ Hz; length 4 x decay |
+| **TOM** | Two-stage pitch sweep (15 ms and 60 ms); click high-passed at 1500 Hz; body low-passed at 8000 Hz; length 3 x decay |
+| **PERC 1** | Two inharmonic sines with ratio $1 + 1.45\,\mathrm{detune}$; sweep depth 0.8 with a 8 ms time constant; band-pass 800 Hz to 12 kHz; drive gain $1 + 5\,\mathrm{drive}$; output low-pass 13.5 kHz; length 3 x decay. Feeds the `SpiralFx` send |
+| **PERC 2** | Tone and noise: two-stage pitch sweep (8 ms and 40 ms), pitch factor $1 + 2.5\,\mathrm{pitch}\cdot \mathrm{sweep}$, second partial at 1.482x; noise band 1000 Hz to 8 kHz; body low-pass 10 kHz; output low-pass 13.5 kHz; length 3.5 x decay. Feeds the `SpiralFx` send |
+
+The length is the time after which the voice stops rendering; `decay` is in seconds.
+
+## 3.3 The two 303 voices
+
+`BASS` and `ACID` use the same `BassVoice` class with different settings: `BASS` mixes in a sub oscillator (level 0.25) and has no output high-pass; `ACID` leans to the shaped square wave (wave mix 0.65) and has a 2-pole 135 Hz output high-pass so it never competes with the `BASS` sub. Each hit carries the slide, accent and octave flags of the step (section 4.3).
+
+![Figure 3. 303 voice block diagram.](diagrams/acid-voice-en.svg)
+
+*Figure 3. 303 voice block diagram.*
+
+$$
+f_c = \mathrm{clamp}\!\Big(\mathrm{clamp}(f_{knob},\,24,\,18000)\cdot 2^{\,4.6\,m\,e + 2.1\,r\,e},\ 18,\ 16500\Big)
+$$
+
+$m$ is `bassN_envmod`, $e$ the filter envelope (1 at the hit, decaying) and $r$ the accent resonance envelope scaled by the accent depth, so the envelope opens the filter by up to 4.6 octaves and an accent adds up to 2.1 more. The cutoff knob itself is logarithmic: $f_{knob} = 20 \cdot 1000^{x}$ Hz for the normalised knob position $x$ (20 Hz to 20 kHz).
+
+$$
+R = 1 - (1 - \mathrm{reso})^{1.65} \qquad k = 5.2\,R + 1.6\,r \qquad \tau_{amp} = \max(0.045\ \mathrm{s},\ 1.35\,D) \qquad \tau_{r} = 0.015\,(1 + 2\,\mathrm{reso})\ \mathrm{s}
+$$
+
+The ladder feedback gain $k$ reaches self-oscillation at high resonance. The accent sweep $r$ decays with $\tau_r$, so a resonant accent rings longer and a dry one snaps; stacked legato accents add up. Only a slid note glides: a plain note starts at its own pitch and restarts the filter envelope, while a slid note keeps the running filter envelope and glides up with a 45 ms and down with a 65 ms time constant. The oscillator and ladder run oversampled: 4x below 80 kHz sample rate, 2x below 160 kHz, 1x above, with a 96-tap FIR decimator. An accent raises the step velocity by 0.35 (section 4.4).
+
+## 3.4 Sidechain and effect ducking
+
+Two envelopes follow every kick hit. The bass sidechain ducks `BASS` and `ACID` by the amount set in `sc_bass1` and `sc_bass2`; the effect ducking lowers the wet signal of the delay, the reverb and the samplers. On `BASS` the duck acts on the low end only, where the kick sits: a low shelf at 150 Hz whose gain follows the envelope, so the upper harmonics of the bass keep their level. With `sc_bass1` at 0.5 the shelf takes -5.9 dB at 60 Hz, -4.2 dB at 120 Hz, -1.5 dB at 200 Hz and -0.4 dB at 300 Hz; at rest it passes the bass untouched. `ACID` is ducked over its whole band: its 135 Hz high-pass leaves almost nothing below 120 Hz.
+
+$$
+\begin{aligned} g_{bass} = 1 - e(t)\ (\texttt{BASS}:\ \text{low-shelf gain at}\ 150\ \mathrm{Hz},\ S = 1),\quad e \to \min(A,\,0.98)\ \text{in}\ 1\ \mathrm{ms},\quad \tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to 0.45\,v\ \text{with release}\ 0.12\ \mathrm{s} \end{aligned}
+$$
+
+$A$ is `sc_bass1` or `sc_bass2` and $v$ the kick velocity. At full velocity the effect wet signal drops by 5.2 dB at the peak of the duck.
 
 ---
 
-# 5. Sequencer, Polyrhythms, Scenes & Modulation
+# 4. Sequencer
 
-## 5.1 Step Sequencer & Polyrhythms
+## 4.1 Pattern model and clock
 
-- **Lengths (`1..64` steps):** Independent per channel. Click `LEN` for `1B / 2B / 3B / 4B`, or use mouse wheel / `Shift+Click` / `Alt+Click` for odd polyrhythmic lengths (`11S`, `13S`, `15S`, etc.).
-- **Swipe-to-Paint:** Left-drag toggles steps ON/OFF, right-drag erases, `Shift + Left-Drag` vertically paints per-step velocity (`1..127`).
-- **Per-Step Lanes (in `SEQ` / `SEQ PRO`):** Velocity (`1..127`), Probability (`0..100%`), Micro-Timing (`-50..+50%` of a 16th-note step), and 303 attributes (`SLD`, `ACC`, `OCT+`, `OCT-`, and semitone offset `-24..+24`).
-- **Quick-Jam Slots (`1 | 2 | 3 | 4`):** Per-channel pattern presets owned by the processor (persisted across editor close/reopen, DAW projects, and `.osb` files). Click loads slot; `Shift+Click` saves current channel pattern as custom; `Alt+Click` generates a variation.
+Every channel owns a pattern of 1 to 64 steps. The transport counts sixteenth-note steps from the host position (or the internal clock); channel $c$ plays step $G \bmod L_c$ of its pattern, where $G$ is the global step and $L_c$ its length. Different lengths therefore drift against each other and realign after the least common multiple of the lengths.
 
-## 5.2 Acid Scale Lock
+![Figure 4. Sequencer and pattern structure.](diagrams/sequencer-en.svg)
 
-Constrains `RND` and `ACID` bass randomizers to underground intervals (semitones from root):
+*Figure 4. Sequencer and pattern structure.*
 
-| Scale | Semitone Offsets |
-|-------|------------------|
-| `PHR23` | `0, 1, 3, 5, 7, 8, 10, 12` |
-| `DMIN` | `0, 2, 3, 5, 7, 10, 12` |
-| `HYP2` | `0, 1, 12` |
-| `DIM` | `0, 3, 6, 9, 12` |
+## 4.2 Lengths and polyrhythms
 
-## 5.3 Scenes (`A..D`), Quantization, `REVERT`, `FILL` & `AUTO`
+- Click `LEN` for `1B`, `2B`, `3B`, `4B`, or use the mouse wheel, `Shift+Click` or `Alt+Click` for odd lengths such as `11S`, `13S` or `15S`.
+- The header `PAT LEN` sets the global bar length (`1B` to `4B`) and shows the step readout.
 
-- **Quantize (`QNT`):** `1B` (bar boundary), `1/4` (beat boundary), or `OFF` (immediate). Applies to Mute toggles, Scene switches, and `REVERT`.
-- **Scenes (`A / B / C / D`):** `Shift+Click` captures both all 8 sequencer tracks and all APVTS knob positions (`sceneParams`). Clicking a scene queues a quantized switch.
-- **Snap-Back (`REVERT` / `V` / `Alt+Scene`):** Restores the active scene's saved patterns and knob values on the next quantized boundary.
-- **1-Bar Fill (`FILL` / `F` / MIDI Ch16 Note 56):** Captures `preFillSnapshot`, plays a 1-bar fill pattern on the next bar, and restores the original pattern on the following bar.
-- **Factory Presets (12):** `SP23 Tribe 170`, `Mental Tekno 175`, `Acidcore 180`, `Hardtek 185`, `Tribecore 190`, `Jungletek / Raggatek`, `Teknival Dub Wall`, `Detroit Techno`, `Acid House`, `UK Garage`, `Industrial`, `Minimal`.
+![Figure 5. A 16-step and a 12-step pattern realign after 48 steps.](diagrams/polyrhythm-en.svg)
 
-## 5.4 Beat-Synced LFO Bank (`BeatLfoBank`)
+*Figure 5. A 16-step and a 12-step pattern realign after 48 steps.*
 
-8 independent per-channel LFOs phase-locked to PPQ (`1/2B` to `32B`), hard-capped to `50%` parameter depth so modulation stays musical.
+## 4.3 Step editing and lanes
 
-- **Rates:** `1/2B`, `1B`, `2B`, `4B`, `8B`, `16B`, `32B`
-- **Waveforms:** `SIN`, `TRI`, `UP`, `DN`
+- **Swipe-to-paint:** left-drag toggles steps on and off, right-drag erases, `Shift + Left-drag` paints per-step velocity (1 to 127).
+- **Per-step lanes** (in `SEQ` and `SEQ PRO`): velocity (1 to 127), probability (0 to 100 %), micro-timing (-50 to +50 % of a sixteenth step) and, on the 303 channels, `SLD` (slide), `ACC` (accent), `OCT+`, `OCT-` and a semitone offset (-24 to +24).
+- **Quick-jam slots** (`1 | 2 | 3 | 4`): per-channel pattern presets stored with the project and in `.osb` files. Click loads a slot, `Shift+Click` saves the current pattern into it, `Alt+Click` generates a variation.
 
-| Ch | Channel | Primary Target | Secondary Target |
-|----|---------|----------------|------------------|
+## 4.4 Swing, micro-timing, probability and velocity
+
+Steps are paired. The even step of a pair always falls on the grid; the odd step is moved by `swing`. Micro-timing then shifts each step by a fraction of a sixteenth.
+
+$$
+t_{even} = 0.5\,j \qquad t_{odd} = 0.5\,j + (0.5 + 0.25\,s)\cdot 0.5 \qquad t' = t + \frac{\mu}{100}\cdot 0.25\ \ \text{(beats)}
+$$
+
+$j$ is the pair index, $s$ the `swing` parameter (0 to 1) and $\mu$ the step micro-timing in percent (-50 to +50, that is up to 0.125 beat either way). At $s = 0$ the odd step sits at 0.25 beat after the even one; at $s = 1$ it sits at 0.375 beat.
+
+$$
+\begin{aligned} \text{fire if } (r \bmod 100) < p\ \ (p < 100) \qquad v' = \mathrm{clamp}\!\big(v\,(1 + \tfrac{\delta}{100}),\ 0.05,\ 1\big),\ \ \delta \in \{-15,\dots,15\} \\ n_{303} = 48 + o \pm 12 \qquad v'_{acc} = \min(1,\ v + 0.35) \end{aligned}
+$$
+
+$p$ is the step probability in percent, $r$ the audio-thread random number, $\delta$ the humanise offset (only on channels with humanise on), $o$ the step semitone offset and $n_{303}$ the MIDI note number sent to the 303 voice; root note 48 is C3 in the convention where 60 is C4.
+
+## 4.5 Euclidean generator and acid scale lock
+
+`Right-click` on a strip header opens the Euclidean generator. For $H$ hits over $N$ steps, hit $i$ lands on step
+
+$$
+\mathrm{pos}_i = \left\lfloor \frac{i\,N + \lfloor H/2 \rfloor}{H} \right\rfloor,\quad i = 0,\dots,H-1
+$$
+
+The scale lock constrains the `RND` and `ACID` randomizers. The generator picks one of eight table entries at random, so repeated values are proportionally more likely; offsets are semitones from the root.
+
+| Scale | Table entries (semitones) | Distinct offsets |
+|----|------------|------------|
+| `PHR23` | 0, 1, 3, 5, 7, 8, 10, 12 | 0, 1, 3, 5, 7, 8, 10, 12 |
+| `DMIN` | 0, 0, 2, 3, 5, 7, 10, 12 | 0, 2, 3, 5, 7, 10, 12 |
+| `HYP2` | 0, 0, 0, 1, 0, 12, 1, 0 | 0, 1, 12 |
+| `DIM` | 0, 3, 6, 9, 12, 0, 3, 6 | 0, 3, 6, 9, 12 |
+
+## 4.6 Quantise, scenes, REVERT, FILL and AUTO
+
+- **Quantise (`QNT`):** `1B` (bar), `1/2B`, `1/4` (beat) or `OFF` (immediate). It applies to mute toggles, scene switches and `REVERT`.
+- **Scenes `A` to `D`:** `Shift+Click` stores all eight sequencer tracks and all knob positions. A click queues a quantised switch.
+- **`REVERT` (`V`, or `Alt` + scene):** restores the active scene's patterns and knobs at the next boundary.
+- **`FILL` (`F`, or MIDI channel 16 note 56):** plays a one-bar fill on the next bar, then restores the original pattern.
+- **Mute groups (`Shift+1` to `Shift+4`):** quantised presets of the eight mutes.
+
+| Key | Group | Muted channels |
+|----|--------|----------------|
+| `Shift+1` | `ALL ON` | none |
+| `Shift+2` | `NO KICK` | 1 |
+| `Shift+3` | `DRUMS ONLY` | 7, 8 |
+| `Shift+4` | `ACID ONLY` | 1, 2, 3, 4, 5, 6 |
+
+`AUTO` evolves the patterns bar by bar; `auto_mutation` sets how much changes and `auto_drift` how far the result wanders. `MUT` and `DRF` appear in the top bar while `AUTO` is active.
+
+## 4.7 Beat-synced LFO bank
+
+Each channel has one LFO, locked to the musical position (PPQ), that modulates one of two targets. The waveform is bipolar and the depth is capped so that the modulation never leaves the useful range.
+
+$$
+\varphi = \frac{(\mathrm{ppq} \bmod P)}{P} \qquad \Delta = w(\varphi)\cdot d,\ \ w \in [-0.5,\,0.5] \qquad x' = \mathrm{clamp}(x + \Delta,\ 0,\ 1)
+$$
+
+$P$ is the period in beats, $d$ the depth (0 to 0.5, default 0.35) and $x$ the normalised value of the target parameter, so the peak-to-peak swing equals $d$ of the parameter range, at most 50 %.
+
+| Rate | `1/2B` | `1B` | `2B` | `4B` | `8B` | `16B` | `32B` |
+|----|----|----|----|----|----|----|----|
+| Period (beats) | 2 | 4 | 8 | 16 | 32 | 64 | 128 |
+
+Waveforms: `SIN`, `TRI`, `UP`, `DN` (`UP` rises and `DN` falls, both as sawtooth ramps).
+
+| Ch | Channel | Primary target | Secondary target |
+|----|--------|------------|------------|
 | 1 | **KICK** | `TUNE` | `DECAY` |
 | 2 | **SNARE** | `TUNE` | `SNAP` |
 | 3 | **HATS** | `DECAY` | `TONE` |
@@ -190,74 +300,570 @@ Constrains `RND` and `ACID` bass randomizers to underground intervals (semitones
 
 ---
 
-# 6. Dual Sampler A/B, SpiralFx, Chaosillator & Master Chain
+# 5. Samplers A and B
 
-- **Dual 4x16 Pad-Sequenced Sampler A & B (`ChaosSampleBus`):** Two independent 4-pad sample decks (`P1..P4`) selectable via `[A | B]` in `SMPL` and `SAMPLER PRO`, giving 8 sample sequencer lanes synced to the master clock.
-  - **4x16 Pad Sequencer (`SMPL`):** Swipe-to-paint step toggles across `P1..P4`, compact 48 px waveform preview, right-click pad menu (Load WAV/AIFF, Trim/Slice, Reverse, Loop Mode, Clear). Patterns persist in DAW state (`sq0..sq3`) and `.osb` presets.
-  - **Banks:** `WHISTLE_98`, `SIREN_23`, `RADIO_VOX`, `ACID_GLITCH`, `IND_CLANG`, `LASER_8B`, `TRAIN_HRN`, `METAL_SCRP`, `CUSTOM_WAV`
-  - **Loop Modes:** `LOOP`, `LOOP 1/4`, `LOOP 1/2`, `LOOP 1B`, `LOOP 2B`
-  - **Custom Samples:** Load any WAV/AIFF (up to 8 s) via pad right-click or drag-and-drop anywhere on the plugin window. Decoded off-thread and swapped lock-free; file paths persist in DAW state and `.osb` presets.
-  - **Processing:** 4-pt Hermite interpolation with 1.5 ms click-free attack/loop fade-in, active per-pad stereo pan, 24 dB/oct 400 Hz HPF + megaphone resonant bandpass, continuous Akai S950 `GRIT` + 13.5 kHz analog LP, Euclidean 1/16 `GATE`, 1/16 `STUT`, live `PTCH` deck transpose (all active with or without `AUTO`), and kick ducking.
-- **SpiralFx (`SPIRAL` + `DRV`):** Beat-synced Jet Flanger + 3/16 gated decaying dub delay + overdrive fed exclusively by `PERC1`, `PERC2`, `SAMPLER A`, and `SAMPLER B`. Click = 2-beat throw; `Shift+Click` = latch.
-- **Chaosillator X-Y Pad:**
-  - **Modes:** `FILT`, `DUB`, `CRUSH`, `GATE`
-  - **Exclusive Targets:** `MASTER`, `DRUMS`, `303 GRP`, `CHAOS`, `KICK`, `SNARE`, `HATS`, `TOM`, `PERC1`, `PERC2`, `BASS`, `ACID`
-  - Supports momentary touch or `HOLD` latch with 10 ms anti-click ramps.
+## 5.1 Pads, banks and loop modes
+
+`SAMPLER A` and `SAMPLER B` (`ChaosSampleBus`) are two independent decks of four pads (`P1` to `P4`) that play on a 4x16 step grid synced to the master clock, giving eight sample lanes. Select the deck with `[A | B]` in `SMPL` and `SAMPLER PRO`. Swipe-to-paint toggles steps; the right-click pad menu offers Load WAV/AIFF, Trim/Slice, Reverse, Loop Mode and Clear. Patterns persist in the DAW state and in `.osb` presets.
+
+| Index | Bank |
+|----|----------------|
+| 0 | `WHISTLE_98` |
+| 1 | `SIREN_23` |
+| 2 | `RADIO_VOX` |
+| 3 | `ACID_GLITCH` |
+| 4 | `IND_CLANG` |
+| 5 | `LASER_8B` |
+| 6 | `TRAIN_HRN` |
+| 7 | `METAL_SCRP` |
+| 8 | `CUSTOM_WAV` |
+
+| Loop mode | Loop length (steps) |
+|--------|------------|
+| `LOOP` | whole sample |
+| `LOOP 1/4` | 4 |
+| `LOOP 1/2` | 8 |
+| `LOOP 1B` | 16 |
+| `LOOP 2B` | 32 |
+
+Custom samples: load any WAV/AIFF of up to 8 s from the pad menu or by dropping it on the plugin window. The file is decoded off the audio thread and swapped in without locks; the paths are stored in the DAW state and in `.osb` presets.
+
+## 5.2 Processing and pitch
+
+- Playback uses 4-point Hermite interpolation with a 1.8 ms click-free fade-in.
+- Per-pad stereo pan, a 24 dB/oct high-pass at 400 Hz and a resonant band-pass (`GRIT` moves it from 1600 Hz by 1400 Hz).
+- `GRIT` also drives a sample-rate reducer and a `tanh` saturator, then a 13.5 kHz low-pass.
+- A Euclidean `GATE`, a 1/16 `STUT` and the kick ducking (section 3.4) shape the output.
+
+$$
+\text{rate} = \min\!\big(1,\ 0.12^{\,g}\big) \qquad \text{hold blend} = 0.65\,g \qquad y = \tanh\!\big((1 + 4.5\,g)\,x\big)\,/\,(1 + 0.55\,g)
+$$
+
+$g$ is `chaos_grit` (or `chaos_b_grit`) and the rate is relative to 44.1 kHz. The deck pitch knob `PTCH` transposes the deck in real time when `AUTO` is off:
+
+$$
+\text{rate}_{pitch} = 2^{\,(18\,(p - 0.35))/12}
+$$
+
+$p$ is `chaos_pitch` (0 to 1): the range is -6.3 to +11.7 semitones, and $p = 0.35$ is no transposition.
 
 ---
 
-# 7. MIDI Implementation & Hardware Controller Presets
+# 6. Channel Strip and Insert Effects
 
-## 7.1 Incoming Note Map
+## 6.1 Volume, pan, mute and solo
 
-| Target | MIDI Channel | Note Numbers |
-|--------|--------------|--------------|
-| Drums (`Kick`, `Snare`, `Hats`, `Tom`, `Perc1`, `Perc2`) | Any channel except `1`, `2`, `16` | `36`, `38`, `42`, `45`, `48`, `50` |
-| `Bass1` (Offbeat 303) | Channel `1` | `0..127` |
-| `Bass2` (Acid 303) | Channel `2` | `0..127` |
+Every strip scales its voice by `vol_N` and places it with an equal-power pan law. Volume and pan are smoothed with a 10 ms time constant; mute and solo change a gain with a 5 ms linear ramp, and a muted voice keeps rendering so its envelopes stay in time.
 
-## 7.2 Channel 16 Live Performance Control
+$$
+g_L = \sin\!\Big((1 - p)\,\frac{\pi}{2}\Big) \qquad g_R = \sin\!\Big(p\,\frac{\pi}{2}\Big) \qquad L_{dB} = 20\log_{10} v
+$$
 
-| MIDI Ch 16 Note | Action |
-|-----------------|--------|
-| `36..43` | Toggle Mute for Channels `1..8` (`Kick..Bass2`) |
-| `44..51` | Toggle Solo for Channels `1..8` (`Kick..Bass2`) |
-| `52..55` | Queue Scene `A..D` |
-| `56` | Toggle 1-bar Fill (captures `preFillSnapshot` and triggers on `currentBar + 1`) |
-| `57` | Toggle Internal Play / Stop |
+At the centre ($p = 0.5$) each side is -3.01 dB. The default volume 0.8 reads -1.9 dB in the host, full scale 1.0 reads 0.0 dB; a value of 0.0001 or below reads `-inf dB`.
 
-| MIDI Ch 16 CC | Action (Gridlock Quantized Control) |
-|---------------|-------------------------------------|
-| `CC 110` | Absolute Mute Mask low nibble (`bits 0..3`: Channels `1..4`, `1` = muted), queued via `queueMuteGroup()` |
-| `CC 111` | Absolute Mute Mask high nibble (`bits 4..7`: Channels `5..8`, `1` = muted), queued via `queueMuteGroup()` |
-| `CC 112` | Set Quantize Division (`0` = `OFF`, `1` = `1/4B`, `2` = `1B`, `3` = `1/2B`) |
+## 6.2 Low-frequency mono fold
 
-## 7.3 Standalone MIDI Input Selector & Activity LED
+After pan, each voice is split with a one-pole low-pass at 300 Hz: the low part is summed to mono and the high part keeps its stereo image. `TIGHT` moves the split to 150 Hz.
 
-In Standalone mode, open the Settings Gear (`[⚙]`) under **MIDI & HARDWARE**:
-- **MIDI Input Devices (`N active`):** lists all available CoreMIDI / OS MIDI input ports with live checkmarks; clicking a port toggles it immediately and persists the device setup.
-- **Auto-Connect New MIDI Inputs:** persisted in `OldSchoolBox.settings` (enabled by default). Polls every 500 ms so newly hot-plugged controllers or restarted virtual ports connect automatically without overriding ports you manually disabled. When a `OldSchoolBox Webcam` / `MidiCam` port connects and no CC mappings are active, OldSchoolBox loads the `MidiCam DJ` preset and notifies the HUD.
-- **Audio / MIDI Settings...:** opens the native JUCE audio/MIDI device selector dialog.
-- **MIDI IN Activity LED:** a lock-free atomic counter (`midiInCount`) in `processBlock` pulses a green LED indicator on the `[⚙]` gear icon whenever incoming MIDI messages are received.
+$$
+y_{L,R} = \tfrac{1}{2}\,(\mathrm{lp}_L + \mathrm{lp}_R) + (x_{L,R} - \mathrm{lp}_{L,R})
+$$
 
-In AU/VST3 plugin builds, MIDI input is routed from the DAW host and displays `MIDI In: Routed from DAW Host`.
+## 6.3 Aux outputs
 
-## 7.4 Built-In MIDI Controller CC Presets (11 Controllers)
+In a plugin host the eight aux stereo buses (`Kick` to `Bass2`) can be enabled. Each carries one voice after volume, pan, low-mono fold and insert effects, and before the master chain.
 
-Open the Settings Gear (`[⚙]`) in the top bar and choose **MIDI Controller CC Presets (`N mapped`)** to load any hardware mapping in 1 click (mappings persist in DAW state and flush at 60 Hz even with the editor closed). Ready-to-use Ableton Live (`UserConfiguration.txt`) and generic CSV/JSON maps live in `daw-templates/`.
+## 6.4 Insert effects (8 x 2)
+
+Each strip header has two icon toggles, `FX1` and `FX2`, before `LFO`. The effects ramp over 5 ms when toggled, and delay and reverb tails ring out naturally after bypass. The descriptions below are the in-app tooltips.
+
+| Ch | Channel | FX 1 | FX 2 |
+|----|--------|--------------------|--------------------|
+| 1 | **KICK** | Hard Tekno Over-Clip (2x OS >85 Hz, sub intact) | Build-Up HPF 180 Hz (instant low-cut) |
+| 2 | **SNARE** | Short Dub Plate / Room (0.55 s) | SP-1200 Crunch (10-bit / grit) |
+| 3 | **HATS** | Stereo Beat Auto-Pan (L/R motion) | Metallic Phaser Sweep (2-bar) |
+| 4 | **TOM** | Tribal Dub Delay 3/16 (BPM synced) | Analog Tape Drive (warm saturation) |
+| 5 | **PERC 1** | Jet Flanger (beat-synced Hermite) | Dub Delay 2/3 Beat (BPM synced) |
+| 6 | **PERC 2** | Jet Flanger (beat-synced Hermite) | Dub Delay 2/3 Beat (BPM synced) |
+| 7 | **BASS** | RAT Acid Overdrive (2x OS diode clip) | Bass Filter HPF 135 Hz (kick clearance) |
+| 8 | **ACID** | RAT Acid Overdrive (2x OS diode clip) | Bass Filter HPF 135 Hz (kick clearance) |
+
+---
+
+# 7. Master Chain
+
+The master chain runs in the order of the signal-flow diagram (section 1.3). Sections 7.1 to 7.9 follow that order.
+
+## 7.1 Master drive
+
+`master_drive` is a console-style saturator ('Mackie 1202 Redline'): a `tanh` with first-order antiderivative anti-aliasing, run 2x oversampled, with an asymmetric bias, a parallel 'bite' path and a 14 Hz DC blocker. Below a knob value of 0.05 the effect fades in smoothly, so engaging it from zero never jumps.
+
+$$
+G = 1 + 7.5\,a \qquad s = \tanh\!\big(G\,(x + 0.055\,a\,x^2 + 0.065\,a)\big) - \tanh(0.065\,a\,G) \qquad w = (0.2 + 0.68\,a)\,\min(1,\,20\,a)
+$$
+
+$$
+y = \frac{x\,(1 - 0.5\,w) + 0.78\,w\,s + 0.14\,a\,\tanh\!\big((s - x)(1.4 + 3.2\,a)\big)}{1 + 0.42\,a}
+$$
+
+$a$ is `master_drive` (0 to 1). The gain before the saturator, $G$, is what the host shows: +18.6 dB at full scale. The kick and `PERC 1` drives use the same display law with other slopes (figure below).
+
+![Figure 6. Pre-shaper gain of the three drive laws.](diagrams/drive-laws-en.svg)
+
+*Figure 6. Pre-shaper gain of the three drive laws.*
+
+## 7.2 SpiralFx
+
+`SpiralFx` is a beat-synced jet flanger plus a gated, decaying dub delay with its own overdrive. Its input is a send fed only by `PERC 1`, `PERC 2`, `SAMPLER A` and `SAMPLER B`; its return is ducked by the kick. Click `SPIRAL` for a 2-beat throw, `Shift+Click` to latch. `spiral_drive` sets the overdrive on the send.
+
+$$
+\mathrm{delay} = 2\ \text{beats} \qquad G_{drv} = 1 + 7.5\,a \qquad \text{feedback} = 0.8\ (\text{latch}),\ 0.76\ (\text{otherwise})
+$$
+
+The dub delay is high-passed at 300 Hz and low-passed at 5800 Hz; the flanger delay moves between 0.6 ms and 6.2 ms.
+
+## 7.3 Master delay
+
+A tape-style delay with 4-point Hermite interpolation. With `delay_sync` at 0 the time is `delay_time` (seconds); otherwise it is a beat division of the current tempo (before the nudge).
+
+$$
+t_{delay} = \frac{60}{\max(20,\ \mathrm{BPM})}\cdot m_{sync}
+$$
+
+| `delay_sync` | Division | Multiplier m (beats) | Time at 120 BPM |
+|----|--------|--------|--------|
+| 0 | free (`delay_time`) | - | - |
+| 1 | `1/4` | 1 | 500 ms |
+| 2 | `1/8` | 0.5 | 250 ms |
+| 3 | `1/8d` | 0.75 | 375 ms |
+| 4 | `1/16` | 0.25 | 125 ms |
+| 5 | `1/16d` | 0.375 | 187.5 ms |
+| 6 | `1/32` | 0.125 | 62.5 ms |
+
+$$
+y_{fb} = \tanh(0.42\,\mathrm{lp}(\mathrm{hp}(x + f\,d)))\cdot 2.38 \qquad \mathrm{wet} = \tfrac{1}{2}(d_L + d_R) + 0.3\cdot\tfrac{1}{2}(d_L - d_R)\ \text{(mid + side)}
+$$
+
+The loop is high-passed at 300 Hz (two one-pole sections) and low-passed at 6000 Hz. The wet return is multiplied by `delay_mix`, the kick ducking and 0.85. The delay time glides with a 55 ms time constant and the maximum time is 2 s. `TIGHT` scales the feedback by 0.75.
+
+**Dub throw** (`dub_throw`, or the `AUTO` throw): while it is held the send opens within 5 ms, the feedback is raised to at least 0.78 and the mix to at least 0.58. After release the send closes but the existing echoes keep decaying on the beat.
+
+## 7.4 Plate reverb
+
+A Dattorro-style plate tank with a 160 Hz input high-pass and a 8.5 kHz input bandwidth. The wet signal is high-passed at 250 Hz and ducked by the kick; the dry and wet gains are equal-power.
+
+$$
+\mathrm{decay} = 0.35 + 0.57\,z \qquad f_{damp} = 12000\,\big(\tfrac{1400}{12000}\big)^{0.3} \qquad g_{wet} = \sqrt{m}\cdot e_{fx} \qquad g_{dry} = \sqrt{1 - m}
+$$
+
+$z$ is `reverb_size`, $m$ is `reverb_mix` and $e_{fx}$ the kick ducking gain. The damping argument is fixed at 0.3, which gives a damping low-pass near 6.3 kHz. With `TIGHT` on, the size is scaled by 0.72 before it reaches the tank.
+
+## 7.5 Master DC blocker and glue compressor
+
+An 8 Hz DC blocker precedes the compressor. `comp_amount` ($a$, 0 to 1) is a single control that moves every compressor setting at once. The detector mixes an RMS value of the sidechain (high-passed at 90 Hz, 12 dB/oct) with the raw peak, 0.5 each; the stereo link takes the louder channel. Below 0.001 the compressor is bypassed.
+
+$$
+\mathrm{thr} = -6 - 9.5\,a\ \mathrm{dB} \quad R = 1.3 + 3.3\,a \quad W = 5 + 5\,a\ \mathrm{dB} \quad \mathrm{makeup} = 5.4\,a\ \mathrm{dB}
+$$
+
+$$
+o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o\,(1 - 1/R) & o > W/2 \\ \dfrac{(o + W/2)^2}{2W}\,(1 - 1/R) & |o| \le W/2 \\ 0 & \text{otherwise} \end{cases} \qquad g = 10^{\,(\mathrm{makeup}\cdot\min(1,\,\mathrm{GR}/6) - \mathrm{GR})/20}
+$$
+
+Timing also follows $a$: attack $10 - 6\,a$ ms, release $180 - 60\,a$ ms, RMS window $26 - 10\,a$ ms. $E_{dB}$ is the detector level in dB and $W$ the knee width. At $a = 1$ the threshold is -15.5 dB with ratio 4.6:1.
+
+## 7.6 Mono-maker and TIGHT
+
+`mono_sub` (`MONO <120`) removes the stereo side content below 120 Hz: the side signal is high-passed with a 24 dB/oct Linkwitz-Riley filter (two cascaded biquads), the mid is untouched. `tight` blends in a 40 Hz one-pole low-cut at 85 % wet and tightens the per-voice crossover, the delay feedback and the reverb size as noted in their sections.
+
+$$
+M = \tfrac{1}{2}(L + R),\ S = \tfrac{1}{2}(L - R) \qquad S' = S + \sigma\,(\mathrm{HP}_{LR4}(S) - S) \qquad L' = M + S',\ R' = M - S'
+$$
+
+$\sigma$ ramps from 0 to 1 when `mono_sub` is switched on.
+
+## 7.7 Chaosillator X-Y pad
+
+The pad has four modes. X and Y mean different things in each mode. The pad works on `MASTER` or on one exclusive target; it can be touched (momentary) or latched with `HOLD`, with 10 ms ramps.
+
+| Mode | X | Y |
+|----|----|----|
+| `FILT` | `CUTOFF` | `RESO` |
+| `DUB` | `TIME` | `FDBK` |
+| `CRUSH` | `CRUSH` | `LPF` |
+| `GATE` | `RATE` | `DRIVE` |
+
+Exclusive targets: `MASTER`, `DRUMS`, `303 GRP`, `CHAOS`, `KICK`, `SNARE`, `HATS`, `TOM`, `PERC1`, `PERC2`, `BASS`, `ACID`.
+
+$$
+\text{FILT: } f_{LP} = 60\cdot 300^{\,\min(1,\,2x)},\ \ f_{HP} = 35\cdot 300^{\,\mathrm{clamp}(2x - 1)},\ \ \text{damping } k = \max(0.22,\ 1.38 - 1.12\,y)
+$$
+
+$$
+\begin{aligned} \text{DUB: } t = 0.125\cdot 4^{\,x}\ \text{beats},\ \ f = 0.18 + 0.68\,y,\ \ \text{return } 0.68 \\ \text{CRUSH: } \mathrm{rate} = 0.035^{\,x},\ \ \mathrm{bits} = 16 - 12.2\,x \\ \text{GATE: open } 0.52\ \text{of the cycle},\ G = 1 + 5.5\,y \end{aligned}
+$$
+
+$x$ and $y$ are the pad position (0 to 1) after smoothing. `FILT` is a low-pass in the left half of the pad and a high-pass in the right half with a short crossfade around the centre; `DUB` is a feedback delay; `CRUSH` is a sample-rate and bit-depth reducer followed by a low-pass; `GATE` is a rhythmic gate with saturation.
+
+## 7.8 Isolator, DJ wash and kill sub
+
+The three-band isolator splits the signal at 250 Hz and 2500 Hz (Linkwitz-Riley); `iso_kill_low`, `iso_kill_mid` and `iso_kill_high` mute a band with a 10 ms ramp.
+
+`dj_filter` is a bipolar filter on the master: negative values sweep a low-pass down, positive values sweep a high-pass up, and the centre is a bypass. The filter is a 2-pole state-variable filter with a slight resonance that falls as the sweep opens.
+
+$$
+f_{LP} = 18000\,\Big(\tfrac{160}{18000}\Big)^{|w|}\ \ (w < 0) \qquad f_{HP} = 35\cdot 215^{\,w}\ \ (w > 0) \qquad \mathrm{damping} = 1.15 - 0.55\,|w| \qquad \mathrm{mix} = \min(1,\ 12\,|w|)
+$$
+
+![Figure 7. DJ wash cutoff against control position.](diagrams/dj-wash-en.svg)
+
+*Figure 7. DJ wash cutoff against control position.*
+
+$w$ is `dj_filter` (-1 to +1). The host shows `BYPASS` for $|w| \le 0.012$; the high-pass tops out at 7525 Hz. The wet signal fades in over the first 8.3 % of travel so leaving the centre never clicks.
+
+`KILL SUB` (key `K`, momentary) crossfades to a 120 Hz high-pass built from two one-pole sections (12 dB/oct), with a 12 ms time constant.
+
+## 7.9 Output fader, limiter and meters
+
+The `OUT` fader (`master_vol`, 0 to 1.25) scales the signal before the limiter. The limiter has a 1.5 ms lookahead and reads inter-sample peaks with a 4x oversampled true-peak detector, the method of ITU-R BS.1770 Annex 2: a polyphase windowed-sinc filter with 64 taps per phase (Kaiser window, beta 6) and a parabolic refinement of each local maximum. It applies a fixed pre-gain of -1.5 dB and a threshold of -0.92 dB, and uses two release stages (fast 35 ms for transients, slow 140 ms for sustained bass; the larger of the two envelopes wins). A soft saturation holds the output under the ceiling. `master_output_probe` drives the EBU Tech 3341 true-peak signals, sines and white noise to +6 dBTP into it at 44.1, 48 and 96 kHz and checks that the output stays at or below -0.30 dBTP.
+
+$$
+o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o & o > 1.5 \\ \dfrac{(o + 1.5)^2}{2\cdot 3} & |o| \le 1.5 \\ 0 & \text{otherwise} \end{cases} \qquad \text{ceiling} = 0.966\ (-0.3\ \mathrm{dB})
+$$
+
+The analyzer feeds the L/R peak and RMS meters, the gain-reduction meter, the oscilloscope, an 8-band spectrum and the loudness readouts, which follow EBU Tech 3341. Short-term loudness (`LUFS`) is the K-weighted power of both channels over a sliding rectangular window of 3 s, made of 300 sub-blocks of 10 ms and updated at every sub-block, with no gating. True peak (`dBTP`) is read by the same 4x detector as the limiter. The telemetry bar shows the short-term loudness and the highest true peak of the last 3 s; the oscilloscope header adds `PSR`, that true peak minus the short-term loudness; the master meter shows the short-term loudness. `master_output_probe` checks the EBU cases 1, 2, 9 and 11 (within 0.1 LU) and 15 to 23 (within +0.2/-0.4 dB) at 44.1, 48 and 96 kHz.
+
+$$
+\mathrm{LUFS}_{S} = \mathrm{clamp}\Big(-0.691 + 10\log_{10} \frac{1}{N M}\sum_{j=1}^{N} P_j,\ -60,\ +6\Big)\qquad N = 300,\ M = 10\ \mathrm{ms}\cdot f_s
+$$
+
+---
+
+# 8. MIDI and Controllers
+
+## 8.1 Incoming note map
+
+| Target | MIDI channel | Note numbers |
+|----------------|------------|------------|
+| Drums (`Kick`, `Snare`, `Hats`, `Tom`, `Perc1`, `Perc2`) | any channel except 1, 2, 16 | 36, 38, 42, 45, 48, 50 |
+| `Bass1` (offbeat 303) | 1 | 0 .. 127 |
+| `Bass2` (acid 303) | 2 | 0 .. 127 |
+
+## 8.2 Channel 16 performance control
+
+| Note on channel 16 | Action |
+|--------|------------------------|
+| 36 .. 43 | Toggle mute of channels 1 to 8 (`Kick` to `Bass2`) |
+| 44 .. 51 | Toggle solo of channels 1 to 8 |
+| 52 .. 55 | Queue scene `A` to `D` |
+| 56 | Toggle the one-bar fill |
+| 57 | Toggle internal play and stop |
+
+| CC on channel 16 | Action (quantised) |
+|--------|------------------------|
+| `CC 110` | Mute mask, channels 1 to 4 (bits 0 to 3, 1 = muted) |
+| `CC 111` | Mute mask, channels 5 to 8 (bits 4 to 7, 1 = muted) |
+| `CC 112` | Quantise division: 0 = `OFF`, 1 = `1/4B`, 2 = `1B`, 3 = `1/2B` |
+
+## 8.3 CC learn and controller presets
+
+`Right-click` a knob to learn the next incoming CC (`Shift + Right-click` clears it). Open the gear menu and choose **MIDI Controller CC Presets** to load a ready map for one of 11 controllers: `Standard / Generic 16-Knob`, `Novation LaunchControl XL`, `Akai MidiMix`, `Live 303 + Master (Compact 16)`, `Korg nanoKONTROL2`, `Akai APC40 MKII`, `Behringer BCR2000 (32-Rot Tekno)`, `Allen & Heath Xone:K2`, `Arturia BeatStep (16 Encoders)`, `Faderfox EC4 / PC12`, `MidiCam DJ (Webcam Air Controller)`. The full CC lists are in section 11.2. Mappings persist in the DAW state and are applied at 60 Hz even with the editor closed. Ready-made Ableton Live (`UserConfiguration.txt`) and generic CSV/JSON maps are in `daw-templates/`.
+
+## 8.4 Standalone MIDI inputs and activity LED
+
+- **MIDI Input Devices:** under **MIDI & HARDWARE** in the gear menu, a list of the OS MIDI input ports; click a port to toggle it. The choice persists.
+- **Auto-Connect New MIDI Inputs** (on by default, saved in `OldSchoolBox.settings`): polls every 500 ms so hot-plugged controllers connect without overriding ports you disabled. When an `OldSchoolBox Webcam` or `MidiCam` port connects and no CC mapping is active, the `MidiCam DJ` preset is loaded.
+- **Audio / MIDI Settings...:** opens the native device selector.
+- **MIDI IN activity LED:** a green indicator on the gear icon pulses when MIDI arrives.
+
+In AU and VST3 builds MIDI input comes from the host and the menu shows `MIDI In: Routed from DAW Host`.
+
+## 8.5 MIDI output
+
+With `midi_out` on, the sequencer sends its notes to the host: drums on MIDI channel 10, `BASS` on channel 1 and `ACID` on channel 2. Note timing includes swing and micro-timing.
+
+---
+
+# 9. Presets, Themes and Export
+
+## 9.1 Factory and user presets
+
+Open `PRESET` in the top bar to load a factory preset or to save and load complete `.osb` snapshots: parameters, the eight-track sequencer, the 8x2 insert effects, the 4x16 sampler sequences, the four scenes and their knobs, the eight LFOs, the quick-jam slots, the MIDI CC mappings, the Chaosillator state and custom sampler WAV paths. Files saved in `~/Documents/OldSchoolBox/Presets/` appear in the menu for one-click recall.
+
+The 12 factory presets are levelled to the same loudness, -14 LUFS (measured on a full mix of 8 bars at the preset tempo with `AUTO` off), so switching live never jumps by several dB. Each preset stores the correction in dB:
+
+| Preset | Loudness trim (dB) | Gain factor |
+|----------------|------------|------------|
+| `SP23 Tribe 170` | -3.0 | 0.708 |
+| `Mental Tekno 175` | -2.5 | 0.750 |
+| `Acidcore 180` | -3.7 | 0.653 |
+| `Hardtek 185` | -2.8 | 0.724 |
+| `Tribecore 190` | -4.5 | 0.596 |
+| `Jungletek / Raggatek` | -0.3 | 0.966 |
+| `Teknival Dub Wall` | +1.2 | 1.148 |
+| `Detroit Techno` | +4.7 | 1.718 |
+| `Acid House` | +0.6 | 1.072 |
+| `UK Garage` | +5.5 | 1.884 |
+| `Industrial` | -1.9 | 0.804 |
+| `Minimal` | +7.4 | 2.344 |
+
+$$
+g = 10^{\,\Delta/20} \qquad \text{cut } (g \le 1):\ M' = g\,M \qquad \text{boost } (g > 1):\ M' = \min(g\,M,\ 1.25)
+$$
+
+$\Delta$ is the preset trim in dB and $M$ the master fader. The trim is ignored when $|\Delta| < 0.05$ dB. A boost first raises the master fader up to its maximum (1.25); the remainder is spread as one common factor over all channel volumes and the sampler A volume, so the balance of the mix does not change. Any boost beyond the available headroom is left out rather than changing the sound design.
+
+## 9.2 Themes, knob styles and visual FX
+
+Built-in themes (18): `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIANO LED`, `PORCELAIN`, `GAMEBOY`, `MIAMI 84`, `AMBER 82`, `TOXIC BIO`, `SAKURA`, `GOLD MK2`, `TEKNIVAL 23`, `ELECTRIBE EMX`, `MACKIE 1202`, `ACID PHOSPHOR`, `RUST BUNKER`. Custom JSON themes (`.osbtheme`) can be imported and exported from the gear menu or placed in `~/Documents/OldSchoolBox/Themes/`. Each plugin instance stores its theme and knob style and saves them in the DAW project and in `.osb` presets.
+
+- **Knob styles** (3, independent of the theme): `CLASSIC (NOTCH)`, `METALLIC (DOT)`, `VINTAGE (FLUTED)`.
+- **Visual FX** (`VIZ`, 5 modes, drawn on the UI thread with no audio cost): `0. OFF`, `1. SUBTLE`, `2. RAVE`, `3. STROBE`, `4. NEGATIVE KICK [CTRL]`. Before leaving `OFF` for the first time a photosensitivity confirmation with an explicit consent checkbox is shown.
+- **Window zoom:** 65 % to 200 %. Default theme, knob style, VIZ and zoom for new instances are saved in `OldSchoolBox/OldSchoolBox.settings`.
+
+## 9.3 Export
+
+- **Left-drag `EXPORT>`:** renders a seamless 2-pass, 4-bar, 24-bit stereo WAV through the full master chain, the insert effects, both samplers, `SpiralFx` and the LFOs, and drops it into your DAW.
+- **Click `EXPORT>`:** menu with the 4-bar WAV loop, a 4-bar Standard MIDI File (drums on channel 10, `BASS` on 1, `ACID` on 2, with swing, micro-timing and 303 slide, accent and octave) and all 24-bit stereo stems (`01_KICK` to `08_BASS2`, plus `09_SAMPLER_A` and `10_SAMPLER_B` when active).
+
+## 9.4 Keyboard shortcuts
+
+| Key | Action |
+|--------|------------------------|
+| `Space` | Internal play / stop |
+| `1` .. `8` | Quantised mute toggle of channels 1 to 8 |
+| `Shift+1` .. `Shift+4` | Quantised mute groups (section 4.6) |
+| `Q` `W` `E` `R` | Queue scene `A` `B` `C` `D` |
+| `F` | Arm the one-bar fill on the next bar |
+| `V` | Quantised `REVERT` |
+| `C` | Toggle sampler A (`CHAOS`) |
+| `K` | `KILL SUB` (momentary) |
+| `T` | Tap tempo (4-tap rolling average, Standalone or host stopped) |
+| `[` / `]` | Rotate the selected channel's pattern left or right by one step |
+| `Up` / `Down` | Selected channel volume +/-2 % (`Shift`: +/-8 %) |
+| `Tab` / `Esc` | Open / close `PRO HUD` |
+| `Cmd/Ctrl + Z` | Undo a sequencer edit (`Shift + Cmd/Ctrl + Z`: redo) |
+
+---
+
+# 10. Host Automation and Parameter Units
+
+All 91 parameters are exposed to the host as normalised automation lanes. The text the host shows next to a lane comes from `ParamText.h` and depends on the kind of the parameter. The stored (raw) value is the one in the reference tables: Hz for tunes and cutoffs, seconds for decays, and 0 to 1 (or -1 to +1 for `dj_filter`) for gains, pans, drives and amounts.
+
+## 10.1 Display kinds
+
+| Kind | Shows | Example | Parameters |
+|--------|----------------|------------|--------------------|
+| `Hz` | frequency with the nearest note name | 60.0 Hz (B1) | `kick_tune`, `snare_tune`, `tom_tune`, `perc1_tune`, `perc2_tune` |
+| `Cutoff` | frequency, Hz below 1 kHz and kHz above | 450 Hz, 8.00 kHz | `bass1_cutoff`, `bass2_cutoff` |
+| `Seconds` | time, ms below 1 s and s above | 450 ms, 2.00 s | `kick_decay`, `snare_decay`, `hats_decay`, `tom_decay`, `perc1_decay`, `perc2_decay`, `bass1_decay`, `bass2_decay`, `sc_release`, `delay_time` |
+| `Gain` | linear gain as dB, `-inf dB` at or below 0.0001 | -1.9 dB, +1.9 dB | `chaos_vol`, `chaos_b_vol`, `master_vol`, `vol_0..7` |
+| `Pan` | left, centre, right in percent | L 60%, C | `pan_0..7` |
+| `DjFilter` | `BYPASS`, or LP / HP with the cutoff | BYPASS, LP 160 Hz, HP 513 Hz | `dj_filter` |
+| `Drive` (slope 5) | pre-shaper gain as dB, `Off` below 0.005 | +18.6 dB, Off | `perc1_drive` |
+| `Drive` (slope 7.5) | pre-shaper gain as dB, `Off` below 0.005 | +18.6 dB, Off | `master_drive` |
+| `Drive` (slope 11) | pre-shaper gain as dB, `Off` below 0.005 | +18.6 dB, Off | `kick_drive` |
+| `Percent` | value as a percentage of the range | 50% | every other float parameter |
+| `Int`, `Bool` | whole index; `Off` / `On` | `3`, `On` | `delay_sync`, `chaos_bank`, `chaos_b_bank`; switches |
+
+## 10.2 Conversions
+
+$$
+L_{dB} = 20\log_{10} v \qquad D_{dB} = 20\log_{10}(1 + s\,a) \qquad f_{wash}(w) = \begin{cases} 18000\,(160/18000)^{|w|} & w < 0 \\ 35\cdot 215^{\,w} & w > 0 \end{cases}
+$$
+
+$v$ is a gain, $a$ a drive amount and $s$ the slope of its law: `perc1_drive` 5, `master_drive` 7.5, `kick_drive` 11. Hz values show a note name from the MIDI number $\mathrm{round}(69 + 12\log_2(f / 440))$, for example 60 Hz reads `60.0 Hz (B1)`. The host also accepts typed text and converts it back.
+
+> Verification: the generator mirrors the display rules in Python and checks the example strings against the ones asserted in `tests/state_probe.cpp` (`testParamTextRoundTrip`); it stops if they differ.
+
+---
+
+# 11. Reference Tables
+
+## 11.1 APVTS parameters
+
+Range and default are shown the way the host displays them (section 10.1); the raw value is the one stored. The type is `Float`, `Log Hz` (logarithmic cutoff, 20 Hz to 20 kHz), `Int` or `Bool`.
+
+### Mixer (channels 1-8)
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Kick Volume | `vol_0` | Float | -inf dB .. 0.0 dB | `-1.9 dB` | dB |
+| Snare Volume | `vol_1` | Float | -inf dB .. 0.0 dB | `-1.9 dB` | dB |
+| Hats Volume | `vol_2` | Float | -inf dB .. 0.0 dB | `-1.9 dB` | dB |
+| Tom Volume | `vol_3` | Float | -inf dB .. 0.0 dB | `-1.9 dB` | dB |
+| Perc1 Volume | `vol_4` | Float | -inf dB .. 0.0 dB | `-1.9 dB` | dB |
+| Perc2 Volume | `vol_5` | Float | -inf dB .. 0.0 dB | `-1.9 dB` | dB |
+| Bass1 Volume | `vol_6` | Float | -inf dB .. 0.0 dB | `-1.9 dB` | dB |
+| Bass2 Volume | `vol_7` | Float | -inf dB .. 0.0 dB | `-1.9 dB` | dB |
+| Kick Pan | `pan_0` | Float | L 100% .. R 100% | `C` | L / C / R |
+| Snare Pan | `pan_1` | Float | L 100% .. R 100% | `C` | L / C / R |
+| Hats Pan | `pan_2` | Float | L 100% .. R 100% | `C` | L / C / R |
+| Tom Pan | `pan_3` | Float | L 100% .. R 100% | `C` | L / C / R |
+| Perc1 Pan | `pan_4` | Float | L 100% .. R 100% | `C` | L / C / R |
+| Perc2 Pan | `pan_5` | Float | L 100% .. R 100% | `C` | L / C / R |
+| Bass1 Pan | `pan_6` | Float | L 100% .. R 100% | `C` | L / C / R |
+| Bass2 Pan | `pan_7` | Float | L 100% .. R 100% | `C` | L / C / R |
+
+### Kick (channel 1)
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Kick Tune | `kick_tune` | Float | 40.0 Hz (D#1) .. 120.0 Hz (B2) | `60.0 Hz (B1)` | Hz (note) |
+| Kick Decay | `kick_decay` | Float | 50 ms .. 800 ms | `450 ms` | s / ms |
+| Kick Punch | `kick_punch` | Float | 0% .. 100% | `40%` | % |
+| Kick PitchEnv | `kick_pitchenv` | Float | 0% .. 100% | `80%` | % |
+| Kick Drive | `kick_drive` | Float | Off .. +21.6 dB | `+12.7 dB` | dB |
+| Kick Sub | `kick_sub` | Float | 0% .. 100% | `50%` | % |
+| Kick Rumble | `kick_rumble` | Float | 0% .. 100% | `0%` | % |
+
+### Snare (channel 2)
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Snare Tune | `snare_tune` | Float | 100 Hz (G2) .. 400 Hz (G4) | `185 Hz (F#3)` | Hz (note) |
+| Snare Decay | `snare_decay` | Float | 40 ms .. 400 ms | `180 ms` | s / ms |
+| Snare Snap | `snare_snap` | Float | 0% .. 100% | `50%` | % |
+| Snare Noise | `snare_noise` | Float | 0% .. 100% | `60%` | % |
+
+### Hats (channel 3)
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Hats Decay | `hats_decay` | Float | 10 ms .. 500 ms | `80 ms` | s / ms |
+| Hats Tone | `hats_tone` | Float | 0% .. 100% | `50%` | % |
+| Hats Body | `hats_body` | Float | 0% .. 100% | `30%` | % |
+
+### Tom (channel 4)
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Tom Tune | `tom_tune` | Float | 50 Hz (G1) .. 200 Hz (G3) | `90 Hz (F#2)` | Hz (note) |
+| Tom Decay | `tom_decay` | Float | 80 ms .. 600 ms | `300 ms` | s / ms |
+| Tom PitchEnv | `tom_pitchenv` | Float | 0% .. 100% | `65%` | % |
+| Tom Attack | `tom_attack` | Float | 0% .. 100% | `20%` | % |
+
+### Perc 1 (channel 5)
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Perc1 Tune | `perc1_tune` | Float | 200 Hz (G3) .. 2000 Hz (B6) | `600 Hz (D5)` | Hz (note) |
+| Perc1 Decay | `perc1_decay` | Float | 20 ms .. 300 ms | `100 ms` | s / ms |
+| Perc1 Detune | `perc1_detune` | Float | 0% .. 100% | `40%` | % |
+| Perc1 Drive | `perc1_drive` | Float | Off .. +15.6 dB | `+8.0 dB` | dB |
+
+### Perc 2 (channel 6)
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Perc2 Tune | `perc2_tune` | Float | 100 Hz (G2) .. 800 Hz (G5) | `350 Hz (F4)` | Hz (note) |
+| Perc2 Decay | `perc2_decay` | Float | 20 ms .. 350 ms | `120 ms` | s / ms |
+| Perc2 Noise | `perc2_noise` | Float | 0% .. 100% | `50%` | % |
+| Perc2 Pitch | `perc2_pitch` | Float | 0% .. 100% | `40%` | % |
+
+### Bass, offbeat 303 (channel 7)
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Bass1 Cutoff | `bass1_cutoff` | Log Hz | 20.0 Hz .. 20.00 kHz | `450 Hz` | Hz, log |
+| Bass1 Reso | `bass1_reso` | Float | 0% .. 100% | `55%` | % |
+| Bass1 EnvMod | `bass1_envmod` | Float | 0% .. 100% | `45%` | % |
+| Bass1 Decay | `bass1_decay` | Float | 10 ms .. 1.00 s | `220 ms` | s / ms |
+| Bass1 Accent | `bass1_accent` | Float | 0% .. 100% | `35%` | % |
+
+### Acid, 303 (channel 8)
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Bass2 Cutoff | `bass2_cutoff` | Log Hz | 20.0 Hz .. 20.00 kHz | `400 Hz` | Hz, log |
+| Bass2 Reso | `bass2_reso` | Float | 0% .. 100% | `65%` | % |
+| Bass2 EnvMod | `bass2_envmod` | Float | 0% .. 100% | `55%` | % |
+| Bass2 Decay | `bass2_decay` | Float | 10 ms .. 1.00 s | `200 ms` | s / ms |
+| Bass2 Accent | `bass2_accent` | Float | 0% .. 100% | `50%` | % |
+
+### Sidechain (kick to bass)
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| SC Bass1 Amt | `sc_bass1` | Float | 0% .. 100% | `50%` | % |
+| SC Bass2 Amt | `sc_bass2` | Float | 0% .. 100% | `30%` | % |
+| SC Release | `sc_release` | Float | 10 ms .. 500 ms | `150 ms` | s / ms |
+
+### Global and timing
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Swing | `swing` | Float | 0% .. 100% | `0%` | % |
+| MIDI Out | `midi_out` | Bool | Off / On | `Off` | Off / On |
+
+### Master chain and sound-system effects
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Drive | `master_drive` | Float | Off .. +18.6 dB | `Off` | dB |
+| Delay Time | `delay_time` | Float | 10 ms .. 2.00 s | `375 ms` | s / ms |
+| Delay Feedback | `delay_fb` | Float | 0% .. 90% | `40%` | % |
+| Delay Mix | `delay_mix` | Float | 0% .. 100% | `0%` | % |
+| Delay Sync | `delay_sync` | Int | 0 .. 6 | `0` | index |
+| Reverb Size | `reverb_size` | Float | 0% .. 100% | `55%` | % |
+| Reverb Mix | `reverb_mix` | Float | 0% .. 100% | `0%` | % |
+| Comp Amount | `comp_amount` | Float | 0% .. 100% | `0%` | % |
+| Tight Bass | `tight` | Bool | Off / On | `Off` | Off / On |
+| Dub Throw | `dub_throw` | Bool | Off / On | `Off` | Off / On |
+| Spiral Drive | `spiral_drive` | Float | 0% .. 100% | `35%` | % |
+| Mono <120Hz | `mono_sub` | Bool | Off / On | `On` | Off / On |
+| DJ Wash Filter | `dj_filter` | Float | LP 160 Hz .. HP 7.53 kHz | `BYPASS` | LP / HP, Hz |
+| Kill Low | `iso_kill_low` | Bool | Off / On | `Off` | Off / On |
+| Kill Mid | `iso_kill_mid` | Bool | Off / On | `Off` | Off / On |
+| Kill High | `iso_kill_high` | Bool | Off / On | `Off` | Off / On |
+| Master Volume | `master_vol` | Float | -inf dB .. +1.9 dB | `0.0 dB` | dB |
+
+`delay_sync` is an index into the divisions of section 7.3: `0` = free, `1` = `1/4`, `2` = `1/8`, `3` = `1/8d`, `4` = `1/16`, `5` = `1/16d`, `6` = `1/32`.
+
+### AUTO mode
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Auto Mode | `auto_enable` | Bool | Off / On | `Off` | Off / On |
+| Auto Mutation | `auto_mutation` | Float | 0% .. 100% | `40%` | % |
+| Auto Drift | `auto_drift` | Float | 0% .. 100% | `35%` | % |
+
+### Sampler A
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Chaos Bus | `chaos_enable` | Bool | Off / On | `Off` | Off / On |
+| Chaos Bank | `chaos_bank` | Int | 0 .. 8 | `0` | index |
+| Chaos Density | `chaos_density` | Float | 0% .. 100% | `45%` | % |
+| Chaos Gate | `chaos_gate` | Float | 0% .. 100% | `50%` | % |
+| Chaos Grit | `chaos_grit` | Float | 0% .. 100% | `45%` | % |
+| Chaos Pitch | `chaos_pitch` | Float | 0% .. 100% | `40%` | % |
+| Chaos Volume | `chaos_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
+
+Bank index: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` = `ACID_GLITCH`, `4` = `IND_CLANG`, `5` = `LASER_8B`, `6` = `TRAIN_HRN`, `7` = `METAL_SCRP`, `8` = `CUSTOM_WAV`.
+
+### Sampler B
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| Sampler B Bus | `chaos_b_enable` | Bool | Off / On | `Off` | Off / On |
+| Sampler B Bank | `chaos_b_bank` | Int | 0 .. 8 | `1` | index |
+| Sampler B Density | `chaos_b_density` | Float | 0% .. 100% | `40%` | % |
+| Sampler B Gate | `chaos_b_gate` | Float | 0% .. 100% | `50%` | % |
+| Sampler B Grit | `chaos_b_grit` | Float | 0% .. 100% | `35%` | % |
+| Sampler B Pitch | `chaos_b_pitch` | Float | 0% .. 100% | `45%` | % |
+| Sampler B Volume | `chaos_b_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
+
+Bank index: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` = `ACID_GLITCH`, `4` = `IND_CLANG`, `5` = `LASER_8B`, `6` = `TRAIN_HRN`, `7` = `METAL_SCRP`, `8` = `CUSTOM_WAV`.
+
+## 11.2 MIDI controller CC presets
+
+Each table lists the CC number and the parameter id it controls.
 
 ### Standard / Generic 16-Knob
 
 | CC | Parameter ID | CC | Parameter ID |
-|----|--------------|----|--------------|
-| CC 102 | `vol_0` | CC 23 | `bass1_reso` |
-| CC 103 | `vol_1` | CC 24 | `bass1_envmod` |
-| CC 104 | `vol_2` | CC 25 | `bass1_decay` |
-| CC 105 | `vol_3` | CC 26 | `bass1_accent` |
-| CC 106 | `vol_4` | CC 27 | `bass2_cutoff` |
-| CC 107 | `vol_5` | CC 28 | `bass2_reso` |
-| CC 108 | `vol_6` | CC 29 | `bass2_envmod` |
-| CC 109 | `vol_7` | CC 30 | `bass2_decay` |
+|----|------------|----|------------|
 | CC 14 | `kick_tune` | CC 31 | `bass2_accent` |
 | CC 15 | `kick_decay` | CC 40 | `master_drive` |
 | CC 16 | `kick_punch` | CC 41 | `comp_amount` |
@@ -267,19 +873,19 @@ Open the Settings Gear (`[⚙]`) in the top bar and choose **MIDI Controller CC 
 | CC 20 | `snare_tune` | CC 45 | `reverb_mix` |
 | CC 21 | `snare_snap` | CC 46 | `reverb_size` |
 | CC 22 | `bass1_cutoff` | CC 47 | `master_vol` |
+| CC 23 | `bass1_reso` | CC 102 | `vol_0` |
+| CC 24 | `bass1_envmod` | CC 103 | `vol_1` |
+| CC 25 | `bass1_decay` | CC 104 | `vol_2` |
+| CC 26 | `bass1_accent` | CC 105 | `vol_3` |
+| CC 27 | `bass2_cutoff` | CC 106 | `vol_4` |
+| CC 28 | `bass2_reso` | CC 107 | `vol_5` |
+| CC 29 | `bass2_envmod` | CC 108 | `vol_6` |
+| CC 30 | `bass2_decay` | CC 109 | `vol_7` |
 
 ### Novation LaunchControl XL
 
 | CC | Parameter ID | CC | Parameter ID |
-|----|--------------|----|--------------|
-| CC 77 | `vol_0` | CC 29 | `bass1_cutoff` |
-| CC 78 | `vol_1` | CC 30 | `bass1_reso` |
-| CC 79 | `vol_2` | CC 31 | `bass1_envmod` |
-| CC 80 | `vol_3` | CC 32 | `bass1_decay` |
-| CC 81 | `vol_4` | CC 33 | `bass2_cutoff` |
-| CC 82 | `vol_5` | CC 34 | `bass2_reso` |
-| CC 83 | `vol_6` | CC 35 | `bass2_envmod` |
-| CC 84 | `vol_7` | CC 36 | `bass2_decay` |
+|----|------------|----|------------|
 | CC 13 | `kick_tune` | CC 49 | `master_drive` |
 | CC 14 | `kick_decay` | CC 50 | `comp_amount` |
 | CC 15 | `kick_punch` | CC 51 | `dj_filter` |
@@ -288,33 +894,41 @@ Open the Settings Gear (`[⚙]`) in the top bar and choose **MIDI Controller CC 
 | CC 18 | `snare_snap` | CC 54 | `reverb_mix` |
 | CC 19 | `hats_decay` | CC 55 | `chaos_grit` |
 | CC 20 | `hats_tone` | CC 56 | `master_vol` |
+| CC 29 | `bass1_cutoff` | CC 77 | `vol_0` |
+| CC 30 | `bass1_reso` | CC 78 | `vol_1` |
+| CC 31 | `bass1_envmod` | CC 79 | `vol_2` |
+| CC 32 | `bass1_decay` | CC 80 | `vol_3` |
+| CC 33 | `bass2_cutoff` | CC 81 | `vol_4` |
+| CC 34 | `bass2_reso` | CC 82 | `vol_5` |
+| CC 35 | `bass2_envmod` | CC 83 | `vol_6` |
+| CC 36 | `bass2_decay` | CC 84 | `vol_7` |
 
 ### Akai MidiMix
 
 | CC | Parameter ID | CC | Parameter ID |
-|----|--------------|----|--------------|
-| CC 19 | `vol_0` | CC 17 | `kick_punch` |
-| CC 23 | `vol_1` | CC 21 | `kick_sub` |
-| CC 27 | `vol_2` | CC 25 | `hats_decay` |
-| CC 31 | `vol_3` | CC 29 | `hats_tone` |
-| CC 49 | `vol_4` | CC 47 | `bass1_envmod` |
-| CC 53 | `vol_5` | CC 51 | `bass1_decay` |
-| CC 57 | `vol_6` | CC 55 | `bass2_envmod` |
-| CC 61 | `vol_7` | CC 59 | `bass2_decay` |
-| CC 62 | `master_vol` | CC 18 | `master_drive` |
-| CC 16 | `kick_tune` | CC 22 | `comp_amount` |
-| CC 20 | `kick_decay` | CC 26 | `dj_filter` |
-| CC 24 | `kick_drive` | CC 30 | `delay_mix` |
-| CC 28 | `snare_snap` | CC 48 | `delay_fb` |
-| CC 46 | `bass1_cutoff` | CC 52 | `reverb_mix` |
-| CC 50 | `bass1_reso` | CC 56 | `chaos_vol` |
-| CC 54 | `bass2_cutoff` | CC 60 | `chaos_b_vol` |
-| CC 58 | `bass2_reso` | | |
+|----|------------|----|------------|
+| CC 16 | `kick_tune` | CC 47 | `bass1_envmod` |
+| CC 17 | `kick_punch` | CC 48 | `delay_fb` |
+| CC 18 | `master_drive` | CC 49 | `vol_4` |
+| CC 19 | `vol_0` | CC 50 | `bass1_reso` |
+| CC 20 | `kick_decay` | CC 51 | `bass1_decay` |
+| CC 21 | `kick_sub` | CC 52 | `reverb_mix` |
+| CC 22 | `comp_amount` | CC 53 | `vol_5` |
+| CC 23 | `vol_1` | CC 54 | `bass2_cutoff` |
+| CC 24 | `kick_drive` | CC 55 | `bass2_envmod` |
+| CC 25 | `hats_decay` | CC 56 | `chaos_vol` |
+| CC 26 | `dj_filter` | CC 57 | `vol_6` |
+| CC 27 | `vol_2` | CC 58 | `bass2_reso` |
+| CC 28 | `snare_snap` | CC 59 | `bass2_decay` |
+| CC 29 | `hats_tone` | CC 60 | `chaos_b_vol` |
+| CC 30 | `delay_mix` | CC 61 | `vol_7` |
+| CC 31 | `vol_3` | CC 62 | `master_vol` |
+| CC 46 | `bass1_cutoff` |  |  |
 
 ### Live 303 + Master (Compact 16)
 
 | CC | Parameter ID | CC | Parameter ID |
-|----|--------------|----|--------------|
+|----|------------|----|------------|
 | CC 70 | `bass1_cutoff` | CC 78 | `kick_tune` |
 | CC 71 | `bass1_reso` | CC 79 | `kick_drive` |
 | CC 72 | `bass1_envmod` | CC 80 | `master_drive` |
@@ -327,7 +941,7 @@ Open the Settings Gear (`[⚙]`) in the top bar and choose **MIDI Controller CC 
 ### Korg nanoKONTROL2
 
 | CC | Parameter ID | CC | Parameter ID |
-|----|--------------|----|--------------|
+|----|------------|----|------------|
 | CC 0 | `vol_0` | CC 16 | `kick_drive` |
 | CC 1 | `vol_1` | CC 17 | `kick_rumble` |
 | CC 2 | `vol_2` | CC 18 | `bass1_cutoff` |
@@ -340,7 +954,9 @@ Open the Settings Gear (`[⚙]`) in the top bar and choose **MIDI Controller CC 
 ### Akai APC40 MKII
 
 | CC | Parameter ID | CC | Parameter ID |
-|----|--------------|----|--------------|
+|----|------------|----|------------|
+| CC 14 | `master_vol` | CC 23 | `bass2_decay` |
+| CC 15 | `delay_fb` | CC 48 | `kick_tune` |
 | CC 16 | `bass1_cutoff` | CC 49 | `kick_drive` |
 | CC 17 | `bass1_reso` | CC 50 | `kick_rumble` |
 | CC 18 | `bass1_envmod` | CC 51 | `master_drive` |
@@ -348,13 +964,11 @@ Open the Settings Gear (`[⚙]`) in the top bar and choose **MIDI Controller CC 
 | CC 20 | `bass2_cutoff` | CC 53 | `dj_filter` |
 | CC 21 | `bass2_reso` | CC 54 | `delay_mix` |
 | CC 22 | `bass2_envmod` | CC 55 | `reverb_mix` |
-| CC 23 | `bass2_decay` | CC 14 | `master_vol` |
-| CC 48 | `kick_tune` | CC 15 | `delay_fb` |
 
 ### Behringer BCR2000 (32-Rot Tekno)
 
 | CC | Parameter ID | CC | Parameter ID |
-|----|--------------|----|--------------|
+|----|------------|----|------------|
 | CC 81 | `vol_0` | CC 97 | `bass1_cutoff` |
 | CC 82 | `vol_1` | CC 98 | `bass1_reso` |
 | CC 83 | `vol_2` | CC 99 | `bass1_envmod` |
@@ -375,33 +989,33 @@ Open the Settings Gear (`[⚙]`) in the top bar and choose **MIDI Controller CC 
 ### Allen & Heath Xone:K2
 
 | CC | Parameter ID | CC | Parameter ID |
-|----|--------------|----|--------------|
-| CC 16 | `vol_0` | CC 8 | `bass1_cutoff` |
-| CC 17 | `vol_1` | CC 9 | `bass1_reso` |
-| CC 18 | `vol_6` | CC 10 | `bass2_cutoff` |
-| CC 19 | `vol_7` | CC 11 | `bass2_reso` |
+|----|------------|----|------------|
 | CC 4 | `kick_drive` | CC 12 | `delay_mix` |
 | CC 5 | `kick_rumble` | CC 13 | `delay_fb` |
 | CC 6 | `master_drive` | CC 14 | `reverb_mix` |
 | CC 7 | `dj_filter` | CC 15 | `master_vol` |
+| CC 8 | `bass1_cutoff` | CC 16 | `vol_0` |
+| CC 9 | `bass1_reso` | CC 17 | `vol_1` |
+| CC 10 | `bass2_cutoff` | CC 18 | `vol_6` |
+| CC 11 | `bass2_reso` | CC 19 | `vol_7` |
 
 ### Arturia BeatStep (16 Encoders)
 
 | CC | Parameter ID | CC | Parameter ID |
-|----|--------------|----|--------------|
-| CC 10 | `kick_tune` | CC 114 | `bass1_envmod` |
-| CC 74 | `kick_drive` | CC 18 | `bass2_cutoff` |
-| CC 71 | `kick_rumble` | CC 19 | `bass2_reso` |
-| CC 76 | `snare_snap` | CC 16 | `bass2_envmod` |
-| CC 77 | `hats_decay` | CC 17 | `master_drive` |
-| CC 93 | `perc1_drive` | CC 91 | `dj_filter` |
-| CC 73 | `bass1_cutoff` | CC 79 | `delay_mix` |
-| CC 75 | `bass1_reso` | CC 72 | `reverb_mix` |
+|----|------------|----|------------|
+| CC 10 | `kick_tune` | CC 74 | `kick_drive` |
+| CC 16 | `bass2_envmod` | CC 75 | `bass1_reso` |
+| CC 17 | `master_drive` | CC 76 | `snare_snap` |
+| CC 18 | `bass2_cutoff` | CC 77 | `hats_decay` |
+| CC 19 | `bass2_reso` | CC 79 | `delay_mix` |
+| CC 71 | `kick_rumble` | CC 91 | `dj_filter` |
+| CC 72 | `reverb_mix` | CC 93 | `perc1_drive` |
+| CC 73 | `bass1_cutoff` | CC 114 | `bass1_envmod` |
 
 ### Faderfox EC4 / PC12
 
 | CC | Parameter ID | CC | Parameter ID |
-|----|--------------|----|--------------|
+|----|------------|----|------------|
 | CC 0 | `kick_tune` | CC 8 | `bass2_cutoff` |
 | CC 1 | `kick_decay` | CC 9 | `bass2_reso` |
 | CC 2 | `kick_drive` | CC 10 | `bass2_envmod` |
@@ -414,15 +1028,7 @@ Open the Settings Gear (`[⚙]`) in the top bar and choose **MIDI Controller CC 
 ### MidiCam DJ (Webcam Air Controller)
 
 | CC | Parameter ID | CC | Parameter ID |
-|----|--------------|----|--------------|
-| CC 102 | `vol_0` | CC 28 | `bass2_reso` |
-| CC 103 | `vol_1` | CC 29 | `bass2_envmod` |
-| CC 104 | `vol_2` | CC 30 | `bass2_decay` |
-| CC 105 | `vol_3` | CC 31 | `bass2_accent` |
-| CC 106 | `vol_4` | CC 40 | `master_drive` |
-| CC 107 | `vol_5` | CC 41 | `comp_amount` |
-| CC 108 | `vol_6` | CC 42 | `dj_filter` |
-| CC 109 | `vol_7` | CC 43 | `delay_mix` |
+|----|------------|----|------------|
 | CC 14 | `kick_tune` | CC 44 | `delay_fb` |
 | CC 15 | `kick_decay` | CC 45 | `reverb_mix` |
 | CC 16 | `kick_punch` | CC 46 | `reverb_size` |
@@ -434,206 +1040,48 @@ Open the Settings Gear (`[⚙]`) in the top bar and choose **MIDI Controller CC 
 | CC 24 | `bass1_envmod` | CC 56 | `chaos_vol` |
 | CC 25 | `bass1_decay` | CC 57 | `chaos_grit` |
 | CC 26 | `bass1_accent` | CC 58 | `chaos_b_vol` |
-| CC 27 | `bass2_cutoff` | | |
+| CC 27 | `bass2_cutoff` | CC 102 | `vol_0` |
+| CC 28 | `bass2_reso` | CC 103 | `vol_1` |
+| CC 29 | `bass2_envmod` | CC 104 | `vol_2` |
+| CC 30 | `bass2_decay` | CC 105 | `vol_3` |
+| CC 31 | `bass2_accent` | CC 106 | `vol_4` |
+| CC 40 | `master_drive` | CC 107 | `vol_5` |
+| CC 41 | `comp_amount` | CC 108 | `vol_6` |
+| CC 42 | `dj_filter` | CC 109 | `vol_7` |
+| CC 43 | `delay_mix` |  |  |
 
+## 11.3 Where each formula comes from
 
----
+File and symbol of the C++ source for every formula in this manual. At generation time the generator reads the numbers from these files and refuses to continue if the cited code has changed.
 
-# 8. Export, User Presets & Keyboard Shortcuts
-
-## 8.1 Direct DAW Drag & Drop & Stems (`EXPORT>`)
-
-- **Left-drag `EXPORT>`:** Renders a seamless 2-pass, 4-bar, 24-bit stereo WAV **1:1 through the full Master FX, 8x2 Channel Insert FX, Dual Sampler A/B, SpiralFx, and BeatLFO chain**.
-- **Click `EXPORT>`:** Opens the export menu for 4-bar WAV Loop, 4-bar Standard MIDI File (Drums Ch 10, `BASS` Ch 1, `ACID` Ch 2 with `SWING`, micro-timing, and 303 slide/accent/octave), or All 24-bit Stereo Stems (`01_KICK..08_BASS2` plus `09_SAMPLER_A` and `10_SAMPLER_B` whenever active).
-
-## 8.2 User Presets (`.osb`)
-
-Open **`PRESET`** in the top bar to load any of the 12 Factory Presets or save/load complete `.osb` snapshots (including APVTS knobs, 8-track sequencer, 8x2 Channel Insert FX, 4x16 Sampler A/B sequences, 4 scenes + scene knobs, 8 BeatLFOs, custom Quick-Jam slots, MIDI CC mappings, Chaosillator state, and custom Sampler WAV paths). Files saved in `~/Documents/OldSchoolBox/Presets/` are listed directly inside the `PRESET` menu for 1-click recall.
-
-## 8.3 QWERTY Shortcuts
-
-| Key | Action |
-|-----|--------|
-| `Space` | Internal Play / Stop |
-| `1` .. `8` | Quantized Mute toggle for Channels 1..8 |
-| `Q / W / E / R` | Queue Scene `A / B / C / D` |
-| `F` | Arm 1-bar Fill on next bar |
-| `V` | Quantized Snap-Back `REVERT` |
-| `C` | Toggle Sampler A (`CHAOS`) |
-| `K` | Toggle `KILL SUB` |
-| `T` | Tap Tempo (4-tap rolling average, Standalone / host stopped) |
-| `[` / `]` | Rotate selected channel pattern Left / Right by 1 step |
-| `Up / Down` | Selected channel volume +/-2% (`Shift`: +/-8%) |
-| `Tab` / `Esc` | Open / close `PRO HUD` overlay |
-| `Cmd/Ctrl + Z` | Undo sequencer edit (`Shift + Cmd/Ctrl + Z`: Redo) |
-
----
-
-# 9. Complete APVTS Parameter Reference (91 Parameters)
-
-### Mixer (Channels 1-8)
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Kick Volume | `vol_0` | Float | 0.0 .. 1.0 | `0.8` |
-| Snare Volume | `vol_1` | Float | 0.0 .. 1.0 | `0.8` |
-| Hats Volume | `vol_2` | Float | 0.0 .. 1.0 | `0.8` |
-| Tom Volume | `vol_3` | Float | 0.0 .. 1.0 | `0.8` |
-| Perc1 Volume | `vol_4` | Float | 0.0 .. 1.0 | `0.8` |
-| Perc2 Volume | `vol_5` | Float | 0.0 .. 1.0 | `0.8` |
-| Bass1 Volume | `vol_6` | Float | 0.0 .. 1.0 | `0.8` |
-| Bass2 Volume | `vol_7` | Float | 0.0 .. 1.0 | `0.8` |
-| Kick Pan | `pan_0` | Float | 0.0 (L) .. 0.5 (C) .. 1.0 (R) | `0.5` |
-| Snare Pan | `pan_1` | Float | 0.0 (L) .. 0.5 (C) .. 1.0 (R) | `0.5` |
-| Hats Pan | `pan_2` | Float | 0.0 (L) .. 0.5 (C) .. 1.0 (R) | `0.5` |
-| Tom Pan | `pan_3` | Float | 0.0 (L) .. 0.5 (C) .. 1.0 (R) | `0.5` |
-| Perc1 Pan | `pan_4` | Float | 0.0 (L) .. 0.5 (C) .. 1.0 (R) | `0.5` |
-| Perc2 Pan | `pan_5` | Float | 0.0 (L) .. 0.5 (C) .. 1.0 (R) | `0.5` |
-| Bass1 Pan | `pan_6` | Float | 0.0 (L) .. 0.5 (C) .. 1.0 (R) | `0.5` |
-| Bass2 Pan | `pan_7` | Float | 0.0 (L) .. 0.5 (C) .. 1.0 (R) | `0.5` |
-
-### Voice 1: KICK
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Kick Tune | `kick_tune` | Float | 40.0 .. 120.0 (step 0.1) | `60.0` |
-| Kick Decay | `kick_decay` | Float | 0.05 .. 0.80 (step 0.001) | `0.45` |
-| Kick Punch | `kick_punch` | Float | 0.0 .. 1.0 (step 0.01) | `0.40` |
-| Kick PitchEnv | `kick_pitchenv` | Float | 0.0 .. 1.0 (step 0.01) | `0.80` |
-| Kick Drive | `kick_drive` | Float | 0.0 .. 1.0 (step 0.01) | `0.30` |
-| Kick Sub | `kick_sub` | Float | 0.0 .. 1.0 (step 0.01) | `0.50` |
-| Kick Rumble | `kick_rumble` | Float | 0.0 .. 1.0 (step 0.01) | `0.00` |
-
-### Voice 2: SNARE
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Snare Tune | `snare_tune` | Float | 100.0 .. 400.0 (step 1.0) | `185.0` |
-| Snare Decay | `snare_decay` | Float | 0.04 .. 0.40 (step 0.001) | `0.18` |
-| Snare Snap | `snare_snap` | Float | 0.0 .. 1.0 (step 0.01) | `0.50` |
-| Snare Noise | `snare_noise` | Float | 0.0 .. 1.0 (step 0.01) | `0.60` |
-
-### Voice 3: HATS
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Hats Decay | `hats_decay` | Float | 0.01 .. 0.50 (step 0.001) | `0.08` |
-| Hats Tone | `hats_tone` | Float | 0.0 .. 1.0 (step 0.01) | `0.50` |
-| Hats Body | `hats_body` | Float | 0.0 .. 1.0 (step 0.01) | `0.30` |
-
-### Voice 4: TOM
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Tom Tune | `tom_tune` | Float | 50.0 .. 200.0 (step 1.0) | `90.0` |
-| Tom Decay | `tom_decay` | Float | 0.08 .. 0.60 (step 0.001) | `0.30` |
-| Tom PitchEnv | `tom_pitchenv` | Float | 0.0 .. 1.0 (step 0.01) | `0.65` |
-| Tom Attack | `tom_attack` | Float | 0.0 .. 1.0 (step 0.01) | `0.20` |
-
-### Voice 5: PERC 1 (Metallic FM)
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Perc1 Tune | `perc1_tune` | Float | 200.0 .. 2000.0 (step 1.0) | `600.0` |
-| Perc1 Decay | `perc1_decay` | Float | 0.02 .. 0.30 (step 0.001) | `0.10` |
-| Perc1 Detune | `perc1_detune` | Float | 0.0 .. 1.0 (step 0.01) | `0.40` |
-| Perc1 Drive | `perc1_drive` | Float | 0.0 .. 1.0 (step 0.01) | `0.30` |
-
-### Voice 6: PERC 2 (Noise/Tone)
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Perc2 Tune | `perc2_tune` | Float | 100.0 .. 800.0 (step 1.0) | `350.0` |
-| Perc2 Decay | `perc2_decay` | Float | 0.02 .. 0.35 (step 0.001) | `0.12` |
-| Perc2 Noise | `perc2_noise` | Float | 0.0 .. 1.0 (step 0.01) | `0.50` |
-| Perc2 Pitch | `perc2_pitch` | Float | 0.0 .. 1.0 (step 0.01) | `0.40` |
-
-### Voice 7: BASS (303 Offbeat)
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Bass1 Cutoff | `bass1_cutoff` | Log Hz | 20.0 .. 20000.0 Hz (log) | `450.0 Hz` |
-| Bass1 Reso | `bass1_reso` | Float | 0.0 .. 1.0 (step 0.01) | `0.55` |
-| Bass1 EnvMod | `bass1_envmod` | Float | 0.0 .. 1.0 (step 0.01) | `0.45` |
-| Bass1 Decay | `bass1_decay` | Float | 0.01 .. 1.0 (step 0.001) | `0.22` |
-| Bass1 Accent | `bass1_accent` | Float | 0.0 .. 1.0 (step 0.01) | `0.35` |
-
-### Voice 8: ACID (303 Acid)
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Bass2 Cutoff | `bass2_cutoff` | Log Hz | 20.0 .. 20000.0 Hz (log) | `400.0 Hz` |
-| Bass2 Reso | `bass2_reso` | Float | 0.0 .. 1.0 (step 0.01) | `0.65` |
-| Bass2 EnvMod | `bass2_envmod` | Float | 0.0 .. 1.0 (step 0.01) | `0.55` |
-| Bass2 Decay | `bass2_decay` | Float | 0.01 .. 1.0 (step 0.001) | `0.20` |
-| Bass2 Accent | `bass2_accent` | Float | 0.0 .. 1.0 (step 0.01) | `0.50` |
-
-### Sidechain (Kick -> Bass)
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| SC Bass1 Amt | `sc_bass1` | Float | 0.0 .. 1.0 (step 0.01) | `0.50` |
-| SC Bass2 Amt | `sc_bass2` | Float | 0.0 .. 1.0 (step 0.01) | `0.30` |
-| SC Release | `sc_release` | Float | 0.01 .. 0.5 (step 0.001) | `0.15` |
-
-### Global & Timing
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Swing | `swing` | Float | 0.0 .. 1.0 (step 0.01) | `0.0` |
-| MIDI Out | `midi_out` | Bool | Off / On | `Off` |
-
-### Master Chain & Sound System FX
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Drive | `master_drive` | Float | 0.0 .. 1.0 (step 0.01) | `0.0` |
-| Delay Time | `delay_time` | Float | 0.01 .. 2.0 (step 0.001) | `0.375` |
-| Delay Feedback | `delay_fb` | Float | 0.0 .. 0.90 (step 0.01) | `0.40` |
-| Delay Mix | `delay_mix` | Float | 0.0 .. 1.0 (step 0.01) | `0.0` |
-| Delay Sync | `delay_sync` | Int | 0 .. 6 | `0` |
-| Reverb Size | `reverb_size` | Float | 0.0 .. 1.0 (step 0.01) | `0.55` |
-| Reverb Mix | `reverb_mix` | Float | 0.0 .. 1.0 (step 0.01) | `0.00` |
-| Comp Amount | `comp_amount` | Float | 0.0 .. 1.0 (step 0.01) | `0.00` |
-| Tight Bass | `tight` | Bool | Off / On | `Off` |
-| Dub Throw | `dub_throw` | Bool | Off / On | `Off` |
-| Spiral Drive | `spiral_drive` | Float | 0.0 .. 1.0 (step 0.01) | `0.35` |
-| Mono <120Hz | `mono_sub` | Bool | Off / On | `On` |
-| DJ Wash Filter | `dj_filter` | Float | -1.0 .. 1.0 (step 0.005) | `0.0` |
-| Kill Low | `iso_kill_low` | Bool | Off / On | `Off` |
-| Kill Mid | `iso_kill_mid` | Bool | Off / On | `Off` |
-| Kill High | `iso_kill_high` | Bool | Off / On | `Off` |
-| Master Volume | `master_vol` | Float | 0.0 .. 1.25 (step 0.005) | `1.0` |
-
-### AUTO Mode (Heuristic Evolution)
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Auto Mode | `auto_enable` | Bool | Off / On | `Off` |
-| Auto Mutation | `auto_mutation` | Float | 0.0 .. 1.0 (step 0.01) | `0.40` |
-| Auto Drift | `auto_drift` | Float | 0.0 .. 1.0 (step 0.01) | `0.35` |
-
-### Sampler A (Underground Sample Bus A)
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Chaos Bus | `chaos_enable` | Bool | Off / On | `Off` |
-| Chaos Bank | `chaos_bank` | Int | 0 .. 8 | `0` |
-| Chaos Density | `chaos_density` | Float | 0.0 .. 1.0 (step 0.01) | `0.45` |
-| Chaos Gate | `chaos_gate` | Float | 0.0 .. 1.0 (step 0.01) | `0.50` |
-| Chaos Grit | `chaos_grit` | Float | 0.0 .. 1.0 (step 0.01) | `0.45` |
-| Chaos Pitch | `chaos_pitch` | Float | 0.0 .. 1.0 (step 0.01) | `0.40` |
-| Chaos Volume | `chaos_vol` | Float | 0.0 .. 1.0 (step 0.01) | `0.65` |
-
-### Sampler B (Underground Sample Bus B)
-
-| Parameter | APVTS ID | Type | Range | Default |
-|-----------|----------|------|-------|---------|
-| Sampler B Bus | `chaos_b_enable` | Bool | Off / On | `Off` |
-| Sampler B Bank | `chaos_b_bank` | Int | 0 .. 8 | `1` |
-| Sampler B Density | `chaos_b_density` | Float | 0.0 .. 1.0 (step 0.01) | `0.40` |
-| Sampler B Gate | `chaos_b_gate` | Float | 0.0 .. 1.0 (step 0.01) | `0.50` |
-| Sampler B Grit | `chaos_b_grit` | Float | 0.0 .. 1.0 (step 0.01) | `0.35` |
-| Sampler B Pitch | `chaos_b_pitch` | Float | 0.0 .. 1.0 (step 0.01) | `0.45` |
-| Sampler B Volume | `chaos_b_vol` | Float | 0.0 .. 1.0 (step 0.01) | `0.65` |
-
+| N | Formula | Source |
+|----|--------------------|--------------------------------|
+| 1 | Kick pitch and sub frequency | `src/voices/KickVoice.h, KickVoice::tick (extraPitch, pitchSweep, bodyEnv, subFreq)` |
+| 2 | Kick envelopes and mix | `src/voices/KickVoice.h, KickVoice::noteOn (bodyDecayCoeff, subDecayCoeff) and tick (core dry mix)` |
+| 3 | 303 filter cutoff | `src/voices/BassVoice.h, BassVoice::tick (envOct, accentOct, baseCutoff, modCutoff)` |
+| 4 | 303 resonance, feedback gain and envelopes | `src/voices/BassVoice.h, BassVoice::tick (cachedBaseReso), computeLadderCoeffs (k), updateEnvelopeCoeffs, accentSweepTau` |
+| 5 | Kick sidechain and effect ducking | `src/core/VoiceBank.h (sidechain ducker), src/core/DuckShelf.h, src/core/VoiceBank.cpp (fxDuck.trigger, fxDuck.prepare)` |
+| 6 | Swing and micro-timing | `src/core/TransportSync.h, TransportSync::process (swingFactor, ppqPerPair, nominalPpq, scheduledPpq)` |
+| 7 | Probability, humanise and 303 note | `src/core/TransportSync.h, TransportSync::process (probability gate, humanise, bass note and accent)` |
+| 8 | Euclidean hit positions | `src/core/Euclidean.h (position of hit i)` |
+| 9 | LFO modulation | `src/core/BeatLfo.h (update, evalWave), src/core/VoiceBank.cpp (modulated parameter value)` |
+| 10 | Sampler GRIT | `src/core/ChaosSampleBus.h, ChaosSampleBus::process (srStep, sample-and-hold blend, drive)` |
+| 11 | Sampler deck transpose | `src/core/ChaosSampleBus.h, ChaosSampleBus::process (deckPitchMul)` |
+| 12 | Pan law and volume in dB | `src/PluginProcessor.cpp, processBlock (cL, cR); src/core/ParamText.h (Gain text)` |
+| 13 | Low mono fold | `src/PluginProcessor.cpp, processBlock (per-voice mono crossover)` |
+| 14 | Master drive | `src/core/MasterDrive.h, saturateMackie (driveGain, pre, shaped, wet, engage)` |
+| 15 | Master drive output mix | `src/core/MasterDrive.h, saturateMackie (bite, final mix, compensation)` |
+| 16 | SpiralFx parameters | `src/core/SpiralFx.h, SpiralFx::process (delay time, driveGain, fbAmt)` |
+| 17 | Synced delay time | `src/PluginProcessor.cpp, processBlock (delayTimeSec, divMul)` |
+| 18 | Delay feedback saturation and wet return | `src/PluginProcessor.cpp, processBlock (delay feedback write, wet return)` |
+| 19 | Reverb decay, damping and mix | `src/core/PlateReverb.h, setParams; src/PluginProcessor.cpp, processBlock (plateReverb.setParams, cachedRevWetBase)` |
+| 20 | Glue compressor settings | `src/core/GlueCompressor.h, updateCoeffs (thresholdDb, ratio, kneeDb, makeupDb)` |
+| 21 | Glue compressor gain computer | `src/core/GlueCompressor.h, GlueCompressor::process (soft knee, makeupScale, gain)` |
+| 22 | Mono-maker | `src/PluginProcessor.cpp, processBlock (M/S mono-maker, sideOut)` |
+| 23 | Chaosillator FILT mode | `src/core/Chaosillator.h, processBlock (FILT mode: lpFc, hpFc, k)` |
+| 24 | Chaosillator DUB, CRUSH and GATE modes | `src/core/Chaosillator.h, processBlock (DUB, CRUSH, GATE modes)` |
+| 25 | DJ wash cutoff, damping and mix | `src/PluginProcessor.cpp, processBlock (cachedDjK, cachedDjMix, fc); src/core/ParamText.h (djCutoffHz)` |
+| 26 | Limiter gain reduction and ceiling | `src/core/MasterLimiter.h, process (soft knee, softCeil); src/PluginProcessor.cpp (setThreshold, setCeiling)` |
+| 27 | Short-term loudness readout | `src/core/OutputAnalyzer.h, closeSubBlock (P_j: sum of the K-weighted L^2 + R^2 of sub-block j)` |
+| 28 | Preset loudness trim | `src/core/FactoryPresets.h, applyLoudnessTrim` |
+| 29 | Host text conversions | `src/core/ParamText.h (Gain, Drive, djCutoffHz)` |

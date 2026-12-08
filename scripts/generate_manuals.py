@@ -1,44 +1,512 @@
 #!/usr/bin/env python3
-"""Procedural Manual Generator for OldSchoolBox MKII.
+"""Procedural manual generator for OldSchoolBox MKII.
 
-Single source of truth: extracts version, plugin codes, all APVTS parameters
-(ranges, steps, defaults), bus layout, MIDI note & 10 CC controller presets,
-BeatLFO rates/waves/targets, 8x2 Channel Insert FX, ChaosSampleBus banks/loops,
-Chaosillator modes/targets, Acid Scales, 12 Factory Presets, and all 18 hardware
-themes directly from C++.
+Single source of truth: the C++ sources. This script reads them and writes
 
-Generates:
   - docs/manual/OldSchoolBox-Manual-EN.md
   - docs/manual/OldSchoolBox-Manual-IT.md
-  - Optional hardware-grade PDFs (via pandoc + typst template) into --out-dir
-    so PDFs stay out of Git history and ship as GitHub Release assets.
+  - docs/manual/diagrams/*.svg   (deterministic, written by scripts/manual_diagrams.py)
+  - optionally PDFs (pandoc + Typst template) into --out-dir, so PDFs stay out of Git
+    history and ship as GitHub Release assets.
+
+Rules that keep the manual honest:
+
+  * Tables and lists are extracted from the code (parameters, ranges, host text,
+    presets, MIDI maps, banks, scales, themes, insert FX, ...).
+  * Every number that appears in a formula is either captured from the code with a
+    regular expression (the CONSTANTS table below) or guarded: `guard()` checks that the
+    exact C++ expression still exists in the cited file. If the DSP changes, generation
+    fails loudly with the name of the file and the expression, instead of silently
+    producing a manual that describes the old behaviour.
+  * Line numbers are never written into the manual, so editing a source file does not
+    break the CI gate (`python3 scripts/generate_manuals.py && git diff --exit-code docs/manual/`)
+    unless the documented behaviour really changed.
+
+Content lives in scripts/manual_content.py, diagrams in scripts/manual_diagrams.py.
 """
 
 from __future__ import annotations
 
 import argparse
-import datetime
+import math
 import pathlib
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import manual_content  # noqa: E402
+import manual_diagrams  # noqa: E402
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+MANUAL_DIR = ROOT / "docs" / "manual"
+DIAGRAM_DIR = MANUAL_DIR / "diagrams"
 
 
+class SourceDrift(RuntimeError):
+    """The C++ source no longer contains something the manual documents."""
+
+
+# ---------------------------------------------------------------------------
+# Source access
+# ---------------------------------------------------------------------------
+_SRC: dict[str, str] = {}
+
+
+def read_text(rel: str) -> str:
+    if rel not in _SRC:
+        _SRC[rel] = (ROOT / rel).read_text(encoding="utf-8")
+    return _SRC[rel]
+
+
+def _ws(s: str) -> str:
+    return re.sub(r"\s+", " ", s)
+
+
+def guard(rel: str, *snippets: str) -> None:
+    """Fail unless every C++ snippet is still present (whitespace-insensitive) in `rel`."""
+    text = _ws(read_text(rel))
+    for snip in snippets:
+        if _ws(snip) not in text:
+            raise SourceDrift(f"{rel}: expected code not found: {snip!r}")
+
+
+def guard_order(rel: str, tokens: list[str]) -> None:
+    """Fail unless the tokens appear in this order in `rel` (documents processing order)."""
+    text = read_text(rel)
+    pos = -1
+    for tok in tokens:
+        nxt = text.find(tok, pos + 1)
+        if nxt < 0:
+            raise SourceDrift(f"{rel}: token not found after previous stage: {tok!r}")
+        pos = nxt
+
+
+NUM = r"(-?\d+(?:\.\d+)?)"
+
+
+def grab(rel: str, pattern: str, groups: int = 1) -> tuple[float, ...]:
+    m = re.search(pattern, read_text(rel), re.S)
+    if not m:
+        raise SourceDrift(f"{rel}: pattern not found: {pattern!r}")
+    return tuple(float(m.group(i + 1)) for i in range(groups))
+
+
+# Every numeric constant used in a formula, with the file and expression it comes from.
+# (name, file, regex with NUM capture groups). One entry per quoted number.
+PP = "src/PluginProcessor.cpp"
+PT = "src/core/ParamText.h"
+CONSTANTS: list[tuple[str, str, str, int]] = [
+    # Channel strip (PluginProcessor.cpp, prepareToPlay and processBlock voice loop)
+    ("xo_hz", PP, r"\bcrossoverAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("xo_tight_hz", PP, r"tightCrossoverAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("smooth_s", PP, r"paramSmoothAlpha\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
+    ("ramp_s", PP, r"toggleRampStep\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
+    # Master chain (PluginProcessor.cpp)
+    ("master_dc_hz", PP, r"masterDcAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("lr4_hz", PP, r"const double w0 = Dsp::TWO_PI \* " + NUM + r" / sampleRate;", 1),
+    ("tight_hp_hz", PP, r"tightHpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("tight_wet", PP, r"const float wet = " + NUM + r"f \* smTight;", 1),
+    ("rev_wet_hp_hz", PP, r"fxWetHpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("rev_tight_scale", PP, r"tightMode \? \(reverbSize \* " + NUM + r"f\)", 1),
+    ("rev_damp_arg", PP, r"plateReverb\.setParams\(.*?, " + NUM + r"f\)", 1),
+    ("del_hp_hz", PP, r"delHpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("del_lp_hz", PP, r"delLpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("del_glide_s", PP, r"delaySmoothCoeff\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
+    ("del_throw_gate_s", PP, r"delayThrowAlpha\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
+    ("del_tight_fb", PP, r"tightMode \? \(delayFb \* " + NUM + r"f\)", 1),
+    ("del_throw_fb", PP, r"std::max\(baseDelayFb, " + NUM + r"f\)", 1),
+    ("del_throw_mix", PP, r"std::max\(delayMix, " + NUM + r"f\)", 1),
+    ("del_wet_gain", PP, r"smDelayMix \* fxDuckBuf\[i\] \* " + NUM + r"f", 1),
+    ("del_side", PP, r"wetSide = 0\.5f \* \(dL - dR\) \* " + NUM + r"f", 1),
+    ("del_max_s", PP, r"delay\.size = std::max\(2, static_cast<int>\(std::ceil\(sampleRate \* " + NUM, 1),
+    ("kill_hz", PP, r"killHpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("kill_fade_s", PP, r"killFadeAlpha\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
+    ("lim_thr", PP, r"masterLimiter\.setThreshold\(" + NUM + r"f\)", 1),
+    ("lim_ceil", PP, r"masterLimiter\.setCeiling\(" + NUM + r"f\)", 1),
+    ("lim_head_db", PP, r"masterLimiter\.setHeadroomDb\(" + NUM + r"f\)", 1),
+    ("bpm_min", PP, r"baseBpm\s*=\s*std::clamp\(currentBpm\.load\(std::memory_order_relaxed\), " + NUM + r"f, " + NUM + r"f\)", 2),
+    ("nudge_max", PP, r"std::clamp\(bpmNudgePercent\.load\(std::memory_order_relaxed\), " + NUM + r"f, " + NUM + r"f\)", 2),
+    ("wash_lp_top", PP, r"\(" + NUM + r"f \* std::pow\(" + NUM + r"f / " + NUM + r"f, amt\)\)", 3),
+    ("wash_hp", PP, r"\(" + NUM + r"f \* std::pow\(" + NUM + r"f, amt\)\)", 2),
+    ("wash_k", PP, r"cachedDjK\s*=\s*" + NUM + r"f - " + NUM + r"f \* amt", 2),
+    ("wash_mix", PP, r"cachedDjMix\s*=\s*std::min\(1\.0f, amt \* " + NUM + r"f\)", 1),
+    ("wash_bypass", PP, r"std::abs\(djTarget\) > " + NUM + r"f", 1),
+    # Host text (ParamText.h)
+    ("pt_wash_lp", PT, r"18000\.0 \* std::pow\(160\.0 / 18000\.0, a\)", 0),
+    ("pt_bypass", PT, r"kDjBypass\s*=\s*" + NUM + r"f", 1),
+    ("pt_silent", PT, r"kSilentGain\s*=\s*" + NUM + r"e-4f", 1),
+    ("pt_drive_off", PT, r"kDriveOff\s*=\s*" + NUM + r"f", 1),
+    # Master drive (MasterDrive.h)
+    ("md_gain", "src/core/MasterDrive.h", r"driveGain = 1\.0f \+ amount \* " + NUM + r"f", 1),
+    ("md_engage", "src/core/MasterDrive.h", r"engage = std::min\(1\.0f, amount \* " + NUM + r"f\)", 1),
+    ("md_wet", "src/core/MasterDrive.h", r"wet = \(" + NUM + r"f \+ amount \* " + NUM + r"f\) \* engage", 2),
+    ("md_bias", "src/core/MasterDrive.h", r"bias = amount \* " + NUM + r"f", 1),
+    ("md_even", "src/core/MasterDrive.h", r"x \* x \* amount \* " + NUM + r"f", 1),
+    ("md_bite", "src/core/MasterDrive.h", r"bite = fastTanh\(\(shaped - x\) \* \(" + NUM + r"f \+ amount \* " + NUM + r"f\)\)", 2),
+    ("md_mix", "src/core/MasterDrive.h", r"\* \(1\.0f - wet \* " + NUM + r"f\)\s*\+ shaped \* wet \* " + NUM + r"f\s*\+ bite \* amount \* " + NUM + r"f", 3),
+    ("md_comp", "src/core/MasterDrive.h", r"y \*= 1\.0f / \(1\.0f \+ amount \* " + NUM + r"f\)", 1),
+    ("md_dc_hz", "src/core/MasterDrive.h", r"dcAlpha = .*?TWO_PI \* " + NUM, 1),
+    # Glue compressor (GlueCompressor.h)
+    ("gc_sc_hz", "src/core/GlueCompressor.h", r"const double w0\s*=\s*6\.283185307179586 \* " + NUM + r" / sampleRate", 1),
+    ("gc_attack", "src/core/GlueCompressor.h", r"attackMs = " + NUM + r" - amount \* " + NUM, 2),
+    ("gc_release", "src/core/GlueCompressor.h", r"releaseMs = " + NUM + r" - amount \* " + NUM, 2),
+    ("gc_rms", "src/core/GlueCompressor.h", r"rmsMs = " + NUM + r" - amount \* " + NUM, 2),
+    ("gc_thr", "src/core/GlueCompressor.h", r"thresholdDb = " + NUM + r"f - amount \* " + NUM + r"f", 2),
+    ("gc_ratio", "src/core/GlueCompressor.h", r"const float ratio = " + NUM + r"f \+ amount \* " + NUM + r"f", 2),
+    ("gc_knee", "src/core/GlueCompressor.h", r"kneeDb\s*=\s*" + NUM + r"f \+ amount \* " + NUM + r"f", 2),
+    ("gc_makeup", "src/core/GlueCompressor.h", r"makeupDb\s*=\s*amount \* " + NUM + r"f", 1),
+    ("gc_makeup_ref", "src/core/GlueCompressor.h", r"makeupScale = std::clamp\(reductionDb / " + NUM + r"f", 1),
+    ("gc_det", "src/core/GlueCompressor.h", r"detector = rms \* " + NUM + r"f \+ rawPeak \* " + NUM + r"f", 2),
+    # Limiter (MasterLimiter.h)
+    ("lim_look_s", "src/core/MasterLimiter.h", r"effectiveLookahead = std::clamp\(static_cast<int>\(std::round\(" + NUM + r" \* sampleRate\)\)", 1),
+    ("tp_det", "src/core/TruePeak.h", r"using TruePeakDetector = TruePeakDetectorT<" + NUM + r", " + NUM + r">;", 2),
+    ("lim_fast_rel_s", "src/core/MasterLimiter.h", r"fastRelCoef\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
+    ("lim_slow_atk_s", "src/core/MasterLimiter.h", r"slowAtkCoef\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
+    ("lim_slow_rel_s", "src/core/MasterLimiter.h", r"slowRelCoef\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
+    ("lim_knee", "src/core/MasterLimiter.h", r"constexpr float kKneeDb\s*=\s*" + NUM + r"f", 1),
+    ("lim_soft", "src/core/MasterLimiter.h", r"ax <= ceiling \* " + NUM + r"f", 1),
+    # Isolator (BandIsolator.h)
+    ("iso_lo_hz", "src/core/BandIsolator.h", r"calcButterworthLP\(" + NUM + r",\s*lp1\)", 1),
+    ("iso_hi_hz", "src/core/BandIsolator.h", r"calcButterworthLP\(" + NUM + r",\s*lp2\)", 1),
+    ("iso_ramp_s", "src/core/BandIsolator.h", r"rampStep\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
+    # SpiralFx (SpiralFx.h)
+    ("sp_hp_hz", "src/core/SpiralFx.h", r"hpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("sp_lp_hz", "src/core/SpiralFx.h", r"lpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("sp_fl_min", "src/core/SpiralFx.h", r"flDelL = \(" + NUM + r"f \+ lfoL \* " + NUM + r"f\)", 2),
+    ("sp_fl_cycle", "src/core/SpiralFx.h", r"flPhaseL = static_cast<float>\(std::fmod\(curPpq \* " + NUM, 1),
+    ("sp_delay_beats", "src/core/SpiralFx.h", r"beatSec \* " + NUM + r" \* sampleRate\)", 1),
+    ("sp_fb", "src/core/SpiralFx.h", r"fbAmt = isLatch \? " + NUM + r"f : " + NUM + r"f", 2),
+    ("sp_gate", "src/core/SpiralFx.h", r"\(gatePhase < " + NUM + r"f\) \? 1\.0f : " + NUM + r"f", 2),
+    ("sp_drive_gain", "src/core/SpiralFx.h", r"driveGain = 1\.0f \+ drv \* " + NUM + r"f", 1),
+    ("sp_drive_comp", "src/core/SpiralFx.h", r"driveComp = 1\.0f / \(1\.0f \+ drv \* " + NUM + r"f\)", 1),
+    ("sp_throw_beats", "src/core/SpiralFx.h", r"beatSec \* " + NUM + r" \* sampleRate\)\); // 2-beat", 1),
+    ("sp_ret", "src/core/SpiralFx.h", r"\(fL \* " + NUM + r"f \+ dL \* " + NUM + r"f\) \* gateEnv", 2),
+    # Plate reverb (PlateReverb.h)
+    ("rev_in_hp_hz", "src/core/PlateReverb.h", r"inHpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("rev_bw_hz", "src/core/PlateReverb.h", r"inBwAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("rev_decay", "src/core/PlateReverb.h", r"decay\s*=\s*" + NUM + r"f \+ lastSize \* " + NUM + r"f", 2),
+    ("rev_damp", "src/core/PlateReverb.h", r"dampHz = " + NUM + r"f \* std::pow\(" + NUM + r"f / " + NUM + r"f, lastDamp\)", 3),
+    # Sidechain and FX ducking (VoiceBank)
+    ("sc_attack_s", "src/core/VoiceBank.h", r"attackCoeff = 1\.0f - .*?\(" + NUM + r" \* sr\)", 1),
+    ("sc_cap", "src/core/VoiceBank.h", r"std::clamp\(amount, 0\.0f, " + NUM + r"f\)", 1),
+    ("duck_shelf_hz", "src/core/VoiceBank.h", r"kDuckShelfHz = " + NUM + r";", 1),
+    ("fxduck_amt", "src/core/VoiceBank.cpp", r"fxDuck\.trigger\(" + NUM + r"f \* vel\)", 1),
+    ("fxduck_rel", "src/core/VoiceBank.cpp", r"fxDuck\.prepare\(sr, " + NUM + r"f\)", 1),
+    ("tight_decay", "src/core/VoiceBank.cpp", r"\? " + NUM + r"f : 1\.0f;", 1),
+    ("bass1_sub", "src/core/VoiceBank.cpp", r"bass\[0\]\.setSubMix\(" + NUM + r"f\)", 1),
+    ("bass2_wave", "src/core/VoiceBank.cpp", r"bass\[1\]\.setWaveMix\(" + NUM + r"f\)", 1),
+    ("bass2_hp", "src/core/VoiceBank.cpp", r"bass\[1\]\.setOutputHighPassHz\(" + NUM + r"f\)", 1),
+    # Kick (KickVoice.h)
+    ("k_split_hz", "src/voices/KickVoice.h", r"splitLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("k_click_hz", "src/voices/KickVoice.h", r"clickHpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("k_out_hz", "src/voices/KickVoice.h", r"outLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("k_dc_hz", "src/voices/KickVoice.h", r"dcBlockerAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("k_sub_floor", "src/voices/KickVoice.h", r"subFreq = std::max\(" + NUM, 1),
+    ("k_sigh", "src/voices/KickVoice.h", r"\* \(1\.0 \+ " + NUM + r" \* static_cast<double>\(bodyEnv\)\)", 1),
+    ("k_pitch_fast", "src/voices/KickVoice.h", r"fastPitchMs = " + NUM + r" \+ \(1\.0 - params\.pitchEnv\) \* " + NUM, 2),
+    ("k_pitch_slow", "src/voices/KickVoice.h", r"pitchSlowCoeff = .*?\(" + NUM + r" \+ params\.decay \* " + NUM + r"\) \* sampleRate", 2),
+    ("k_body_tau", "src/voices/KickVoice.h", r"bodyDecayCoeff = .*?\(params\.decay \* " + NUM + r" \* sampleRate", 1),
+    ("k_sub_tau", "src/voices/KickVoice.h", r"subDecayCoeff\s*=.*?\(params\.decay \* " + NUM + r" \* sampleRate", 1),
+    ("k_len", "src/voices/KickVoice.h", r"sampleRate \* \(params\.decay \* " + NUM + r" \+ extraRumbleSec\)", 1),
+    ("k_rumble_extra", "src/voices/KickVoice.h", r"\(0\.45 \+ params\.rumble \* " + NUM + r"\)", 1),
+    ("k_valve_a", "src/voices/KickVoice.h", r"valveAIn \* \(1\.0f \+ params\.drive \* " + NUM + r"f\)", 1),
+    ("k_valve_b", "src/voices/KickVoice.h", r"vBIn = valveA \* \(1\.0f \+ params\.drive \* " + NUM + r"f\)", 1),
+    ("k_clean", "src/voices/KickVoice.h", r"loClean = fastTanh\(lo \* \(1\.0f \+ params\.drive \* " + NUM + r"f\)\)", 1),
+    ("k_velbody", "src/voices/KickVoice.h", r"velBody = " + NUM + r"f \+ " + NUM + r"f \* vel;", 2),
+    ("k_mix", "src/voices/KickVoice.h", r"\(body \* " + NUM + r"f \+ subOsc \* " + NUM + r"f\) \* velBody \+ click \* " + NUM + r"f \+ beater \* " + NUM + r"f", 4),
+    ("k_extra_pitch", "src/voices/KickVoice.h", r"extraPitch = params\.tune \* params\.pitchEnv \* \(" + NUM + r"f \+ params\.pitchEnv \* " + NUM + r"f\)", 2),
+    ("k_sweep", "src/voices/KickVoice.h", r"pitchSweep = pitchEnvState \* " + NUM + r"f \+ pitchEnvSlow \* " + NUM + r"f", 2),
+    ("k_rumble_taps", "src/voices/KickVoice.h", r"kRumbleMs\[NUM_RUMBLE_TAPS\] = \{ ([\d., ]+) \}", 0),
+    ("k_rumble_lp", "src/voices/KickVoice.h", r"rumbleLpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("k_rumble_hp", "src/voices/KickVoice.h", r"rumbleHpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("k_rumble_swell", "src/voices/KickVoice.h", r"rumbleDuckRel\s*=.*?\(" + NUM + r" \* sampleRate", 1),
+    ("k_ceiling", "src/voices/KickVoice.h", r"fastTanh\(out \* \(" + NUM + r"f \+ params\.drive \* " + NUM + r"f\)\) \* \(" + NUM + r"f - params\.drive \* " + NUM + r"f\)", 4),
+    ("declick_s", "src/voices/KickVoice.h", r"declickCoeff = .*?\(" + NUM + r" \* sampleRate", 1),
+    # Snare, hats, tom, perc
+    ("sn_noise_hp", "src/voices/SnareVoice.h", r"voicedOnePoleHp\(" + NUM + r", sr\)", 1),
+    ("sn_noise_lp", "src/voices/SnareVoice.h", r"noiseLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("sn_out_lp", "src/voices/SnareVoice.h", r"outLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("sn_sweep_s", "src/voices/SnareVoice.h", r"pitchSweepCoeff = .*?\(" + NUM + r" \* sr\)", 1),
+    ("sn_sweep_depth", "src/voices/SnareVoice.h", r"sweepFreq = params\.tune \* \(1\.0f \+ pitchSweepEnv \* " + NUM + r"f\)", 1),
+    ("sn_partials", "src/voices/SnareVoice.h", r"sweepFreq \* " + NUM + r"f\) / sampleRate;\s*phase3 \+= Dsp::TWO_PI \* static_cast<double>\(sweepFreq \* " + NUM + r"f\)", 2),
+    ("sn_snap_s", "src/voices/SnareVoice.h", r"snapEnvCoeff\s*=.*?\(" + NUM + r" \* sr\)", 1),
+    ("sn_len", "src/voices/SnareVoice.h", r"durationSamples\s*=\s*static_cast<int>\(sampleRate \* params\.decay \* " + NUM, 1),
+    ("sn_body_exp", "src/voices/SnareVoice.h", r"bodyEnvCoeff\s*=\s*static_cast<float>\(std::exp\(-" + NUM + r" / durationSamples", 1),
+    ("sn_noise_exp", "src/voices/SnareVoice.h", r"noiseEnvCoeff = static_cast<float>\(std::exp\(-" + NUM + r" / durationSamples", 1),
+    ("ha_base", "src/voices/HatsVoice.h", r"baseHz = " + NUM + r" \+ params\.tone \* " + NUM, 2),
+    ("ha_ratios", "src/voices/HatsVoice.h", r"ratios\[6\] = \{ ([\d., ]+) \}", 0),
+    ("ha_len", "src/voices/HatsVoice.h", r"durationSamples\s*=\s*static_cast<int>\(sampleRate \* params\.decay \* " + NUM, 1),
+    ("ha_env", "src/voices/HatsVoice.h", r"envCoeff\s*=\s*static_cast<float>\(std::exp\(-" + NUM + r" / \(params\.decay", 1),
+    ("ha_ring", "src/voices/HatsVoice.h", r"ringCoeff\s*=\s*static_cast<float>\(std::exp\(-" + NUM + r" / \(params\.decay", 1),
+    ("ha_noise_hp", "src/voices/HatsVoice.h", r"noiseHpV = voicedOnePoleHp\(" + NUM + r", sr\)", 1),
+    ("ha_noise_lp", "src/voices/HatsVoice.h", r"noiseLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("ha_hp_fixed", "src/voices/HatsVoice.h", r"const auto hpV = voicedOnePoleHp\(" + NUM + r", sr\)", 1),
+    ("ha_hp_tone", "src/voices/HatsVoice.h", r"voicedOnePoleHp\(" + NUM + r" \+ params\.tone \* " + NUM + r", sampleRate\)", 2),
+    ("tom_fast_s", "src/voices/TomVoice.h", r"pitchFastCoeff = .*?\(" + NUM + r" \* sr\)", 1),
+    ("tom_slow_s", "src/voices/TomVoice.h", r"pitchSlowCoeff = .*?\(" + NUM + r" \* sr\)", 1),
+    ("tom_lp_hz", "src/voices/TomVoice.h", r"bodyLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("tom_click_hz", "src/voices/TomVoice.h", r"clickHpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("tom_len", "src/voices/TomVoice.h", r"durationSamples\s*=\s*static_cast<int>\(sampleRate \* params\.decay \* " + NUM, 1),
+    ("tom_tau", "src/voices/TomVoice.h", r"bodyEnvCoeff = .*?\(params\.decay \* " + NUM + r" \* sampleRate", 1),
+    ("tom_extra", "src/voices/TomVoice.h", r"extraHz = params\.tune \* params\.pitchEnv \* " + NUM, 1),
+    ("tom_over", "src/voices/TomVoice.h", r"phaseMem \+= .*?\(freq \* " + NUM + r"\)", 1),
+    ("p1_bp_hp", "src/voices/Perc1Voice.h", r"bpHpAlpha2x = .*?TWO_PI \* " + NUM, 1),
+    ("p1_bp_lp", "src/voices/Perc1Voice.h", r"bpLpAlpha2x = .*?TWO_PI \* " + NUM, 1),
+    ("p1_out_lp", "src/voices/Perc1Voice.h", r"outLpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("p1_sweep_s", "src/voices/Perc1Voice.h", r"pitchSweepCoeff = .*?\(" + NUM + r" \* sr\)", 1),
+    ("p1_sweep_depth", "src/voices/Perc1Voice.h", r"sweepMul = 1\.0f \+ pitchSweepEnv \* " + NUM + r"f", 1),
+    ("p1_ratio", "src/voices/Perc1Voice.h", r"ratio = 1\.0 \+ static_cast<double>\(params\.detune\) \* " + NUM, 1),
+    ("p1_drive", "src/voices/Perc1Voice.h", r"driveScale = 1\.0f \+ params\.drive \* " + NUM + r"f", 1),
+    ("p1_len", "src/voices/Perc1Voice.h", r"durationSamples\s*=\s*static_cast<int>\(sampleRate \* safeDecay \* " + NUM + r"\)", 1),
+    ("p1_env", "src/voices/Perc1Voice.h", r"envCoeff = static_cast<float>\(std::exp\(-" + NUM + r" / \(safeDecay", 1),
+    ("p2_fast_s", "src/voices/Perc2Voice.h", r"pitchFastCoeff = .*?\(" + NUM + r" \* sr\)", 1),
+    ("p2_slow_s", "src/voices/Perc2Voice.h", r"pitchSlowCoeff = .*?\(" + NUM + r" \* sr\)", 1),
+    ("p2_noise_hp", "src/voices/Perc2Voice.h", r"noiseHpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("p2_noise_lp", "src/voices/Perc2Voice.h", r"noiseLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("p2_body_lp", "src/voices/Perc2Voice.h", r"bodyLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("p2_out_lp", "src/voices/Perc2Voice.h", r"outLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("p2_pitch", "src/voices/Perc2Voice.h", r"params\.tune \* \(1\.0f \+ params\.pitch \* " + NUM + r"f \* sweep\)", 1),
+    ("p2_pair", "src/voices/Perc2Voice.h", r"phase2 \+= .*?\(freq \* " + NUM + r"\)", 1),
+    ("p2_len", "src/voices/Perc2Voice.h", r"durationSamples\s*=\s*static_cast<int>\(sampleRate \* params\.decay \* " + NUM, 1),
+    ("p2_env", "src/voices/Perc2Voice.h", r"envCoeff = static_cast<float>\(std::exp\(-" + NUM + r" / \(std::max", 1),
+    ("p2_noise_env", "src/voices/Perc2Voice.h", r"noiseEnvCoeff = static_cast<float>\(std::exp\(-" + NUM + r" / \(std::max", 1),
+    # 303 (BassVoice.h)
+    ("b_glide_up", "src/voices/BassVoice.h", r"glideAlphaUp\s*=.*?\(" + NUM + r" \* sr\)", 1),
+    ("b_glide_down", "src/voices/BassVoice.h", r"glideAlphaDown\s*=.*?\(" + NUM + r" \* sr\)", 1),
+    ("b_fb_hp", "src/voices/BassVoice.h", r"fbHpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("b_sqr_hp", "src/voices/BassVoice.h", r"sqrHpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("b_sub_lp", "src/voices/BassVoice.h", r"subCompLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("b_dc_hz", "src/voices/BassVoice.h", r"dcBlockerAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("b_accsweep", "src/voices/BassVoice.h", r"return " + NUM + r" \* \(1\.0 \+ " + NUM + r" \* std::clamp\(static_cast<double>\(params\.reso\)", 2),
+    ("b_release_s", "src/voices/BassVoice.h", r"releaseCoeff = .*?\(" + NUM + r" \* sr\)", 1),
+    ("b_env_oct", "src/voices/BassVoice.h", r"envOct\s*=\s*params\.envMod \* filterEnv \* " + NUM, 1),
+    ("b_acc_oct", "src/voices/BassVoice.h", r"accentOct = accResAmt \* " + NUM + r"f \* filterEnv", 1),
+    ("b_mod_clamp", "src/voices/BassVoice.h", r"modCutoff = std::clamp\(modCutoff, " + NUM + r"f, " + NUM + r"f\)", 2),
+    ("b_reso_pow", "src/voices/BassVoice.h", r"1\.0f - std::pow\(1\.0f - clampedReso, " + NUM + r"f\)", 1),
+    ("b_k", "src/voices/BassVoice.h", r"const float k\s*=\s*resonance \* " + NUM + r"f \+ accentRes \* " + NUM + r"f", 2),
+    ("b_sqr_shape", "src/voices/BassVoice.h", r"rawSqr = shapeSquareAdaa\(\(static_cast<double>\(saw\) \+ " + NUM + r"\) \* " + NUM + r", sqrU1", 2),
+    ("b_accent_depth", "src/voices/BassVoice.h", r"accentDepth = " + NUM + r"f \+ std::clamp\(params\.accent, 0\.0f, 1\.0f\) \* " + NUM + r"f", 2),
+    ("b_accent_decay", "src/voices/BassVoice.h", r"\(1\.0 - accentDrive \* " + NUM + r"\)", 1),
+    ("b_amp_tau", "src/voices/BassVoice.h", r"std::max\(" + NUM + r", static_cast<double>\(params\.decay\) \* " + NUM + r"\)", 2),
+    ("b_fir_fc", "src/voices/AntiAlias.h", r"const double fc = " + NUM + r";", 1),
+    ("b_fir_taps", "src/voices/AntiAlias.h", r"static constexpr int TAPS = " + NUM + r";", 1),
+    ("b_os_lo", "src/voices/BassVoice.h", r"osFactor = sr < " + NUM + r" \? 4 : \(sr < " + NUM + r" \? 2 : 1\)", 2),
+    # Sequencer and transport
+    ("swing_base", "src/core/TransportSync.h", r"swingFactor = " + NUM + r" \+ static_cast<double>\(swing\) \* " + NUM, 2),
+    ("accent_vel", "src/core/TransportSync.h", r"vel = std::min\(1\.0f, vel \+ " + NUM + r"f\)", 1),
+    ("bass_root", "src/core/TransportSync.h", r"int note = " + NUM + r" \+ seq\.getBassNoteOffset", 1),
+    ("humanize", "src/core/TransportSync.h", r"audioRng % " + NUM + r"u\) - " + NUM + r";", 2),
+    ("euc_hits", "src/core/ChaosSampleBus.h", r"const int hits = " + NUM + r" \+ static_cast<int>\(rng % " + NUM + r"u\)", 2),
+    ("euc_every", "src/core/ChaosSampleBus.h", r"\(currentBar % " + NUM + r" == 0\)\)\s*\{\s*rng = nextRng", 1),
+    ("gate_closed", "src/core/ChaosSampleBus.h", r"\(1\.0f - gateAmt \* " + NUM + r"f\)", 1),
+    ("chaos_prob", "src/core/ChaosSampleBus.h", r"float prob = density \* " + NUM + r"f", 1),
+    ("chaos_turn", "src/core/ChaosSampleBus.h", r"barIn4 == 3\)\s+prob \*= " + NUM + r"f", 1),
+    ("chaos_phrase", "src/core/ChaosSampleBus.h", r"barIn16 >= (\d+)\) prob \*= " + NUM + r"f", 2),
+    ("chaos_off", "src/core/ChaosSampleBus.h", r"\(stepInBar & 3\) == 2\) prob \*= " + NUM + r"f", 1),
+    ("chaos_cap", "src/core/ChaosSampleBus.h", r"r < std::min\(" + NUM + r"f, prob\)", 1),
+    ("smp_grit_rate", "src/core/ChaosSampleBus.h", r"std::pow\(" + NUM + r"f, std::clamp\(grit, 0\.0f, 1\.0f\)\)", 1),
+    ("smp_grit_mix", "src/core/ChaosSampleBus.h", r"s = s \* \(1\.0f - grit \* " + NUM + r"f\)", 1),
+    ("smp_hp_hz", "src/core/ChaosSampleBus.h", r"hpAlpha\s*=\s*static_cast<float>\(std::exp\(-Dsp::TWO_PI \* " + NUM, 1),
+    ("smp_bp", "src/core/ChaosSampleBus.h", r"bpFreq = " + NUM + r"f \+ grit \* " + NUM + r"f", 2),
+    ("smp_drv", "src/core/ChaosSampleBus.h", r"const float drv = 1\.0f \+ grit \* " + NUM + r"f", 1),
+    ("smp_lp_hz", "src/core/ChaosSampleBus.h", r"outLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("smp_duck", "src/core/ChaosSampleBus.h", r"duck = " + NUM + r"f \+ " + NUM + r"f \* kickDuckGain", 2),
+    ("smp_gain", "src/core/ChaosSampleBus.h", r"gateEnv \* duck \* vol \* " + NUM + r"f", 1),
+    ("smp_fade_s", "src/core/ChaosSampleBus.h", r"attackInc = .*?\(" + NUM + r" \* sampleRate", 1),
+    ("smp_ptch", "src/core/ChaosSampleBus.h", r"deckPitchNorm, 0\.0f, 1\.0f\) - " + NUM + r"f\) \* " + NUM + r" / 12\.0", 2),
+    ("smp_max_s", "src/core/ChaosSampleBus.h", r"maxSrcSamples = static_cast<int64_t>\(reader->sampleRate \* " + NUM, 1),
+    # Chaosillator
+    ("xy_lp", "src/core/Chaosillator.h", r"lpFc = std::clamp\(" + NUM + r"f \* std::pow\(" + NUM + r"f, lpNorm\)", 2),
+    ("xy_hp", "src/core/Chaosillator.h", r"hpFc = std::clamp\(" + NUM + r"f \* std::pow\(" + NUM + r"f, hpNorm\)", 2),
+    ("xy_q", "src/core/Chaosillator.h", r"const float k = std::max\(" + NUM + r"f, " + NUM + r"f - y \* " + NUM + r"f\)", 3),
+    ("xy_dead", "src/core/Chaosillator.h", r"lpMix = std::clamp\(\(" + NUM + r"f - smX\) / " + NUM + r"f", 2),
+    ("xy_dub_time", "src/core/Chaosillator.h", r"const float mul = " + NUM + r"f \* std::pow\(" + NUM + r"f, smX\)", 2),
+    ("xy_dub_fb", "src/core/Chaosillator.h", r"const float fb = " + NUM + r"f \+ smY \* " + NUM + r"f", 2),
+    ("xy_dub_ret", "src/core/Chaosillator.h", r"const float wetReturn = " + NUM + r"f", 1),
+    ("xy_dub_hp", "src/core/Chaosillator.h", r"dubHpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("xy_dub_lp", "src/core/Chaosillator.h", r"dubLpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("xy_dub_glide", "src/core/Chaosillator.h", r"delSmoothAlpha = .*?\(" + NUM + r" \* sampleRate", 1),
+    ("xy_crush_rate", "src/core/Chaosillator.h", r"srStep = std::min\(1\.0f, std::pow\(" + NUM + r"f, smX\)", 1),
+    ("xy_crush_bits", "src/core/Chaosillator.h", r"const float bits\s*=\s*" + NUM + r"f - smX \* " + NUM + r"f", 2),
+    ("xy_crush_lp", "src/core/Chaosillator.h", r"fc = std::clamp\(" + NUM + r"f \* std::pow\(" + NUM + r"f, y\)", 2),
+    ("xy_gate_open", "src/core/Chaosillator.h", r"targetG = \(ph < " + NUM + r"f\) \? 1\.0f : " + NUM + r"f", 2),
+    ("xy_gate_edge", "src/core/Chaosillator.h", r"gateAlpha\s*=.*?\(" + NUM + r" \* sampleRate", 1),
+    ("xy_gate_drv", "src/core/Chaosillator.h", r"const float drv\s*=\s*1\.0f \+ smY \* " + NUM + r"f", 1),
+    ("xy_ramp_s", "src/core/Chaosillator.h", r"rampStep\s*=\s*static_cast<float>\(1\.0 / \(" + NUM + r" \* sampleRate", 1),
+    ("xy_smooth_s", "src/core/Chaosillator.h", r"smAlpha\s*=\s*1\.0f - .*?\(" + NUM + r" \* sampleRate", 1),
+    # LFO and AUTO
+    ("lfo_depth_max", "src/core/BeatLfo.h", r"std::clamp\(c\.depth\.load\(std::memory_order_relaxed\), 0\.0f, " + NUM + r"f\)", 1),
+    ("lfo_depth_def", "src/core/BeatLfo.h", r"std::atomic<float> depth\s*\{ " + NUM + r"f \}", 1),
+    ("auto_energy", "src/core/AutoMode.h", r"energyFactor = 1\.0f - sustainedEnergy \* " + NUM + r"f", 1),
+    ("auto_kick_pull", "src/core/AutoMode.h", r"ch == 0 && \(s % 4\) == 0\).*?frac\(rng\) < " + NUM + r"f", 1),
+    ("auto_snare_pull", "src/core/AutoMode.h", r"ch == 1 && \(s % 8\) == 4\).*?frac\(rng\) < " + NUM + r"f", 1),
+    ("auto_vel_walk", "src/core/AutoMode.h", r"\(int\)\(rng % " + NUM + r"u\) - " + NUM + r";", 2),
+    ("auto_vel_floor", "src/core/AutoMode.h", r"if \(nv < " + NUM + r"\)", 1),
+    # Meters
+    ("lufs_sub_s", "src/core/OutputAnalyzer.h", r"subLen = std::max\(1, static_cast<int>\(std::lround\(" + NUM + r" \* fs\)\)\)", 1),
+    ("lufs_blocks", "src/core/OutputAnalyzer.h", r"static constexpr int kSubBlocks = " + NUM + r";", 1),
+    ("lufs_off", "src/core/OutputAnalyzer.h", r"std::clamp\(" + NUM + r" \+ 10\.0 \* std::log10\(meanPow\), " + NUM + r", " + NUM + r"\)", 3),
+    # Presets
+    ("lufs_target", "src/core/FactoryPresets.h", r"kLoudnessTargetLufs = " + NUM, 1),
+    ("trim_floor", "src/core/FactoryPresets.h", r"std::abs\(trimDb\) < " + NUM + r"f", 1),
+]
+
+
+def load_constants() -> dict[str, tuple[float, ...] | str]:
+    out: dict[str, tuple[float, ...] | str] = {}
+    for name, rel, pat, groups in CONSTANTS:
+        if groups == 0:
+            m = re.search(pat, read_text(rel), re.S)
+            if not m:
+                raise SourceDrift(f"{rel}: constant {name!r} not found: {pat!r}")
+            out[name] = m.group(1) if m.groups() else ""
+        else:
+            out[name] = grab(rel, pat, groups)
+    return out
+
+
+# Structural claims: the manual describes these exact expressions, so they must still exist.
+def run_guards() -> None:
+    guard(PP,
+          "cR = fastSin(pSm * Dsp::HALF_PI_F);",
+          "cL = fastSin((1.0f - pSm) * Dsp::HALF_PI_F);",
+          "cachedRevWetBase = std::sqrt(clamped);",
+          "cachedRevDry = std::sqrt(1.0f - clamped);",
+          "const float wetGain = cachedRevWetBase * fxDuckBuf[i];",
+          "const float loMono = (cs.lpL + cs.lpR) * 0.5f;",
+          "tmpL[i] = loMono + hiL;",
+          "const float s = tmpL[i] * vSm * gSm;",
+          "dl.bufL[static_cast<size_t>(dl.writePos)] = fastTanh(delLpL * 0.42f) * 2.38f;",
+          "const float sideOut = side + smMonoSub * (sideLr4 - side);",
+          "mainL[offset + i] = mainL[offset + i] * (1.0f - mix) + wetL * mix;",
+          "mainL[offset + i] = xL * (1.0f - smKillSub) + killHp2L * smKillSub;",
+          "sL *= smMasterVol;",
+          "plateReverb.setParams(tightMode ? (reverbSize * 0.72f) : reverbSize, 0.30f);",
+          "delayTimeSec = beat * divMul[std::clamp(delaySyncDiv, 0, 6)];",
+          "const float beat = 60.0f / std::max(20.0f, currentBpm.load(std::memory_order_relaxed));",
+          "const float inSend = (delayMix > 0.001f) ? 1.0f : dl.throwSendEnv;",
+          "setLatencySamples(masterLimiter.getLatencySamples());")
+    guard("src/core/MasterDrive.h",
+          "const float pre = x + x * x * amount * 0.055f + bias;",
+          "const float shaped = adaaTanh(pre * driveGain, prevX, prevAd1) - fastTanh(bias * driveGain);")
+    guard("src/voices/Perc1Voice.h", "const float driveScale = 1.0f + params.drive * 5.0f;")
+    guard("src/voices/BassVoice.h",
+          "const float preDrive    = 1.0f + accentAmt * 1.1f + modReso * 0.25f;",
+          "const float baseCutoff = std::clamp(smoothCutoff, 24.0f, 18000.0f);",
+          "float modCutoff = baseCutoff * std::exp2(totalOct);",
+          "const float k    = resonance * 5.2f + accentRes * 1.6f;",
+          "if (retrigger) currentFreq = targetFreq;",
+          "if (retrigger) filterEnv = 1.0f;",
+          "accentResCoeff = accentSweepCoeff();")
+    guard("src/voices/KickVoice.h",
+          "float valveA = fastTanh(valveAIn * (1.0f + params.drive * 11.0f));",
+          "const float valveAIn = hi + hi * hi * (0.12f * params.drive);",
+          "const float pitchSweep = pitchEnvState * 0.7f + pitchEnvSlow * 0.3f;",
+          "const double freq = static_cast<double>(std::clamp(params.tune + extraPitch * pitchSweep, 25.0f, 1300.0f)) * (1.0 + 0.08 * static_cast<double>(bodyEnv));",
+          "const double subFreq = std::max(34.0, freq * 0.5);")
+    guard("src/core/VoiceBank.h",
+          "targetEnv = std::clamp(amount, 0.0f, 0.98f);",
+          "return 1.0f - env;")
+    guard("src/core/VoiceBank.cpp",
+          "if (lowBand) s = duckShelf[sc].process(s, sidechain[sc].tick());",
+          "else if (isBass) s *= sidechain[sc].tick();")
+    guard("src/core/VoiceBank.h", "std::array<bool, 2> lowBandDuck { true, false };")
+    guard("src/core/DuckShelf.h",
+          "alpha = static_cast<float>(std::sin(w0) / 2.0 * std::sqrt(2.0));",
+          "const float A = std::sqrt(gain), sA = std::sqrt(A);",
+          "const float b0 = A * (ap - am * cosW + k) * inv;")
+    guard("src/core/GlueCompressor.h",
+          "reductionDb = (kneePos * kneePos / (2.0f * kneeDb)) * ratioFactor;",
+          "ratioFactor = 1.0f - 1.0f / ratio;",
+          "const float gain = std::pow(10.0f, (makeupDb * makeupScale - reductionDb) / 20.0f);")
+    guard("src/core/MasterLimiter.h",
+          "grDb = (x * x) / (2.0f * kKneeDb);",
+          "const float inL = L * headroomGain;",
+          "lookaheadSamples = effectiveLookahead + TruePeakDetector::kDelay;",
+          "const float peak = std::max(tpL.process(inL), tpR.process(inR));")
+    guard("src/core/TruePeak.h",
+          "static constexpr int kDelay = Half + 1;",
+          "static constexpr int kTaps = 2 * Half;",
+          "pk = std::max(pk, sb + (sa - sc) * (sa - sc) / (8.0 * curv));")
+    guard("src/core/OutputAnalyzer.h",
+          "subPow += static_cast<double>(kwL) * kwL + static_cast<double>(kwR) * kwR;",
+          "subTp = std::max(subTp, std::max(tpL.process(L), tpR.process(R)));",
+          "const double meanPow = sum / (static_cast<double>(kSubBlocks) * subLen);",
+          "float getPsrDb() const { return getTruePeakDb() - getShortTermLufs(); }")
+    guard("src/core/TransportSync.h",
+          "const double nominalPpq = static_cast<double>(pIdx) * ppqPerPair + (isOdd ? swingFactor * ppqPerPair : 0.0);",
+          "const double scheduledPpq = nominalPpq + (static_cast<double>(mt) / 100.0) * ppqPerStep;",
+          "constexpr double ppqPerPair = 0.5;",
+          "constexpr double ppqPerStep = 0.25;",
+          "const int localStep = static_cast<int>(((G % len) + len) % len);",
+          "fire = (audioRng % 100u) < prob;")
+    guard("src/core/Euclidean.h", "const int pos = (i * steps + hits / 2) / hits;")
+    guard("src/core/BeatLfo.h", "const float offset = evalWave(wIdx, phase) * d;")
+    guard("src/core/VoiceBank.cpp", "const float norm = std::clamp(p->convertTo0to1(raw(id)) + off, 0.0f, 1.0f);")
+    guard("src/core/ChaosSampleBus.h",
+          "s = fastTanh(s * drv) / (1.0f + grit * 0.55f);",
+          "const double rate = std::pow(2.0, semis / 12.0);",
+          "s = s * (1.0f - grit * 0.65f) + srHold * (grit * 0.65f);")
+    guard("src/core/FactoryPresets.h",
+          "float gain = std::pow(10.0f, trimDb / 20.0f);",
+          "const float masterGain = std::min(gain, masterMax / masterNow);",
+          "set(master, masterNow * gain);")
+    guard("src/core/ParamLayout.cpp", "return lo * std::pow(hi / lo, std::clamp(norm, 0.0f, 1.0f));")
+    guard(PT,
+          "return v < 0.0 ? 18000.0 * std::pow(160.0 / 18000.0, a) : 35.0 * std::pow(215.0, a);",
+          "if (id == MASTER_DRIVE) return { Kind::Drive, 7.5f };",
+          "if (id == PERC1_DRIVE)  return { Kind::Drive, 5.0f };",
+          "if (id == KICK_DRIVE)   return { Kind::Drive, 11.0f };")
+    guard("src/core/Chaosillator.h", "const float mul = 0.125f * std::pow(4.0f, smX);")
+    # processing order of the main bus (documented as the signal-flow diagram)
+    guard_order(PP, [
+        "channelFx.processSample(",
+        "chaosBus.process(cL, cR",
+        "chaosBusB.process(cL, cR",
+        "chaosillator.processBlock(xyBusL",
+        "masterDrive.process(",
+        "spiralFx.process(",
+        "// ── Master Delay",
+        "plateReverb.process(",
+        "masterDcOutL = (xL - masterDcPrevL)",
+        "glueComp.process(",
+        "const float sideLr4 = runBiquad(",
+        "tightHpL = tightHpAlpha",
+        "chaosillator.processBlock(mainL + offset",
+        "bandIsolator.processBlock(",
+        "cachedDjMix = std::min(",
+        "killHp1L = killHpAlpha",
+        "sL *= smMasterVol;",
+        "masterLimiter.process(sL, sR);",
+        "analyzer.process(sL, sR);",
+    ])
+    guard_order(PP, [
+        "voiceBank.renderBus(voice, tmpL, tmpR",
+        "const float s = tmpL[i] * vSm * gSm;",
+        "const float loMono",
+        "channelFx.processSample(",
+        "auto auxBuf = getBusBuffer(buffer, false, auxIdx);",
+        "dstL[i] += tmpL[i];",
+    ])
+
+
+# ---------------------------------------------------------------------------
+# Extractors for tables and lists
+# ---------------------------------------------------------------------------
 @dataclass
 class Param:
     id_str: str
     name: str
-    kind: str
-    range_str: str
-    default: str
+    kind: str          # Float | Log Hz | Int | Bool
+    lo: float
+    hi: float
+    step: float
+    default: float
     group: str
-
-
-def read_text(rel: str) -> str:
-    return (ROOT / rel).read_text(encoding="utf-8")
+    unit_kind: str     # ParamText kind for floats, "int" or "bool" otherwise
 
 
 def extract_cmake() -> dict[str, str]:
@@ -47,20 +515,20 @@ def extract_cmake() -> dict[str, str]:
     comp = re.search(r'COMPANY_NAME\s+"([^"]+)"', txt)
     mcode = re.search(r"PLUGIN_MANUFACTURER_CODE\s+(\w+)", txt)
     pcode = re.search(r"PLUGIN_CODE\s+(\w+)", txt)
+    if not (ver and mcode and pcode):
+        raise SourceDrift("CMakeLists.txt: version or plugin codes not found")
     return {
-        "version": ver.group(1) if ver else "0.0.0",
+        "version": ver.group(1),
         "company": comp.group(1) if comp else "Fabrizio Salmi",
-        "mfg_code": mcode.group(1) if mcode else "Fblb",
-        "plugin_code": pcode.group(1) if pcode else "Osb0",
+        "mfg_code": mcode.group(1),
+        "plugin_code": pcode.group(1),
     }
 
 
 def extract_param_ids() -> dict[str, str]:
     txt = read_text("src/core/ParamIds.h")
-    out: dict[str, str] = {}
-    for m in re.finditer(r'constexpr\s+const\s+char\*\s+(\w+)\s*=\s*"([^"]+)"', txt):
-        out[m.group(1)] = m.group(2)
-    return out
+    return {m.group(1): m.group(2)
+            for m in re.finditer(r'constexpr\s+const\s+char\*\s+(\w+)\s*=\s*"([^"]+)"', txt)}
 
 
 def extract_buses() -> tuple[list[str], dict[str, int]]:
@@ -75,57 +543,65 @@ def extract_buses() -> tuple[list[str], dict[str, int]]:
     return buses, midi
 
 
-def clean_num(s: str) -> str:
-    s = s.strip().rstrip("fF")
-    if s.endswith("."):
-        s += "0"
-    return s
+def extract_channel_titles() -> list[str]:
+    txt = read_text("src/ui/StepGrid.cpp")
+    m = re.search(r"kChannelTitles\[8\]\s*=\s*\{(.*?)\};", txt, re.S)
+    if not m:
+        raise SourceDrift("src/ui/StepGrid.cpp: kChannelTitles not found")
+    return re.findall(r'"([^"]+)"', m.group(1))
+
+
+def extract_param_text_kinds() -> dict[str, tuple[str, float, int]]:
+    """Parse ParamText::specFor into {param id: (kind, drive slope, hz decimals)}."""
+    ids = extract_param_ids()
+    txt = read_text(PT)
+    body = re.search(r"inline Spec specFor\(const juce::String& id\)\s*\{(.*?)\n    \}", txt, re.S)
+    if not body:
+        raise SourceDrift("ParamText.h: specFor not found")
+    res: dict[str, tuple[str, float, int]] = {}
+    rx = re.compile(r"if \((.*?)\)\s*return \{ Kind::(\w+)(?:, ([\d.]+)f)?(?:, (\d+))? \};", re.S)
+    for m in rx.finditer(body.group(1)):
+        cond, kind, slope, dec = m.group(1), m.group(2), m.group(3), m.group(4)
+        spec = (kind, float(slope) if slope else 0.0, int(dec) if dec else 0)
+        for sym in re.findall(r"id == ([A-Z][A-Z0-9_]+)", cond):
+            res[ids[sym]] = spec
+        for prefix in re.findall(r'id\.startsWith\("(\w+_)"\)', cond):
+            for ch in range(8):
+                res[f"{prefix}{ch}"] = spec
+    if not res:
+        raise SourceDrift("ParamText.h: no specFor rule recognised")
+    return res
 
 
 def extract_params(id_map: dict[str, str], buses: list[str]) -> list[Param]:
     txt = read_text("src/core/ParamLayout.cpp")
+    kinds = extract_param_text_kinds()
     params: list[Param] = []
 
-    # 8 channel volumes & pans
+    def kind_of(pid: str) -> str:
+        return kinds.get(pid, ("Percent", 0.0, 0))[0]
+
     for i, b in enumerate(buses):
-        params.append(Param(f"vol_{i}", f"{b} Volume", "Float", "0.0 .. 1.0", "0.8", "Mixer (Channels 1-8)"))
+        params.append(Param(f"vol_{i}", f"{b} Volume", "Float", 0.0, 1.0, 0.0, 0.8, "Mixer", kind_of(f"vol_{i}")))
     for i, b in enumerate(buses):
-        params.append(Param(f"pan_{i}", f"{b} Pan", "Float", "0.0 (L) .. 0.5 (C) .. 1.0 (R)", "0.5", "Mixer (Channels 1-8)"))
+        params.append(Param(f"pan_{i}", f"{b} Pan", "Float", 0.0, 1.0, 0.0, 0.5, "Mixer", kind_of(f"pan_{i}")))
 
     group_map = [
-        ("KICK_", "Voice 1: KICK"),
-        ("SNARE_", "Voice 2: SNARE"),
-        ("HATS_", "Voice 3: HATS"),
-        ("TOM_", "Voice 4: TOM"),
-        ("PERC1_", "Voice 5: PERC 1 (Metallic FM)"),
-        ("PERC2_", "Voice 6: PERC 2 (Noise/Tone)"),
-        ("BASS1_", "Voice 7: BASS (303 Offbeat)"),
-        ("BASS2_", "Voice 8: ACID (303 Acid)"),
-        ("SC_", "Sidechain (Kick -> Bass)"),
-        ("SWING", "Global & Timing"),
-        ("MIDI_OUT", "Global & Timing"),
-        ("AUTO_", "AUTO Mode (Heuristic Evolution)"),
-        ("CHAOS_B_", "Sampler B (Underground Sample Bus B)"),
-        ("CHAOS_", "Sampler A (Underground Sample Bus A)"),
-        ("MASTER_", "Master Chain & Sound System FX"),
-        ("DELAY_", "Master Chain & Sound System FX"),
-        ("REVERB_", "Master Chain & Sound System FX"),
-        ("COMP_", "Master Chain & Sound System FX"),
-        ("TIGHT", "Master Chain & Sound System FX"),
-        ("DUB_THROW", "Master Chain & Sound System FX"),
-        ("SPIRAL_", "Master Chain & Sound System FX"),
-        ("MONO_SUB", "Master Chain & Sound System FX"),
-        ("DJ_FILTER", "Master Chain & Sound System FX"),
-        ("ISO_KILL_", "Master Chain & Sound System FX"),
+        ("KICK_", "Kick"), ("SNARE_", "Snare"), ("HATS_", "Hats"), ("TOM_", "Tom"),
+        ("PERC1_", "Perc 1"), ("PERC2_", "Perc 2"), ("BASS1_", "Bass"), ("BASS2_", "Acid"),
+        ("SC_", "Sidechain"), ("SWING", "Global"), ("MIDI_OUT", "Global"),
+        ("AUTO_", "AUTO"), ("CHAOS_B_", "Sampler B"), ("CHAOS_", "Sampler A"),
+        ("MASTER_", "Master"), ("DELAY_", "Master"), ("REVERB_", "Master"), ("COMP_", "Master"),
+        ("TIGHT", "Master"), ("DUB_THROW", "Master"), ("SPIRAL_", "Master"), ("MONO_SUB", "Master"),
+        ("DJ_FILTER", "Master"), ("ISO_KILL_", "Master"),
     ]
 
     def classify(sym: str) -> str:
         for pref, g in group_map:
             if sym.startswith(pref):
                 return g
-        return "Other"
+        raise SourceDrift(f"ParamLayout.cpp: parameter {sym} has no manual group; extend group_map")
 
-    # Preserve declaration order in ParamLayout.cpp
     pattern = re.compile(
         r'addF\(ParamId::(\w+),\s*"([^"]+)",\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^)]+)\)'
         r'|AudioParameterFloat>\(\s*juce::ParameterID\{\s*ParamId::(\w+),\s*1\s*\},\s*"([^"]+)",\s*makeLogCutoffRange\(\),\s*([^,)]+)[,)]'
@@ -133,99 +609,129 @@ def extract_params(id_map: dict[str, str], buses: list[str]) -> list[Param]:
         r'|AudioParameterBool>\(\s*juce::ParameterID\{\s*ParamId::(\w+),\s*1\s*\},\s*"([^"]+)",\s*(true|false)\)',
         re.S,
     )
+    cut_lo, cut_hi = grab("src/core/ParamLayout.cpp", r"NormalisableRange<float>\(\s*(\d+)\.?f,\s*(\d+)\.?f,", 2)
+
+    def f(s: str) -> float:
+        return float(s.strip().rstrip("fF"))
 
     for m in pattern.finditer(txt):
         if m.group(1):
-            sym, name, lo, hi, step, df = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6)
-            params.append(Param(id_map.get(sym, sym), name, "Float",
-                                f"{clean_num(lo)} .. {clean_num(hi)} (step {clean_num(step)})",
-                                clean_num(df), classify(sym)))
+            sym, name = m.group(1), m.group(2)
+            pid = id_map[sym]
+            params.append(Param(pid, name, "Float", f(m.group(3)), f(m.group(4)), f(m.group(5)), f(m.group(6)),
+                                classify(sym), kind_of(pid)))
         elif m.group(7):
-            sym, name, df = m.group(7), m.group(8), m.group(9)
-            params.append(Param(id_map.get(sym, sym), name, "Log Hz",
-                                "20.0 .. 20000.0 Hz (log)", f"{clean_num(df)} Hz", classify(sym)))
+            sym, name = m.group(7), m.group(8)
+            pid = id_map[sym]
+            params.append(Param(pid, name, "Log Hz", cut_lo, cut_hi, 0.0, f(m.group(9)), classify(sym), kind_of(pid)))
         elif m.group(10):
-            sym, name, lo, hi, df = m.group(10), m.group(11), m.group(12), m.group(13), m.group(14)
-            params.append(Param(id_map.get(sym, sym), name, "Int",
-                                f"{lo.strip()} .. {hi.strip()}", df.strip(), classify(sym)))
+            sym, name = m.group(10), m.group(11)
+            pid = id_map[sym]
+            params.append(Param(pid, name, "Int", f(m.group(12)), f(m.group(13)), 1.0, f(m.group(14)),
+                                classify(sym), "int"))
         elif m.group(15):
-            sym, name, df = m.group(15), m.group(16), m.group(17)
-            params.append(Param(id_map.get(sym, sym), name, "Bool",
-                                "Off / On", "On" if df == "true" else "Off", classify(sym)))
-
+            sym, name = m.group(15), m.group(16)
+            pid = id_map[sym]
+            params.append(Param(pid, name, "Bool", 0.0, 1.0, 1.0, 1.0 if m.group(17) == "true" else 0.0,
+                                classify(sym), "bool"))
     return params
 
 
 def extract_midi_presets(id_map: dict[str, str]) -> dict[str, list[tuple[int, str]]]:
     txt = read_text("src/core/MidiControllerPresets.h")
+    names_block = re.search(r"kNames\[NUM_PRESETS\]\s*=\s*\{(.*?)\};", txt, re.S)
+    names = re.findall(r'"([^"]+)"', names_block.group(1)) if names_block else []
+    enum_block = re.search(r"enum class PresetId\s*\{(.*?)\};", txt, re.S)
+    keys = re.findall(r"(\w+)\s*=\s*\d+", enum_block.group(1)) if enum_block else []
+    if len(names) != len(keys) or not names:
+        raise SourceDrift("MidiControllerPresets.h: preset names and ids do not match")
     presets: dict[str, list[tuple[int, str]]] = {}
-    names = {
-        "Generic16": "Standard / Generic 16-Knob",
-        "LaunchControlXL": "Novation LaunchControl XL",
-        "AkaiMidiMix": "Akai MidiMix",
-        "CompactLive303": "Live 303 + Master (Compact 16)",
-        "KorgNanoKontrol2": "Korg nanoKONTROL2",
-        "AkaiApc40Mk2": "Akai APC40 MKII",
-        "BehringerBcr2000": "Behringer BCR2000 (32-Rot Tekno)",
-        "AllenHeathXoneK2": "Allen & Heath Xone:K2",
-        "ArturiaBeatStep": "Arturia BeatStep (16 Encoders)",
-        "FaderfoxEc4": "Faderfox EC4 / PC12",
-        "MidiCamDj": "MidiCam DJ (Webcam Air Controller)",
-    }
-    for key, label in names.items():
+    for key, label in zip(keys, names):
         m = re.search(rf"case\s+PresetId::{key}:(.*?)break;", txt, re.S)
         if not m:
-            continue
+            raise SourceDrift(f"MidiControllerPresets.h: case for {key} not found")
         entries: list[tuple[int, str]] = []
         for em in re.finditer(r'\{\s*(\d+),\s*(?:ParamId::(\w+)|"([^"]+)")\s*\}', m.group(1)):
-            cc = int(em.group(1))
             pid = id_map.get(em.group(2), em.group(2)) if em.group(2) else em.group(3)
-            entries.append((cc, pid))
-        presets[label] = entries
+            entries.append((int(em.group(1)), pid))
+        presets[label] = sorted(entries)
     return presets
 
 
 def extract_lfo() -> dict[str, object]:
     txt = read_text("src/core/BeatLfo.h")
-    rates = re.findall(r'"([^"]+)"', re.search(r"rateName.*?\{([^}]+)\}", txt, re.S).group(1))
-    waves = re.findall(r'"([^"]+)"', re.search(r"waveName.*?\{([^}]+)\}", txt, re.S).group(1))
+    rates = re.findall(r'"([^"]+)"', re.search(r"kNames\[NUM_RATES\]\s*=\s*\{([^}]+)\}", txt).group(1))
+    waves = re.findall(r'"([^"]+)"', re.search(r"kNames\[NUM_WAVES\]\s*=\s*\{([^}]+)\}", txt).group(1))
+    beats = re.findall(r"[\d.]+", re.search(r"kRateBeats\[NUM_RATES\]\s*=\s*\{([^}]+)\}", txt).group(1))
     t_block = re.search(r"kTargets\[NUM_CH\]\[2\]\s*=\s*\{(.*?)\};", txt, re.S).group(1)
     targets = re.findall(r'\{\s*"([^"]+)",\s*"([^"]+)"\s*\}', t_block)
-    return {"rates": rates, "waves": waves, "targets": targets}
+    return {"rates": rates, "waves": waves, "beats": [float(b) for b in beats], "targets": targets}
 
 
 def extract_sampler() -> dict[str, list[str]]:
     txt = read_text("src/core/ChaosSampleBus.h")
     banks = re.findall(r'"([^"]+)"', re.search(r"bankName.*?\{([^}]+)\}", txt, re.S).group(1))
     loops = re.findall(r'"([^"]+)"', re.search(r"loopModeName.*?\{([^}]+)\}", txt, re.S).group(1))
-    return {"banks": banks, "loops": loops}
+    steps = [int(x) for x in re.search(r"kLoopSteps\[5\]\s*=\s*\{([^}]+)\}", txt).group(1).split(",")]
+    semis = [float(x) for x in re.search(r"kSemis\[6\]\s*=\s*\{([^}]+)\}", txt).group(1).split(",")]
+    return {"banks": banks, "loops": loops, "loop_steps": steps, "semis": semis}
 
 
 def extract_chaosillator() -> dict[str, list[str]]:
     txt = read_text("src/core/Chaosillator.h")
-    targets = re.findall(r'"([^"]+)"', re.search(r"targetName.*?\{([^}]+)\}", txt, re.S).group(1))
-    modes = re.findall(r'"([^"]+)"', re.search(r"modeName.*?\{([^}]+)\}", txt, re.S).group(1))
-    return {"targets": targets, "modes": modes}
+
+    def names(var: str) -> list[str]:
+        return re.findall(r'"([^"]+)"', re.search(rf"{var}\[[A-Za-z]*\]\s*=\s*\{{([^}}]+)\}}", txt).group(1))
+
+    return {"targets": names("kNames", ) if False else re.findall(
+                r'"([^"]+)"', re.search(r"targetName.*?\{(.*?)\};", txt, re.S).group(1)),
+            "modes": re.findall(r'"([^"]+)"', re.search(r"modeName.*?\{([^}]+)\}", txt, re.S).group(1)),
+            "x": re.findall(r'"([^"]+)"', re.search(r"kX\[ModeCount\]\s*=\s*\{([^}]+)\}", txt).group(1)),
+            "y": re.findall(r'"([^"]+)"', re.search(r"kY\[ModeCount\]\s*=\s*\{([^}]+)\}", txt).group(1))}
 
 
 def extract_themes() -> list[str]:
     txt = read_text("src/ui/SpaceLookAndFeel.h")
     m = re.search(r"static\s+const\s+ThemePalette\s+kThemes\[NUM_THEMES\]\s*=\s*\{(.*?)\n\s*\};", txt, re.S)
     if not m:
-        return []
+        raise SourceDrift("SpaceLookAndFeel.h: kThemes not found")
     return re.findall(r'^\s*"([A-Z0-9 -]+)",', m.group(1), re.M)
 
 
-def extract_factory_presets() -> list[str]:
+def extract_knob_styles() -> list[str]:
+    txt = read_text("src/ui/SpaceLookAndFeel.h")
+    m = re.search(r"kNames\[NUM_KNOB_STYLES\]\s*=\s*\{(.*?)\};", txt, re.S)
+    return re.findall(r'"([^"]+)"', m.group(1))
+
+
+def extract_viz_modes() -> list[str]:
+    txt = read_text("src/ui/SpaceLookAndFeel.h")
+    m = re.search(r"kVizNames\[NUM_VIZ_MODES\]\s*=\s*\{(.*?)\};", txt, re.S)
+    return re.findall(r'"([^"]+)"', m.group(1))
+
+
+def extract_zoom() -> tuple[float, float]:
+    lo, hi = grab("src/core/UserPrefs.h", r"z >= " + NUM + r" && z <= " + NUM, 2)
+    return lo, hi
+
+
+def extract_factory_presets() -> list[tuple[str, float]]:
     txt = read_text("src/core/FactoryPresets.h")
-    return re.findall(r'^\s*"([A-Za-z0-9 /+-]+)",\s*$', txt, re.M)
+    body = txt[txt.index("static const std::array<Preset"):]
+    out: list[tuple[str, float]] = []
+    for m in re.finditer(r'Preset\{\s*"([^"]+)".*?\n\s*(-?\d+(?:\.\d+)?)f\s*//\s*loudness trim', body, re.S):
+        out.append((m.group(1), float(m.group(2))))
+    count = len(re.findall(r"^\s*Preset\{", body, re.M))
+    if len(out) != count:
+        raise SourceDrift("FactoryPresets.h: could not read the loudness trim of every preset")
+    return out
 
 
 def extract_channel_fx() -> list[tuple[str, str]]:
     txt = read_text("src/core/ChannelInsertFx.h")
     m = re.search(r"kTips\[NUM_CHANNELS\]\[2\]\s*=\s*\{(.*?)\};", txt, re.S)
     if not m:
-        return []
+        raise SourceDrift("ChannelInsertFx.h: kTips not found")
     return re.findall(r'\{\s*"([^"]+)",\s*"([^"]+)"\s*\}', m.group(1))
 
 
@@ -237,637 +743,210 @@ def extract_release_date() -> str:
 
 def extract_acid_scales() -> list[tuple[str, list[int]]]:
     txt = read_text("src/Sequencer.h")
-    names = re.findall(r'case\s+\d+:\s*return\s+"([^"]+)";', txt)
+    names = re.findall(r'case\s+\d+:\s*return\s+"([A-Z0-9]+)";', txt)
     m = re.search(r"kScales\[4\]\[8\]\s*=\s*\{(.*?)\};", txt, re.S)
     rows = re.findall(r"\{([^}]+)\}", m.group(1)) if m else []
-    out: list[tuple[str, list[int]]] = []
+    comments = re.findall(r"//\s*(.+)$", m.group(1), re.M) if m else []
+    out = []
     for n, r in zip(names, rows):
-        vals = sorted({int(x.strip()) for x in r.split(",") if x.strip()})
-        out.append((n, vals))
+        out.append((n, [int(x.strip()) for x in r.split(",") if x.strip()]))
     return out
 
 
-def render_param_tables(params: list[Param], lang: str) -> str:
-    headers = (
-        "| Parameter | APVTS ID | Type | Range | Default |"
-        if lang == "en"
-        else "| Parametro | ID APVTS | Tipo | Range | Default |"
-    )
-    sep = "|-----------|----------|------|-------|---------|"
-    by_group: dict[str, list[Param]] = {}
-    for p in params:
-        by_group.setdefault(p.group, []).append(p)
-    lines: list[str] = []
-    for grp, items in by_group.items():
-        lines.append(f"### {grp}\n")
-        lines.append(headers)
-        lines.append(sep)
-        for p in items:
-            lines.append(f"| {p.name} | `{p.id_str}` | {p.kind} | {p.range_str} | `{p.default}` |")
-        lines.append("")
-    return "\n".join(lines)
-
-
-def render_midi_presets(presets: dict[str, list[tuple[int, str]]], lang: str) -> str:
-    hdr = "| CC | Parameter ID | CC | Parameter ID |" if lang == "en" else "| CC | ID Parametro | CC | ID Parametro |"
-    sep = "|----|--------------|----|--------------|"
-    out: list[str] = []
-    for name, entries in presets.items():
-        out.append(f"### {name}\n")
-        out.append(hdr)
-        out.append(sep)
-        half = (len(entries) + 1) // 2
-        for i in range(half):
-            c1, p1 = entries[i]
-            if i + half < len(entries):
-                c2, p2 = entries[i + half]
-                out.append(f"| CC {c1} | `{p1}` | CC {c2} | `{p2}` |")
-            else:
-                out.append(f"| CC {c1} | `{p1}` | | |")
-        out.append("")
-    return "\n".join(out)
-
-
-def build_manual(lang: str, data: dict) -> str:
-    ver = data["cmake"]["version"]
-    mfg = data["cmake"]["mfg_code"]
-    pcode = data["cmake"]["plugin_code"]
-    buses = data["buses"]
-    midi = data["midi"]
-    params = data["params"]
-    lfo = data["lfo"]
-    sampler = data["sampler"]
-    xy = data["xy"]
-    themes = data["themes"]
-    fpresets = data["factory_presets"]
-    scales = data["scales"]
-    ch_fx = data["channel_fx"]
-    today = extract_release_date()
-
-    is_en = lang == "en"
-    param_count = len(params)
-
-    ui_names = ["KICK", "SNARE", "HATS", "TOM", "PERC 1", "PERC 2", "BASS", "ACID"]
-    lfo_rows = "\n".join(
-        f"| {i + 1} | **{ui_names[i]}** | `{lfo['targets'][i][0]}` | `{lfo['targets'][i][1]}` |"
-        for i in range(len(buses))
-    )
-    ch_fx_rows = "\n".join(
-        f"| {i + 1} | **{ui_names[i]}** | {ch_fx[i][0].split(': ', 1)[-1]} | {ch_fx[i][1].split(': ', 1)[-1]} |"
-        for i in range(min(len(ui_names), len(ch_fx)))
-    )
-    scale_rows = "\n".join(
-        f"| `{name}` | `{', '.join(str(x) for x in intervals)}` |"
-        for name, intervals in scales
-    )
-    themes_inline = ", ".join(f"`{t}`" for t in themes)
-    banks_inline = ", ".join(f"`{b}`" for b in sampler["banks"])
-    loops_inline = ", ".join(f"`{l}`" for l in sampler["loops"])
-    xy_targets_inline = ", ".join(f"`{t}`" for t in xy["targets"])
-    xy_modes_inline = ", ".join(f"`{m}`" for m in xy["modes"])
-    fpresets_inline = ", ".join(f"`{p}`" for p in fpresets)
-
-    if is_en:
-        return f"""---
-title: "OldSchoolBox MKII"
-subtitle: "8-Channel Procedural Acid & Free Tekno Groovebox - Reference Manual"
-version: "{ver}"
-author: "Fabrizio Salmi (fabrizio.salmi@gmail.com)"
-date: "{today}"
-lang: en
-toc_title: "Table of Contents"
-cover_image: "screenshot.png"
-spec_strip: "8 Voices · Dual Sampler A/B · {param_count} APVTS Parameters · VST3 / AU ({pcode}/{mfg}) / Standalone · MIT"
----
-
-# 1. System Overview & Audio Architecture
-
-OldSchoolBox MKII is a cross-platform, real-time procedural Acid and Free Tekno groovebox built on JUCE 8. Every drum voice and both 303 basslines are synthesized from scratch with zero static sample packs required, paired with two independent underground sample buses (`SAMPLER A` and `SAMPLER B`), a dedicated `SpiralFx` dub unit, a `Chaosillator` X-Y performance FX pad, a beat-synced 8-channel LFO bank, and a sound-system master chain.
-
-## 1.1 Technical Specifications
-
-| Specification | Value |
-|---------------|-------|
-| Version | `v{ver} MKII` |
-| Plugin Formats | VST3, Audio Unit (`aumu {pcode} {mfg}` on macOS), Standalone App |
-| Supported Architectures | macOS Universal (`arm64` + `x86_64`), Windows (`x64` & `ARM64`, static MSVC runtime), Linux (`x86_64` & `arm64`) |
-| Output Bus Layout | 1 Stereo Main Bus (`Main`) + 8 Optional Per-Voice Aux Stereo Buses (`{', '.join(buses)}`) |
-| Automatable Parameters | {param_count} APVTS parameters (10 ms per-sample smoothing, zero zipper noise) |
-| Sequencer Resolution | 1..64 steps per channel (independent polyrhythms), 1-sample-accurate sub-block event splitting |
-| Anti-Click Protection | 5 ms linear ramps on Mute/Solo/`TIGHT`/`MONO <120`, 10 ms ramps on Isolator & X-Y Pad, 12 ms on `KILL SUB` |
-| Real-Time Safety | Zero heap allocations (`operator new`) inside `processBlock`, lock-free UI/audio atomics |
-| Output Ceiling | `-0.3 dBTP` (`0.966` linear) 2x True-Peak soft limiter |
-
-## 1.2 Signal Flow
-
-```text
-[8 Synthesized Voices: KICK, SNARE, HATS, TOM, PERC 1, PERC 2, BASS, ACID]
-  -> 8x2 Per-Channel Header Insert FX (RT-safe, 5 ms anti-click, natural delay/reverb tails)
-  -> Per-voice Volume & Equal-Power Pan (-3 dB law) + 5 ms click-free Mute/Solo ramp
-  -> Per-voice Mono Crossover (< 300 Hz, or < 150 Hz in TIGHT mode)
-  -> Optional Per-Voice Aux Stereo Outputs (Buses 1..8) + Sum to Main Stereo Bus
-  -> Master Drive ("Mackie 1202 Redline", 1st-order ADAA ln(cosh(x)) asymmetric saturation)
-  -> Dual 4x16 Pad-Sequenced Sampler A & B (8 Tekno DNA banks + custom WAV/AIFF <= 8 s, kick-ducked)
-  -> SpiralFx (4-pt Hermite Jet Flanger + 3/16 gated decaying dub delay + fastTanh drive from Perc1/Perc2/Samplers)
-  -> Master Delay (4-pt Hermite cubic tape delay, free or BPM-synced, 300 Hz HPF, 6 kHz LP, DUB THROW)
-  -> Master Reverb (Dattorro 1997 modulated figure-8 plate tank, 160 Hz input HPF, 250 Hz wet HPF, kick-ducked)
-  -> Master 8 Hz DC Blocker -> Glue Compressor (65 Hz SC HPF, RMS+Peak detector)
-  -> LR4 (24 dB/oct) M/S Mono-Maker (Side HPF @ 120 Hz) + TIGHT 40 Hz low-cut
-  -> Chaosillator X-Y Pad (dual parallel LP+HP SVF, 4-pt Hermite Dub, continuous Crush, 2x OS Gate; MASTER or exclusive channel/group routing)
-  -> 3-Band LR4 DJ Isolator (LOW <250 Hz / MID 250..2500 Hz / HIGH >2500 Hz)
-  -> Bipolar DJ WASH Filter (SVF LP <-> Bypass <-> HP) + Momentary KILL SUB (24 dB/oct HPF @ 120 Hz)
-  -> Master Output Fader (OUT, 0..1.25) -> C1 Soft-Knee Dual-Release True-Peak Limiter (-0.3 dBTP)
-  -> Output Analyzer (L/R Peak+RMS meters, GR meter, phase-locked CRT oscilloscope, 8-band spectrum)
-```
-
----
-
-# 2. Installation & First Launch
-
-## 2.1 macOS (Universal: Apple Silicon & Intel)
-
-1. Download `OldSchoolBox-v{ver}-macOS-universal.dmg` (or `.zip`) from GitHub Releases.
-2. Open the DMG and drag `OldSchoolBox.app` into `/Applications`.
-3. Copy `Plugins/OldSchoolBox.vst3` to `~/Library/Audio/Plug-Ins/VST3/`.
-4. Copy `Plugins/OldSchoolBox.component` to `~/Library/Audio/Plug-Ins/Components/`.
-5. Rescan plugins in your DAW. You can verify the Audio Unit installation in Terminal with `auval -v aumu {pcode} {mfg}`.
-
-## 2.2 Windows (x64 & ARM64)
-
-1. Extract `OldSchoolBox-v{ver}-Windows-x64.zip` (or `ARM64.zip`). The MSVC runtime is statically linked (no redistributable required).
-2. Run `OldSchoolBox.exe` for Standalone operation.
-3. Copy `OldSchoolBox.vst3` into `C:\\Program Files\\Common Files\\VST3\\`.
-
-## 2.3 Linux (x86_64 & arm64)
-
-1. Extract `OldSchoolBox-v{ver}-Linux-x86_64.tar.gz` (or `arm64.tar.gz`).
-2. Run `./OldSchoolBox` for Standalone operation.
-3. Copy `OldSchoolBox.vst3` into `~/.vst3/`.
-
-## 2.4 Startup State
-
-By default, OldSchoolBox opens at **160 BPM with Kick soloed** for immediate soundcheck. When loaded inside a DAW, tempo and transport follow `AudioPlayHead`; when stopped or in Standalone, use `PLAY` (`Space`) and tap tempo (`T`).
-
----
-
-# 3. Hardware Interface & Ergonomics
-
-## 3.1 Layout Zones
-
-- **Studio Minimal Top Bar:** `OLDSCHOOLBOX` + clickable version badge, `PRESET` ({len(fpresets)} Factory Presets + `.osb` User Presets), Undo/Redo (`[↺ ↻]`), centered Telemetry / Hover Hint Bar (`48.0 kHz` / live control description), unified `EXPORT>` (left-drag 4-bar WAV, click menu for WAV Loop / MIDI Clip / All Stems), auto-collapsing `AUTO` (`MUT`/`DRF` appear only when active), Settings Gear (`[⚙]` for {len(themes)} Themes + `.osbtheme`, 3 Knob Styles, 5 Visual FX modes, Zoom `65%..200%`, {len(data['midi_presets'])} MIDI CC Presets, MIDI In/Out, `PRO HUD`), and Help (`?`).
-- **8 Channel Strips (4 Left + 4 Right):** Left column holds `KICK`, `SNARE`, `HATS`, `TOM`; right column holds `PERC 1`, `PERC 2`, `BASS`, `ACID`. Each strip contains a vertical Volume fader, optical Peak-Hold meter, `M` (Mute), `S` (Solo), 2 icon-only header Insert FX toggles (`FX1` / `FX2`) before `LFO`, `FLIP` (Face A synth knobs / Face B Pan & secondary parameters), 4 Quick-Jam slots (`1 | 2 | 3 | 4`), and 4 main rotary knobs.
-- **Center Command Core (1U Status + 3U Screen):** Transport (`PLAY/STOP`, BPM, `QNT: 1B / 1/2B / 1/4 / OFF`, Scenes `A / B / C / D`, `REVERT`, `FILL`), header `PAT LEN` (`1B..4B` + step readout), and switchable screens: `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL` (4x16 Pad-Sequenced Sampler A/B), `CHAOS` (X-Y pad), and `SCOPE`.
-- **Bottom Bar (3x416 px Symmetric Bays):** `SAMPLER A` (left), `MASTER` FX + `OUT` fader + GR/L/R meters (center), `SAMPLER B` (right).
-- **PRO HUD Overlay (`Tab` / Gear menu):** Resizable 3-tab cockpit (`SEQ PRO` 64-step lane editor, `SAMPLER PRO` full-width CRT waveform & Euclidean gate, `CHAOS X-Y` pad).
-
-## 3.2 Knob, Fader & UI Gestures
-
-| Gesture | Behavior |
-|---------|----------|
-| Drag | Standard continuous edit |
-| `Shift + Drag` | Surgical fine precision |
-| `Alt + Drag` | Spring-Back tweaking (snaps back to original value on mouse release) |
-| Double-click | Reset knob or fader to its musical default |
-| Mouse wheel | Micro-adjust value directly under cursor |
-| `Right-Click` on knob | 1-Click MIDI CC Learn (`Shift + Right-Click` clears CC binding) |
-| `Shift + Click` on `M` | Instant Mute bypass (ignores `QNT` boundary) |
-| `Right-Click` on Strip Header | Open Euclidean Rhythm Generator popup for that channel |
-| Click Gear (`[⚙]`) | Open Themes ({len(themes)}), Visual FX (6), Zoom, MIDI CC Presets ({len(data['midi_presets'])}), MIDI Out, Pro HUD |
-
-## 3.3 Hardware Themes ({len(themes)} Skins + Custom `.osbtheme`), 3 Knob Styles & Visual FX (5 Modes)
-
-Available built-in themes: {themes_inline}. Custom JSON themes (`.osbtheme`) can be imported, exported, or placed in `~/Documents/OldSchoolBox/Themes/` via the Settings Gear (`[⚙]`). Each plugin instance stores its own theme and knob style independently and persists them in DAW project XML and `.osb` presets.
-
-**Knob Styles (independent of Theme):** `CLASSIC (NOTCH)` (satin-aluminum knurled), `METALLIC (DOT)` (CNC brushed bezel with recessed glowing dot), and `VINTAGE (FLUTED)` (6-lobed scalloped skirted knob with brushed silver cap).
-
-Visual FX (`VIZ`) runs 100% on the UI thread at 60 FPS with zero audio-thread cost across 5 modes: `0. OFF` (default), `1. SUBTLE`, `2. RAVE`, `3. STROBE`, and `4. NEGATIVE KICK [CTRL]` (full-console photographic negative inversion on kick hits). Before switching away from `OFF` for the first time, OldSchoolBox displays a mandatory photosensitivity & visual comfort confirmation dialog with an explicit consent checkbox. Default **Theme**, **Knob Style**, **VIZ**, and **Window Zoom** (`65%..200%`) are saved globally to `OldSchoolBox/OldSchoolBox.settings` for new instances.
-
-## 3.4 Per-Channel Header Insert FX (8x2 Icon Toggles)
-
-Each channel strip header includes two icon-only Insert FX toggles immediately before `LFO`. Every FX uses 5 ms anti-click ramps, zero heap allocations, and preserves natural delay/reverb tails when bypassed:
-
-| Ch | Channel | FX 1 (Left Icon) | FX 2 (Right Icon) |
-|----|---------|------------------|-------------------|
-{ch_fx_rows}
-
----
-
-# 4. Sound Engine (8 Synthesized Voices)
-
-1. **KICK (`KickVoice`):** Dual-stage pitch envelope (5 ms snap + 60 ms body), half-frequency sub oscillator (`34 Hz` floor), 2x oversampled body + asymmetric `fastTanh` drive, 3 kHz HP click transient, 12 kHz output LP. Triggers both Bass sidechain duckers (`SC_BASS1`, `SC_BASS2`) and the Master FX ducking envelope.
-2. **SNARE (`SnareVoice`):** Pitched body oscillator with attack sweep, 14 ms time-based HP snap transient, band-passed noise (2-10 kHz) with deterministic seed rotation, 1.8 ms retrigger de-click, `fastTanh` saturation, 14 kHz LP.
-3. **HATS (`HatsVoice`):** 6 band-limited (polyBLEP + Nyquist guard) TR-808 inharmonic square partials (`1.0, 1.4471, 1.6818, 1.9265, 2.5028, 3.7594`), dual ring/body envelopes, 6-16 kHz noise layer, tone-tracked 12 dB/oct resonant HPF.
-4. **TOM (`TomVoice`):** Dual-stage pitch sweep (15 ms + 60 ms), 1.5 kHz HP click + 2nd-harmonic punch transient, 8 kHz analog LP body, `fastTanh` saturation.
-5. **PERC 1 (`Perc1Voice`):** Dual inharmonic FM/ring-mod sine oscillators with 8 ms attack pitch sweep, 800 Hz-12 kHz bandpass, 2x oversampled `fastTanh` drive. Tapped into `SpiralFx`.
-6. **PERC 2 (`Perc2Voice`):** Dual-stage pitch sweep (8 ms + 40 ms), 1-8 kHz band-passed noise with faster noise decay envelope, 10 kHz LP tonal body. Tapped into `SpiralFx`.
-7. **BASS (`BassVoice` - Offbeat 303):** 4x oversampled ZDF 18 dB/oct diode ladder with 96-tap windowed-sinc FIR decimator, 4x OS Devil Fish Filter-FM, saw+sub oscillator mix, sub-bass resonance compensation, accent resonance envelope, sample-rate-invariant 18 Hz DC blocker, kick sidechain (`SC_BASS1`).
-8. **ACID (`BassVoice` - Acid 303):** 4x oversampled ZDF diode ladder with 2-pole 135 Hz HPF for screaming acid cuts, asymmetric square shaper, capacitor charge accumulation on legato, asymmetric slide portamento, fixed component-tolerance seed for bit-identical renders, sample-rate-invariant 18 Hz DC blocker, kick sidechain (`SC_BASS2`).
-
----
-
-# 5. Sequencer, Polyrhythms, Scenes & Modulation
-
-## 5.1 Step Sequencer & Polyrhythms
-
-- **Lengths (`1..64` steps):** Independent per channel. Click `LEN` for `1B / 2B / 3B / 4B`, or use mouse wheel / `Shift+Click` / `Alt+Click` for odd polyrhythmic lengths (`11S`, `13S`, `15S`, etc.).
-- **Swipe-to-Paint:** Left-drag toggles steps ON/OFF, right-drag erases, `Shift + Left-Drag` vertically paints per-step velocity (`1..127`).
-- **Per-Step Lanes (in `SEQ` / `SEQ PRO`):** Velocity (`1..127`), Probability (`0..100%`), Micro-Timing (`-50..+50%` of a 16th-note step), and 303 attributes (`SLD`, `ACC`, `OCT+`, `OCT-`, and semitone offset `-24..+24`).
-- **Quick-Jam Slots (`1 | 2 | 3 | 4`):** Per-channel pattern presets owned by the processor (persisted across editor close/reopen, DAW projects, and `.osb` files). Click loads slot; `Shift+Click` saves current channel pattern as custom; `Alt+Click` generates a variation.
-
-## 5.2 Acid Scale Lock
-
-Constrains `RND` and `ACID` bass randomizers to underground intervals (semitones from root):
-
-| Scale | Semitone Offsets |
-|-------|------------------|
-{scale_rows}
-
-## 5.3 Scenes (`A..D`), Quantization, `REVERT`, `FILL` & `AUTO`
-
-- **Quantize (`QNT`):** `1B` (bar boundary), `1/4` (beat boundary), or `OFF` (immediate). Applies to Mute toggles, Scene switches, and `REVERT`.
-- **Scenes (`A / B / C / D`):** `Shift+Click` captures both all 8 sequencer tracks and all APVTS knob positions (`sceneParams`). Clicking a scene queues a quantized switch.
-- **Snap-Back (`REVERT` / `V` / `Alt+Scene`):** Restores the active scene's saved patterns and knob values on the next quantized boundary.
-- **1-Bar Fill (`FILL` / `F` / MIDI Ch16 Note 56):** Captures `preFillSnapshot`, plays a 1-bar fill pattern on the next bar, and restores the original pattern on the following bar.
-- **Factory Presets ({len(fpresets)}):** {fpresets_inline}.
-
-## 5.4 Beat-Synced LFO Bank (`BeatLfoBank`)
-
-8 independent per-channel LFOs phase-locked to PPQ (`1/2B` to `32B`), hard-capped to `50%` parameter depth so modulation stays musical.
-
-- **Rates:** {', '.join(f'`{r}`' for r in lfo['rates'])}
-- **Waveforms:** {', '.join(f'`{w}`' for w in lfo['waves'])}
-
-| Ch | Channel | Primary Target | Secondary Target |
-|----|---------|----------------|------------------|
-{lfo_rows}
-
----
-
-# 6. Dual Sampler A/B, SpiralFx, Chaosillator & Master Chain
-
-- **Dual 4x16 Pad-Sequenced Sampler A & B (`ChaosSampleBus`):** Two independent 4-pad sample decks (`P1..P4`) selectable via `[A | B]` in `SMPL` and `SAMPLER PRO`, giving 8 sample sequencer lanes synced to the master clock.
-  - **4x16 Pad Sequencer (`SMPL`):** Swipe-to-paint step toggles across `P1..P4`, compact 48 px waveform preview, right-click pad menu (Load WAV/AIFF, Trim/Slice, Reverse, Loop Mode, Clear). Patterns persist in DAW state (`sq0..sq3`) and `.osb` presets.
-  - **Banks:** {banks_inline}
-  - **Loop Modes:** {loops_inline}
-  - **Custom Samples:** Load any WAV/AIFF (up to 8 s) via pad right-click or drag-and-drop anywhere on the plugin window. Decoded off-thread and swapped lock-free; file paths persist in DAW state and `.osb` presets.
-  - **Processing:** 4-pt Hermite interpolation with 1.5 ms click-free attack/loop fade-in, active per-pad stereo pan, 24 dB/oct 400 Hz HPF + megaphone resonant bandpass, continuous Akai S950 `GRIT` + 13.5 kHz analog LP, Euclidean 1/16 `GATE`, 1/16 `STUT`, live `PTCH` deck transpose (all active with or without `AUTO`), and kick ducking.
-- **SpiralFx (`SPIRAL` + `DRV`):** Beat-synced Jet Flanger + 3/16 gated decaying dub delay + overdrive fed exclusively by `PERC1`, `PERC2`, `SAMPLER A`, and `SAMPLER B`. Click = 2-beat throw; `Shift+Click` = latch.
-- **Chaosillator X-Y Pad:**
-  - **Modes:** {xy_modes_inline}
-  - **Exclusive Targets:** {xy_targets_inline}
-  - Supports momentary touch or `HOLD` latch with 10 ms anti-click ramps.
-
----
-
-# 7. MIDI Implementation & Hardware Controller Presets
-
-## 7.1 Incoming Note Map
-
-| Target | MIDI Channel | Note Numbers |
-|--------|--------------|--------------|
-| Drums (`Kick`, `Snare`, `Hats`, `Tom`, `Perc1`, `Perc2`) | Any channel except `1`, `2`, `16` | `{midi['KICK']}`, `{midi['SNARE']}`, `{midi['HAT']}`, `{midi['TOM']}`, `{midi['PERC1']}`, `{midi['PERC2']}` |
-| `Bass1` (Offbeat 303) | Channel `{midi['BASS1_CH']}` | `0..127` |
-| `Bass2` (Acid 303) | Channel `{midi['BASS2_CH']}` | `0..127` |
-
-## 7.2 Channel 16 Live Performance Control
-
-| MIDI Ch 16 Note | Action |
-|-----------------|--------|
-| `36..43` | Toggle Mute for Channels `1..8` (`Kick..Bass2`) |
-| `44..51` | Toggle Solo for Channels `1..8` (`Kick..Bass2`) |
-| `52..55` | Queue Scene `A..D` |
-| `56` | Toggle 1-bar Fill (captures `preFillSnapshot` and triggers on `currentBar + 1`) |
-| `57` | Toggle Internal Play / Stop |
-
-| MIDI Ch 16 CC | Action (Gridlock Quantized Control) |
-|---------------|-------------------------------------|
-| `CC 110` | Absolute Mute Mask low nibble (`bits 0..3`: Channels `1..4`, `1` = muted), queued via `queueMuteGroup()` |
-| `CC 111` | Absolute Mute Mask high nibble (`bits 4..7`: Channels `5..8`, `1` = muted), queued via `queueMuteGroup()` |
-| `CC 112` | Set Quantize Division (`0` = `OFF`, `1` = `1/4B`, `2` = `1B`, `3` = `1/2B`) |
-
-## 7.3 Standalone MIDI Input Selector & Activity LED
-
-In Standalone mode, open the Settings Gear (`[⚙]`) under **MIDI & HARDWARE**:
-- **MIDI Input Devices (`N active`):** lists all available CoreMIDI / OS MIDI input ports with live checkmarks; clicking a port toggles it immediately and persists the device setup.
-- **Auto-Connect New MIDI Inputs:** persisted in `OldSchoolBox.settings` (enabled by default). Polls every 500 ms so newly hot-plugged controllers or restarted virtual ports connect automatically without overriding ports you manually disabled. When a `OldSchoolBox Webcam` / `MidiCam` port connects and no CC mappings are active, OldSchoolBox loads the `MidiCam DJ` preset and notifies the HUD.
-- **Audio / MIDI Settings...:** opens the native JUCE audio/MIDI device selector dialog.
-- **MIDI IN Activity LED:** a lock-free atomic counter (`midiInCount`) in `processBlock` pulses a green LED indicator on the `[⚙]` gear icon whenever incoming MIDI messages are received.
-
-In AU/VST3 plugin builds, MIDI input is routed from the DAW host and displays `MIDI In: Routed from DAW Host`.
-
-## 7.4 Built-In MIDI Controller CC Presets ({len(data['midi_presets'])} Controllers)
-
-Open the Settings Gear (`[⚙]`) in the top bar and choose **MIDI Controller CC Presets (`N mapped`)** to load any hardware mapping in 1 click (mappings persist in DAW state and flush at 60 Hz even with the editor closed). Ready-to-use Ableton Live (`UserConfiguration.txt`) and generic CSV/JSON maps live in `daw-templates/`.
-
-{render_midi_presets(data['midi_presets'], 'en')}
-
----
-
-# 8. Export, User Presets & Keyboard Shortcuts
-
-## 8.1 Direct DAW Drag & Drop & Stems (`EXPORT>`)
-
-- **Left-drag `EXPORT>`:** Renders a seamless 2-pass, 4-bar, 24-bit stereo WAV **1:1 through the full Master FX, 8x2 Channel Insert FX, Dual Sampler A/B, SpiralFx, and BeatLFO chain**.
-- **Click `EXPORT>`:** Opens the export menu for 4-bar WAV Loop, 4-bar Standard MIDI File (Drums Ch 10, `BASS` Ch 1, `ACID` Ch 2 with `SWING`, micro-timing, and 303 slide/accent/octave), or All 24-bit Stereo Stems (`01_KICK..08_BASS2` plus `09_SAMPLER_A` and `10_SAMPLER_B` whenever active).
-
-## 8.2 User Presets (`.osb`)
-
-Open **`PRESET`** in the top bar to load any of the {len(fpresets)} Factory Presets or save/load complete `.osb` snapshots (including APVTS knobs, 8-track sequencer, 8x2 Channel Insert FX, 4x16 Sampler A/B sequences, 4 scenes + scene knobs, 8 BeatLFOs, custom Quick-Jam slots, MIDI CC mappings, Chaosillator state, and custom Sampler WAV paths). Files saved in `~/Documents/OldSchoolBox/Presets/` are listed directly inside the `PRESET` menu for 1-click recall.
-
-## 8.3 QWERTY Shortcuts
-
-| Key | Action |
-|-----|--------|
-| `Space` | Internal Play / Stop |
-| `1` .. `8` | Quantized Mute toggle for Channels 1..8 |
-| `Q / W / E / R` | Queue Scene `A / B / C / D` |
-| `F` | Arm 1-bar Fill on next bar |
-| `V` | Quantized Snap-Back `REVERT` |
-| `C` | Toggle Sampler A (`CHAOS`) |
-| `K` | Toggle `KILL SUB` |
-| `T` | Tap Tempo (4-tap rolling average, Standalone / host stopped) |
-| `[` / `]` | Rotate selected channel pattern Left / Right by 1 step |
-| `Up / Down` | Selected channel volume +/-2% (`Shift`: +/-8%) |
-| `Tab` / `Esc` | Open / close `PRO HUD` overlay |
-| `Cmd/Ctrl + Z` | Undo sequencer edit (`Shift + Cmd/Ctrl + Z`: Redo) |
-
----
-
-# 9. Complete APVTS Parameter Reference ({param_count} Parameters)
-
-{render_param_tables(params, 'en')}
-"""
-
-    # ITALIAN VERSION
-    return f"""---
-title: "OldSchoolBox MKII"
-subtitle: "Groovebox Procedurale Acid & Free Tekno a 8 Canali - Manuale di Riferimento"
-version: "{ver}"
-author: "Fabrizio Salmi (fabrizio.salmi@gmail.com)"
-date: "{today}"
-lang: it
-toc_title: "Indice"
-cover_image: "screenshot.png"
-spec_strip: "8 Voci · Dual Sampler A/B · {param_count} Parametri APVTS · VST3 / AU ({pcode}/{mfg}) / Standalone · MIT"
----
-
-# 1. Panoramica di Sistema e Architettura Audio
-
-OldSchoolBox MKII e una groovebox procedurale Acid e Free Tekno multipiattaforma costruita su JUCE 8. Tutte le 6 voci percussive ed entrambi i bassi 303 sono sintetizzati in tempo reale da zero, affiancati da due bus sampler underground indipendenti (`SAMPLER A` e `SAMPLER B`), un'unita dub dedicata `SpiralFx`, un pad performance X-Y `Chaosillator`, un banco di 8 LFO beat-synced e una catena master da sound system.
-
-## 1.1 Specifiche Tecniche
-
-| Specifica | Valore |
-|-----------|--------|
-| Versione | `v{ver} MKII` |
-| Formati Plugin | VST3, Audio Unit (`aumu {pcode} {mfg}` su macOS), App Standalone |
-| Architetture Supportate | macOS Universal (`arm64` + `x86_64`), Windows (`x64` e `ARM64`, runtime MSVC statico), Linux (`x86_64` e `arm64`) |
-| Layout Bus di Uscita | 1 Bus Stereo Principale (`Main`) + 8 Bus Aux Stereo Opzionali (`{', '.join(buses)}`) |
-| Parametri Automabili | {param_count} parametri APVTS (smoothing per-sample 10 ms, zero zipper noise) |
-| Risoluzione Sequencer | 1..64 step per canale (poliritmi indipendenti), sub-block splitting accurato al singolo campione |
-| Protezione Anti-Click | Rampe lineari 5 ms su Mute/Solo/`TIGHT`/`MONO <120`, 10 ms su Isolatore e Pad X-Y, 12 ms su `KILL SUB` |
-| Sicurezza Real-Time | Zero allocazioni heap (`operator new`) in `processBlock`, atomici lock-free tra UI e audio |
-| Ceiling di Uscita | `-0.3 dBTP` (`0.966` lineare) True-Peak soft limiter 2x |
-
-## 1.2 Flusso del Segnale
-
-```text
-[8 Voci Sintetizzate: KICK, SNARE, HATS, TOM, PERC 1, PERC 2, BASS, ACID]
-  -> 8x2 Insert FX per Canale in Header (RT-safe, rampe anti-click 5 ms, code delay/reverb naturali)
-  -> Volume per voce & Pan Equal-Power (-3 dB) + rampa anti-click 5 ms Mute/Solo
-  -> Crossover Mono per voce (< 300 Hz, oppure < 150 Hz in modalita TIGHT)
-  -> Uscite Aux Stereo Opzionali (Bus 1..8) + Somma sul Bus Stereo Main
-  -> Master Drive ("Mackie 1202 Redline", saturazione asimmetrica ADAA 1o ordine ln(cosh(x)))
-  -> Dual Sampler A & B con Pad Sequencer 4x16 (8 banchi Tekno DNA + WAV/AIFF custom <= 8 s, ducking da Kick)
-  -> SpiralFx (Jet Flanger Hermite 4 punti + dub delay 3/16 gated + drive fastTanh da Perc1/Perc2/Sampler)
-  -> Master Delay (tape delay cubico Hermite 4 punti, libero o sync BPM, HPF 300 Hz, LP 6 kHz, DUB THROW)
-  -> Master Reverb (plate tank figure-8 modulato Dattorro 1997, HPF ingresso 160 Hz, HPF wet 250 Hz, ducking da Kick)
-  -> DC Blocker Master 8 Hz -> Glue Compressor (SC HPF 65 Hz, detector RMS+Peak)
-  -> M/S Mono-Maker LR4 24 dB/oct (Side HPF @ 120 Hz) + TIGHT low-cut 40 Hz
-  -> Chaosillator X-Y Pad (SVF LP+HP parallelo, Dub Hermite 4-pt, Crush continuo, Gate 2x OS; MASTER o routing esclusivo)
-  -> Isolatore DJ 3 Bande LR4 (LOW <250 Hz / MID 250..2500 Hz / HIGH >2500 Hz)
-  -> Filtro DJ WASH Bipolare (SVF LP <-> Bypass <-> HP) + KILL SUB momentaneo (HPF 24 dB/oct @ 120 Hz)
-  -> Fader Uscita Master (OUT, 0..1.25) -> True-Peak Limiter C1 Soft-Knee Dual-Release (-0.3 dBTP)
-  -> Output Analyzer (meter L/R Peak+RMS, meter GR, oscilloscopio CRT phase-locked, spettro 8 bande)
-```
-
----
-
-# 2. Installazione e Primo Avvio
-
-## 2.1 macOS (Universal: Apple Silicon & Intel)
-
-1. Scarica `OldSchoolBox-v{ver}-macOS-universal.dmg` (o `.zip`) da GitHub Releases.
-2. Apri il DMG e trascina `OldSchoolBox.app` dentro `/Applications`.
-3. Copia `Plugins/OldSchoolBox.vst3` in `~/Library/Audio/Plug-Ins/VST3/`.
-4. Copia `Plugins/OldSchoolBox.component` in `~/Library/Audio/Plug-Ins/Components/`.
-5. Riesegui la scansione plugin nella DAW. Puoi verificare l'Audio Unit da Terminale con `auval -v aumu {pcode} {mfg}`.
-
-## 2.2 Windows (x64 & ARM64)
-
-1. Estrai `OldSchoolBox-v{ver}-Windows-x64.zip` (o `ARM64.zip`). Il runtime MSVC e linkato staticamente (non serve alcun redistributable).
-2. Avvia `OldSchoolBox.exe` per l'uso Standalone.
-3. Copia `OldSchoolBox.vst3` in `C:\\Program Files\\Common Files\\VST3\\`.
-
-## 2.3 Linux (x86_64 & arm64)
-
-1. Estrai `OldSchoolBox-v{ver}-Linux-x86_64.tar.gz` (o `arm64.tar.gz`).
-2. Avvia `./OldSchoolBox` per l'uso Standalone.
-3. Copia `OldSchoolBox.vst3` in `~/.vst3/`.
-
-## 2.4 Stato Iniziale
-
-All'apertura OldSchoolBox parte a **160 BPM con il Kick in Solo**, pronto per il soundcheck immediato. In DAW segue tempo e trasporto via `AudioPlayHead`; a DAW ferma o in Standalone usa `PLAY` (`Space`) e Tap Tempo (`T`).
-
----
-
-# 3. Interfaccia Hardware ed Ergonomia
-
-## 3.1 Zone dell'Interfaccia
-
-- **Barra Superiore Studio Minimal:** `OLDSCHOOLBOX` + badge versione cliccabile, `PRESET` ({len(fpresets)} Factory Preset + Preset Utente `.osb`), Undo/Redo (`[↺ ↻]`), barra Telemetria / Hover centrata (`48.0 kHz` / descrizione live del controllo), `EXPORT>` unificato (trascina per loop WAV 4 battute, click per menu WAV / MIDI / Tutti gli Stem), `AUTO` auto-collassante (`MUT`/`DRF` visibili solo quando attivo), Ingranaggio (`[⚙]` con {len(themes)} Temi + `.osbtheme`, 3 Stili Knob, 5 Visual FX, Zoom `65%..200%`, {len(data['midi_presets'])} Preset MIDI CC, MIDI In/Out, `PRO HUD`) e Guida (`?`).
-- **8 Channel Strip (4 Sinistra + 4 Destra):** A sinistra `KICK`, `SNARE`, `HATS`, `TOM`; a destra `PERC 1`, `PERC 2`, `BASS`, `ACID`. Ogni strip integra fader Volume verticale, meter ottico Peak-Hold, `M` (Mute), `S` (Solo), 2 pulsanti icona Insert FX in header (`FX1` / `FX2`) prima di `LFO`, `FLIP` (Faccia A synth / Faccia B Pan e parametri secondari), 4 slot Quick-Jam (`1 | 2 | 3 | 4`) e 4 potenziometri principali.
-- **Core Centrale (Status 1U + Schermo 3U):** Trasporto (`PLAY/STOP`, BPM, `QNT: 1B / 1/2B / 1/4 / OFF`, Scene `A / B / C / D`, `REVERT`, `FILL`), `PAT LEN` in header (`1B..4B` + step) e schermate `SEQ`, `MATRIX`, `MIX`, `LFO`, `SMPL` (Sampler A/B con Pad Sequencer 4x16), `CHAOS` (pad X-Y) e `SCOPE`.
-- **Barra Inferiore (3 Bay Simmetriche 416 px):** `SAMPLER A` (sinistra), `MASTER` FX + fader `OUT` + meter GR/L/R (centro), `SAMPLER B` (destra).
-- **PRO HUD Overlay (`Tab` / Menu Ingranaggio):** Cockpit ridimensionabile a 3 tab (`SEQ PRO` 64 step, `SAMPLER PRO` waveform estesa e gate euclideo, `CHAOS X-Y`).
-
-## 3.2 Gesti su Potenziometri, Fader e Controlli
-
-| Gesto | Comportamento |
-|-------|---------------|
-| Trascinamento | Regolazione continua standard |
-| `Shift + Drag` | Precisione fine |
-| `Alt + Drag` | Spring-Back (torna al valore di partenza al rilascio del mouse) |
-| Doppio click | Reset al valore musicale di default |
-| Rotella mouse | Micro-regolazione diretta sotto il cursore |
-| `Click Destro` su knob | MIDI CC Learn in 1 click (`Shift + Click Destro` rimuove il binding) |
-| `Shift + Click` su `M` | Mute istantaneo (ignora il confine `QNT`) |
-| `Click Destro` su Header Strip | Apre il generatore di ritmi Euclidei per il canale |
-| Click Ingranaggio (`[⚙]`) | Apre Temi ({len(themes)}), Visual FX (6), Zoom, Preset MIDI CC ({len(data['midi_presets'])}), MIDI Out, Pro HUD |
-
-## 3.3 Temi Hardware ({len(themes)} Skin + `.osbtheme` Custom), 3 Stili Knob ed Effetti Visivi (5 Modalita)
-
-Temi integrati disponibili: {themes_inline}. I temi JSON personalizzati (`.osbtheme`) possono essere importati, esportati o inseriti in `~/Documents/OldSchoolBox/Themes/` dal menu Ingranaggio (`[⚙]`). Ogni istanza del plugin mantiene tema e stile knob indipendenti, salvati nello stato XML della DAW e nei preset `.osb`.
-
-**Stili Knob (indipendenti dal Tema):** `CLASSIC (NOTCH)` (zigrinato studio con tacca), `METALLIC (DOT)` (alluminio spazzolato CNC con pallino LED incassato) e `VINTAGE (FLUTED)` (manopola circolare scanalata a 6 lobi con cappuccio argento spazzolato).
-
-Gli effetti visivi (`VIZ`) girano al 100% sul thread UI a 60 FPS senza alcun costo sul thread audio in 5 modalita: `0. OFF` (default), `1. SUBTLE`, `2. RAVE`, `3. STROBE` e `4. NEGATIVE KICK [CTRL]` (inversione negativa fotografica su tutta la console ad ogni colpo di kick). Prima di passare da `OFF` a qualsiasi effetto visivo per la prima volta, OldSchoolBox mostra un avviso obbligatorio su fotosensibilita e comfort visivo con checkbox di consenso esplicito. **Theme**, **Knob Style**, **VIZ** e **Zoom finestra** (`65%..200%`) predefiniti vengono salvati in `OldSchoolBox/OldSchoolBox.settings` per le nuove istanze.
-
-## 3.4 Insert FX per Canale in Header (8x2 Pulsanti Icona)
-
-Ogni header di canale include due pulsanti icona Insert FX prima di `LFO`. Ogni effetto usa rampe anti-click da 5 ms, zero allocazioni heap e preserva naturalmente le code di delay/reverb quando disattivato:
-
-| Ch | Canale | FX 1 (Icona Sinistra) | FX 2 (Icona Destra) |
-|----|--------|-----------------------|---------------------|
-{ch_fx_rows}
-
----
-
-# 4. Motore Sonoro (8 Voci Sintetizzate)
-
-1. **KICK (`KickVoice`):** Pitch envelope a 2 stadi (5 ms snap + 60 ms body), sub-oscillatore a mezza frequenza (`34 Hz` floor), corpo 2x oversampled + drive asimmetrico `fastTanh`, transiente click HP 3 kHz, LP uscita 12 kHz. Pilota i due sidechain sui bassi (`SC_BASS1`, `SC_BASS2`) e il ducking Master FX.
-2. **SNARE (`SnareVoice`):** Corpo intonato con pitch sweep, transiente snap HP da 14 ms, noise band-pass 2-10 kHz con rotazione deterministica del seed, de-click 1.8 ms su retrigger, saturazione `fastTanh`, LP 14 kHz.
-3. **HATS (`HatsVoice`):** 6 onde quadre inarmoniche stile TR-808 band-limited (polyBLEP + guardia Nyquist, rapporti `1.0, 1.4471, 1.6818, 1.9265, 2.5028, 3.7594`), doppio inviluppo ring/body, strato noise 6-16 kHz, HPF risonante 12 dB/oct legato a TONE.
-4. **TOM (`TomVoice`):** Pitch sweep a 2 stadi (15 ms + 60 ms), click HP 1.5 kHz + transiente punch di seconda armonica, corpo LP 8 kHz, saturazione `fastTanh`.
-5. **PERC 1 (`Perc1Voice`):** Doppio oscillatore sinusoidale inarmonico FM/ring-mod con sweep pitch 8 ms, bandpass 800 Hz-12 kHz, drive `fastTanh` 2x oversampled. Inviata a `SpiralFx`.
-6. **PERC 2 (`Perc2Voice`):** Pitch sweep a 2 stadi (8 ms + 40 ms), noise band-pass 1-8 kHz con inviluppo piu rapido, corpo tonale LP 10 kHz. Inviata a `SpiralFx`.
-7. **BASS (`BassVoice` - Offbeat 303):** Diode ladder ZDF 18 dB/oct 4x oversampled con decimatore FIR windowed-sinc a 96 tap, Filter-FM Devil Fish 4x OS, mix saw+sub, compensazione sub-bass sulla risonanza, inviluppo risonanza accent, DC blocker 18 Hz invariante al sample rate, sidechain da kick (`SC_BASS1`).
-8. **ACID (`BassVoice` - Acid 303):** Diode ladder ZDF 4x oversampled con HPF 2 poli 135 Hz per tagli acid taglienti, shaper quadra asimmetrico, accumulo condensatore su legato, slide asimmetrico, seed fisso di tolleranza componenti per render bit-identici, DC blocker 18 Hz invariante al sample rate, sidechain da kick (`SC_BASS2`).
-
----
-
-# 5. Sequencer, Poliritmi, Scene e Modulazione
-
-## 5.1 Step Sequencer e Poliritmi
-
-- **Lunghezze (`1..64` step):** Indipendenti per canale. Click su `LEN` per `1B / 2B / 3B / 4B`, oppure rotella / `Shift+Click` / `Alt+Click` per poliritmi dispari (`11S`, `13S`, `15S`, ecc.).
-- **Swipe-to-Paint:** Trascina col sinistro per accendere/spegnere step, col destro per cancellare, `Shift + Drag` verticale per disegnare la velocity (`1..127`).
-- **Lane per Step (`SEQ` / `SEQ PRO`):** Velocity (`1..127`), Probability (`0..100%`), Micro-Timing (`-50..+50%` di un sedicesimo) e attributi 303 (`SLD`, `ACC`, `OCT+`, `OCT-`, offset semitoni `-24..+24`).
-- **Quick-Jam Slot (`1 | 2 | 3 | 4`):** Preset di pattern per canale gestiti nel processor (sopravvivono a chiusura/riapertura editor, reload DAW e file `.osb`). Click carica lo slot; `Shift+Click` salva il pattern corrente come custom; `Alt+Click` genera una variazione.
-
-## 5.2 Acid Scale Lock
-
-Vincola i randomizzatori `RND` e `ACID` dei bassi a intervalli underground (semitoni dalla tonica):
-
-| Scala | Intervalli in Semitoni |
-|-------|------------------------|
-{scale_rows}
-
-## 5.3 Scene (`A..D`), Quantizzazione, `REVERT`, `FILL` e `AUTO`
-
-- **Quantize (`QNT`):** `1B` (inizio battuta), `1/4` (quarto) o `OFF` (immediato). Si applica a Mute, cambio Scene e `REVERT`.
-- **Scene (`A / B / C / D`):** `Shift+Click` cattura sia gli 8 pattern del sequencer sia tutti i parametri APVTS (`sceneParams`). Il click accoda il cambio quantizzato.
-- **Snap-Back (`REVERT` / `V` / `Alt+Scene`):** Ripristina pattern e knob salvati della scena attiva al successivo confine quantizzato.
-- **Fill di 1 Battuta (`FILL` / `F` / MIDI Ch16 Nota 56):** Cattura `preFillSnapshot`, esegue 1 battuta di fill alla battuta successiva e ripristina il pattern originale subito dopo.
-- **Factory Presets ({len(fpresets)}):** {fpresets_inline}.
-
-## 5.4 Banco LFO Beat-Synced (`BeatLfoBank`)
-
-8 LFO indipendenti per canale agganciati al clock PPQ (`1/2B`..`32B`), con escursione limitata al `50%` del range per restare sempre musicali.
-
-- **Rate:** {', '.join(f'`{r}`' for r in lfo['rates'])}
-- **Forme d'Onda:** {', '.join(f'`{w}`' for w in lfo['waves'])}
-
-| Ch | Canale | Target Primario | Target Secondario |
-|----|--------|-----------------|-------------------|
-{lfo_rows}
-
----
-
-# 6. Dual Sampler A/B, SpiralFx, Chaosillator e Master Chain
-
-- **Dual Sampler A & B con Pad Sequencer 4x16 (`ChaosSampleBus`):** Due deck sampler indipendenti da 4 pad (`P1..P4`) selezionabili con `[A | B]` in `SMPL` e `SAMPLER PRO`, per 8 tracce sample sincronizzate al master clock.
-  - **Pad Sequencer 4x16 (`SMPL`):** Swipe-to-paint sugli step di `P1..P4`, waveform compatta da 48 px, click destro su pad per caricare WAV/AIFF, Trim/Slice, Reverse, Loop Mode o Clear. I pattern persistono nello stato DAW (`sq0..sq3`) e nei preset `.osb`.
-  - **Banchi:** {banks_inline}
-  - **Modalita Loop:** {loops_inline}
-  - **Sample Custom:** Carica WAV/AIFF (fino a 8 s) tramite click destro sul pad o drag-and-drop sulla finestra. Decodifica off-thread e swap lock-free; i percorsi file vengono salvati nello stato DAW e nei preset `.osb`.
-  - **Catena DSP:** Interpolazione Hermite 4 punti con fade-in anti-click 1.5 ms, pan stereo per pad, HPF 24 dB/oct 400 Hz + bandpass megafono, `GRIT` continuo stile Akai S950 + LP analogico 13.5 kHz, `GATE` euclideo 1/16, `STUT` 1/16, trasposizione pitch live `PTCH` (tutti attivi anche con `AUTO` spento) e ducking da kick.
-- **SpiralFx (`SPIRAL` + `DRV`):** Jet Flanger beat-synced + dub delay 3/16 gated + overdrive alimentato esclusivamente da `PERC1`, `PERC2`, `SAMPLER A` e `SAMPLER B`. Click = throw 2 beat; `Shift+Click` = latch.
-- **Chaosillator X-Y Pad:**
-  - **Modalita:** {xy_modes_inline}
-  - **Target Esclusivi:** {xy_targets_inline}
-  - Supporta tocco momentaneo o `HOLD` con rampe anti-click da 10 ms.
-
----
-
-# 7. Implementazione MIDI e Preset Controller Hardware
-
-## 7.1 Mappa Note in Ingresso
-
-| Destinazione | Canale MIDI | Numeri Nota |
-|--------------|-------------|-------------|
-| Batteria (`Kick`, `Snare`, `Hats`, `Tom`, `Perc1`, `Perc2`) | Qualsiasi canale tranne `1`, `2`, `16` | `{midi['KICK']}`, `{midi['SNARE']}`, `{midi['HAT']}`, `{midi['TOM']}`, `{midi['PERC1']}`, `{midi['PERC2']}` |
-| `Bass1` (Offbeat 303) | Canale `{midi['BASS1_CH']}` | `0..127` |
-| `Bass2` (Acid 303) | Canale `{midi['BASS2_CH']}` | `0..127` |
-
-## 7.2 Controllo Live su Canale MIDI 16
-
-| Nota MIDI Ch 16 | Azione |
-|-----------------|--------|
-| `36..43` | Toggle Mute per Canali `1..8` (`Kick..Bass2`) |
-| `44..51` | Toggle Solo per Canali `1..8` (`Kick..Bass2`) |
-| `52..55` | Accoda Scene `A..D` |
-| `56` | Toggle Fill 1 battuta (cattura `preFillSnapshot` e parte su `currentBar + 1`) |
-| `57` | Toggle Play / Stop Interno |
-
-| CC MIDI Ch 16 | Azione (Controllo Quantizzato Gridlock) |
-|---------------|-----------------------------------------|
-| `CC 110` | Maschera Mute assoluta nibble basso (`bit 0..3`: Canali `1..4`, `1` = muto), accodata via `queueMuteGroup()` |
-| `CC 111` | Maschera Mute assoluta nibble alto (`bit 4..7`: Canali `5..8`, `1` = muto), accodata via `queueMuteGroup()` |
-| `CC 112` | Imposta divisione Quantize (`0` = `OFF`, `1` = `1/4B`, `2` = `1B`, `3` = `1/2B`) |
-
-## 7.3 Selettore MIDI Input Standalone e LED di Attivita
-
-In modalita Standalone, apri l'Ingranaggio (`[⚙]`) sotto **MIDI & HARDWARE**:
-- **MIDI Input Devices (`N active`):** elenca tutte le porte MIDI IN disponibili con spunta live; cliccando una porta la attivi/disattivi immediatamente salvando la configurazione.
-- **Auto-Connect New MIDI Inputs:** persistito in `OldSchoolBox.settings` (attivo di default). Controlla ogni 500 ms cosi controller hot-plug o porte virtuali riavviate si collegano automaticamente senza sovrascrivere le porte disattivate manualmente. Quando si collega una porta `OldSchoolBox Webcam` / `MidiCam` e non ci sono mappature CC attive, OldSchoolBox carica il preset `MidiCam DJ` e lo notifica sull'HUD.
-- **Audio / MIDI Settings...:** apre il pannello nativo JUCE per dispositivi audio e MIDI.
-- **LED Attivita MIDI IN:** un contatore atomico lock-free (`midiInCount`) in `processBlock` accende un indicatore LED verde sull'icona `[⚙]` alla ricezione di messaggi MIDI.
-
-Nei formati plugin AU/VST3 l'ingresso MIDI arriva dalla DAW e il menu mostra `MIDI In: Routed from DAW Host`.
-
-## 7.4 Preset MIDI CC Integrati ({len(data['midi_presets'])} Controller)
-
-Apri l'Ingranaggio (`[⚙]`) nella barra superiore e scegli **MIDI Controller CC Presets (`N mapped`)** per caricare una mappatura hardware in 1 click (le mappature persistono nello stato DAW e si aggiornano a 60 Hz anche a finestra chiusa). Template Ableton Live (`UserConfiguration.txt`) e mappe CSV/JSON generiche sono in `daw-templates/`.
-
-{render_midi_presets(data['midi_presets'], 'it')}
-
----
-
-# 8. Export, Preset Utente e Scorciatoie Tastiera
-
-## 8.1 Drag & Drop diretto verso DAW ed Export Stems (`EXPORT>`)
-
-- **Trascina `EXPORT>` (sinistro):** Renderizza in 2 passaggi seamless un loop WAV stereo 24-bit da 4 battute **1:1 attraverso tutta la catena Master FX, Insert FX 8x2, Dual Sampler A/B, SpiralFx e BeatLFO**.
-- **Click `EXPORT>`:** Apre il menu export per Loop WAV 4 battute, Standard MIDI File 4 battute (Batteria Ch 10, `BASS` Ch 1, `ACID` Ch 2 con `SWING`, micro-timing e attributi 303 slide/accent/ottava), oppure Tutti gli Stem stereo 24-bit (`01_KICK..08_BASS2` piu `09_SAMPLER_A` e `10_SAMPLER_B` quando attivi).
-
-## 8.2 Preset Utente (`.osb`)
-
-Apri **`PRESET`** nella barra superiore per caricare uno dei {len(fpresets)} Factory Preset o salvare/caricare snapshot completi `.osb` (parametri APVTS, sequencer 8 tracce, 8x2 Channel Insert FX, sequenze 4x16 Sampler A/B, 4 scene + knob scene, 8 BeatLFO, Quick-Jam custom, mappature MIDI CC, stato Chaosillator e percorsi WAV custom Sampler). I file in `~/Documents/OldSchoolBox/Presets/` compaiono direttamente nel menu `PRESET` in 1 click.
-
-## 8.3 Scorciatoie Tastiera (QWERTY)
-
-| Tasto | Azione |
-|-------|--------|
-| `Space` | Play / Stop interno |
-| `1` .. `8` | Mute quantizzato Canali 1..8 |
-| `Q / W / E / R` | Accoda Scene `A / B / C / D` |
-| `F` | Arma Fill 1 battuta alla battuta successiva |
-| `V` | `REVERT` quantizzato |
-| `C` | Attiva / disattiva Sampler A (`CHAOS`) |
-| `K` | Toggle `KILL SUB` |
-| `T` | Tap Tempo (media mobile 4 tap, Standalone / host fermo) |
-| `[` / `]` | Ruota il pattern del canale selezionato a Sinistra / Destra di 1 step |
-| `Su / Giu` | Volume canale selezionato +/-2% (`Shift`: +/-8%) |
-| `Tab` / `Esc` | Apri / chiudi overlay `PRO HUD` |
-| `Cmd/Ctrl + Z` | Undo sequencer (`Shift + Cmd/Ctrl + Z`: Redo) |
-
----
-
-# 9. Riferimento Completo Parametri APVTS ({param_count} Parametri)
-
-{render_param_tables(params, 'it')}
-"""
+def extract_delay_sync() -> list[tuple[int, str, float]]:
+    ids = read_text("src/core/ParamIds.h")
+    m = re.search(r'DELAY_SYNC\s*=\s*"delay_sync";\s*//\s*(.+)', ids)
+    pairs = re.findall(r"(\d)=([\w/]+)", m.group(1)) if m else []
+    mul = [float(x) for x in re.search(r"divMul\[\]\s*=\s*\{([^}]+)\}", read_text(PP)).group(1).replace("f", "").split(",")]
+    if len(pairs) != len(mul):
+        raise SourceDrift("delay sync names (ParamIds.h) and multipliers (PluginProcessor.cpp) differ")
+    return [(int(i), name, mul[int(i)]) for i, name in pairs]
+
+
+def extract_fx_names(ch_fx: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [(a.split(": ", 1)[-1], b.split(": ", 1)[-1]) for a, b in ch_fx]
+
+
+def extract_shortcuts() -> None:
+    """Guard: the keys the manual documents are still handled in OldSchoolBoxView::keyPressed."""
+    txt = read_text("src/PluginEditor.cpp")
+    body = txt[txt.index("bool OldSchoolBoxView::keyPressed"):]
+    body = body[:body.index("void OldSchoolBoxView::refreshSceneVisuals")]
+    for needle in ["spaceKey", "tabKey", "escapeKey", "upKey", "downKey", "'['", "']'"]:
+        if needle not in body:
+            raise SourceDrift(f"PluginEditor.cpp: shortcut {needle} no longer handled")
+    guard("src/PluginEditor.cpp", 'kNames[4] = { "ALL ON", "NO KICK", "DRUMS ONLY", "ACID ONLY" };',
+          "static constexpr uint8_t kMasks[4] = { 0x00u, 0x01u, 0xC0u, 0x3Fu };")
+
+
+def extract_mute_groups() -> list[tuple[str, int]]:
+    txt = read_text("src/PluginEditor.cpp")
+    masks = re.search(r"kMasks\[4\]\s*=\s*\{([^}]+)\}", txt).group(1)
+    names = re.search(r'kNames\[4\]\s*=\s*\{([^}]+)\}', txt[txt.index("Quantized Mute Groups"):]).group(1)
+    return list(zip(re.findall(r'"([^"]+)"', names), [int(x.strip().rstrip("uU"), 16) for x in masks.split(",")]))
+
+
+# ---------------------------------------------------------------------------
+# Host text: a Python mirror of src/core/ParamText.h (toText), checked against the
+# strings asserted in tests/state_probe.cpp by `--self-check`.
+# ---------------------------------------------------------------------------
+def lround(x: float) -> int:
+    return int(math.floor(abs(x) + 0.5)) * (1 if x >= 0 else -1)
+
+
+NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+
+class HostText:
+    def __init__(self, k: dict):
+        self.bypass = k["pt_bypass"][0]
+        self.silent = k["pt_silent"][0] * 1e-4
+        self.drive_off = k["pt_drive_off"][0]
+        self.wash_lp_top, self.wash_lp_end = 18000.0, 160.0
+        self.wash_hp_start, self.wash_hp_gain = k["wash_hp"]
+
+    def dj_hz(self, v: float) -> float:
+        a = abs(v)
+        if v < 0.0:
+            return self.wash_lp_top * math.pow(self.wash_lp_end / self.wash_lp_top, a)
+        return self.wash_hp_start * math.pow(self.wash_hp_gain, a)
+
+    @staticmethod
+    def note(hz: float) -> str:
+        if hz <= 8.0:
+            return ""
+        midi = min(127, max(0, lround(69.0 + 12.0 * math.log2(hz / 440.0))))
+        return NOTE_NAMES[midi % 12] + str(midi // 12 - 1)
+
+    @staticmethod
+    def hz_text(hz: float) -> str:
+        if hz >= 1000.0:
+            return f"{hz / 1000.0:.2f} kHz"
+        if hz < 100.0:
+            return f"{hz:.1f} Hz"
+        return f"{lround(hz)} Hz"
+
+    @staticmethod
+    def db_text(db: float, decimals: int) -> str:
+        scale = 10.0 ** decimals
+        r = lround(db * scale) / scale
+        if r == 0.0:
+            r = 0.0
+        n = f"{r:.{decimals}f}" if decimals > 0 else str(int(r))
+        return ("+" if r > 0.0 else "") + n + " dB"
+
+    def text(self, kind: str, v: float, slope: float = 0.0, decimals: int = 0) -> str:
+        if kind == "Hz":
+            scale = 10.0 ** decimals
+            shown = lround(v * scale) / scale
+            note = self.note(shown)
+            hz = f"{shown:.{decimals}f}" if decimals > 0 else str(int(shown))
+            return hz + " Hz" + (f" ({note})" if note else "")
+        if kind == "Cutoff":
+            return self.hz_text(v)
+        if kind == "Seconds":
+            ms = v * 1000.0
+            if lround(ms) >= 1000:
+                return f"{v:.2f} s"
+            return f"{lround(ms)} ms"
+        if kind == "Gain":
+            return "-inf dB" if v <= self.silent else self.db_text(20.0 * math.log10(v), 1)
+        if kind == "Pan":
+            p = lround((v - 0.5) * 200.0)
+            if p == 0:
+                return "C"
+            return ("L " if p < 0 else "R ") + f"{abs(p)}%"
+        if kind == "DjFilter":
+            if abs(v) <= self.bypass:
+                return "BYPASS"
+            return ("LP " if v < 0.0 else "HP ") + self.hz_text(self.dj_hz(v))
+        if kind == "Drive":
+            if v < self.drive_off:
+                return "Off"
+            return self.db_text(20.0 * math.log10(1.0 + slope * v), 1)
+        return f"{lround(v * 100.0)}%"
+
+
+UNIT_LABEL = {
+    "Hz": "Hz (note)", "Cutoff": "Hz (log)", "Seconds": "s", "Gain": "dB", "Pan": "L/C/R",
+    "DjFilter": "LP/HP Hz", "Drive": "dB", "Percent": "%", "int": "index", "bool": "Off/On",
+}
+
+
+def self_check(ht: HostText) -> None:
+    """Expected strings are the ones asserted by testParamTextRoundTrip in tests/state_probe.cpp."""
+    cases = [
+        (("Seconds", 0.45, 0.0, 0), "450 ms"), (("Seconds", 2.0, 0.0, 0), "2.00 s"),
+        (("Gain", 0.8, 0.0, 0), "-1.9 dB"), (("Gain", 0.0, 0.0, 0), "-inf dB"),
+        (("Gain", 1.0, 0.0, 0), "0.0 dB"), (("Gain", 0.995, 0.0, 0), "0.0 dB"), (("Gain", 1.25, 0.0, 0), "+1.9 dB"),
+        (("Drive", 1.0, 7.5, 0), "+18.6 dB"), (("Drive", 0.0, 7.5, 0), "Off"),
+        (("Drive", 1.0, 5.0, 0), "+15.6 dB"), (("Drive", 0.3, 11.0, 0), "+12.7 dB"),
+        (("Cutoff", 20.0, 0.0, 0), "20.0 Hz"), (("Cutoff", 450.0, 0.0, 0), "450 Hz"),
+        (("Hz", 60.0, 0.0, 1), "60.0 Hz (B1)"),
+        (("DjFilter", 0.0, 0.0, 0), "BYPASS"), (("DjFilter", 0.5, 0.0, 0), "HP 513 Hz"),
+        (("DjFilter", -1.0, 0.0, 0), "LP 160 Hz"),
+        (("Pan", 0.5, 0.0, 0), "C"), (("Pan", 0.2, 0.0, 0), "L 60%"), (("Percent", 0.5, 0.0, 0), "50%"),
+    ]
+    bad = [(c, ht.text(*c[0]), c[1]) for c in cases if ht.text(*c[0]) != c[1]]
+    if bad:
+        raise SystemExit(f"host text mirror disagrees with tests/state_probe.cpp: {bad}")
+    print(f"self-check: {len(cases)} host-text strings match tests/state_probe.cpp")
+
+
+# ---------------------------------------------------------------------------
+# Data bundle
+# ---------------------------------------------------------------------------
+def build_data() -> dict:
+    run_guards()
+    k = load_constants()
+    ids = extract_param_ids()
+    buses, midi = extract_buses()
+    params = extract_params(ids, buses)
+    kinds = extract_param_text_kinds()
+    ch_fx = extract_channel_fx()
+    data = {
+        "k": k,
+        "cmake": extract_cmake(),
+        "ids": ids,
+        "buses": buses,
+        "midi": midi,
+        "titles": extract_channel_titles(),
+        "params": params,
+        "kinds": kinds,
+        "midi_presets": extract_midi_presets(ids),
+        "lfo": extract_lfo(),
+        "sampler": extract_sampler(),
+        "xy": extract_chaosillator(),
+        "themes": extract_themes(),
+        "knob_styles": extract_knob_styles(),
+        "viz": extract_viz_modes(),
+        "zoom": extract_zoom(),
+        "presets": extract_factory_presets(),
+        "scales": extract_acid_scales(),
+        "channel_fx": extract_fx_names(ch_fx),
+        "delay_sync": extract_delay_sync(),
+        "mute_groups": extract_mute_groups(),
+        "date": extract_release_date(),
+        "ht": HostText(k),
+    }
+    extract_shortcuts()
+    return data
+
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+def write_if_changed(path: pathlib.Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists() or path.read_text(encoding="utf-8") != text:
+        path.write_text(text, encoding="utf-8")
+
+
+def build_diagrams(data: dict) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for lang in ("en", "it"):
+        out.update(manual_content.diagrams_for(lang, data, manual_diagrams))
+    return out
 
 
 def main() -> int:
@@ -875,53 +954,53 @@ def main() -> int:
     ap.add_argument("--pdf", action="store_true", help="Also compile hardware-styled PDFs via pandoc + typst.")
     ap.add_argument("--out-dir", type=pathlib.Path, default=ROOT / "build", help="Output directory for generated PDFs.")
     ap.add_argument("--tag", type=str, default="", help="Override version tag in PDF filename (e.g. v0.8.5).")
+    ap.add_argument("--self-check", action="store_true", help="Check the host-text mirror against tests/state_probe.cpp and exit.")
     args = ap.parse_args()
 
-    cmake = extract_cmake()
-    id_map = extract_param_ids()
-    buses, midi = extract_buses()
-    params = extract_params(id_map, buses)
-    data = {
-        "cmake": cmake,
-        "buses": buses,
-        "midi": midi,
-        "params": params,
-        "midi_presets": extract_midi_presets(id_map),
-        "lfo": extract_lfo(),
-        "sampler": extract_sampler(),
-        "xy": extract_chaosillator(),
-        "themes": extract_themes(),
-        "factory_presets": extract_factory_presets(),
-        "scales": extract_acid_scales(),
-        "channel_fx": extract_channel_fx(),
-    }
+    data = build_data()
+    if args.self_check:
+        self_check(data["ht"])
+        return 0
+    self_check(data["ht"])
 
-    manual_dir = ROOT / "docs" / "manual"
-    manual_dir.mkdir(parents=True, exist_ok=True)
-    md_en = manual_dir / "OldSchoolBox-Manual-EN.md"
-    md_it = manual_dir / "OldSchoolBox-Manual-IT.md"
-    md_en.write_text(build_manual("en", data), encoding="utf-8")
-    md_it.write_text(build_manual("it", data), encoding="utf-8")
-    print(f"Generated Markdown manuals ({len(params)} APVTS params, {len(data['themes'])} themes, {len(data['midi_presets'])} MIDI presets):")
+    diagrams = build_diagrams(data)
+    for name, svg in diagrams.items():
+        write_if_changed(DIAGRAM_DIR / name, svg)
+    expected = set(diagrams)
+    for stale in sorted(DIAGRAM_DIR.glob("*.svg")):
+        if stale.name not in expected:
+            stale.unlink()
+
+    md = {lang: manual_content.build_manual(lang, data, img_prefix="") for lang in ("en", "it")}
+    md_en = MANUAL_DIR / "OldSchoolBox-Manual-EN.md"
+    md_it = MANUAL_DIR / "OldSchoolBox-Manual-IT.md"
+    write_if_changed(md_en, md["en"])
+    write_if_changed(md_it, md["it"])
+    n_params = len(data["params"])
+    print(f"Generated Markdown manuals ({n_params} APVTS params, {len(data['themes'])} themes, "
+          f"{len(data['midi_presets'])} MIDI presets, {len(diagrams)} diagrams):")
     print(f"  - {md_en.relative_to(ROOT)}")
     print(f"  - {md_it.relative_to(ROOT)}")
+    print(f"  - {DIAGRAM_DIR.relative_to(ROOT)}/ ({len(diagrams)} SVG files)")
 
     if args.pdf:
-        tag = args.tag.strip() or f"v{cmake['version']}"
+        tag = args.tag.strip() or f"v{data['cmake']['version']}"
         args.out_dir.mkdir(parents=True, exist_ok=True)
         tpl = ROOT / "scripts" / "manual_template.typ"
-        for code, md_path in (("EN", md_en), ("IT", md_it)):
+        for code, lang in (("EN", "en"), ("IT", "it")):
             pdf_out = args.out_dir / f"OldSchoolBox-{tag}-Manual-{code}.pdf"
+            # The PDF text differs from the Markdown only in how a diagram is embedded: GitHub
+            # needs a path relative to the .md file, Typst runs from the repository root.
+            text = manual_content.build_manual(lang, data, img_prefix="docs/manual/", pdf=True)
             cmd = [
-                "pandoc",
-                str(md_path),
+                "pandoc", "-f", "markdown-implicit_figures", "-",
                 "--wrap=none",
                 "--pdf-engine=typst",
                 f"--template={tpl}",
                 "--resource-path", str(ROOT),
                 "-o", str(pdf_out),
             ]
-            subprocess.run(cmd, check=True, cwd=str(ROOT))
+            subprocess.run(cmd, check=True, cwd=str(ROOT), input=text.encode("utf-8"))
             print(f"  - {pdf_out} ({pdf_out.stat().st_size // 1024} KB)")
 
     return 0

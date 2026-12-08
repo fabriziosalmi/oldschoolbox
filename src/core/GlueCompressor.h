@@ -4,7 +4,7 @@
 
 // Stereo "glue" bus compressor.
 // Single AMOUNT knob maps to threshold/ratio/makeup with a soft knee.
-// Uses a 2-pole Butterworth 100 Hz sidechain HPF (12 dB/oct, SSL/API thrust style)
+// Uses a 2-pole Butterworth 90 Hz sidechain HPF (12 dB/oct, SSL/API thrust style)
 // so sub-50/60 Hz kick fundamentals never pump hats/303, plus parallel NY wet/dry blend
 // to preserve punchy micro-transients.
 class GlueCompressor

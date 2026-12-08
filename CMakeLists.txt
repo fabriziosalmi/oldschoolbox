@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(OldSchoolBox VERSION 0.9.5)
+project(OldSchoolBox VERSION 0.9.6)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -94,7 +94,7 @@ target_include_directories(ref303_probe PRIVATE src tests)
 target_compile_features(ref303_probe PRIVATE cxx_std_17)
 
 add_executable(master_output_probe tests/master_output_probe.cpp)
-target_include_directories(master_output_probe PRIVATE src)
+target_include_directories(master_output_probe PRIVATE src tests)
 target_compile_features(master_output_probe PRIVATE cxx_std_17)
 
 foreach(probe acid303_probe kick_probe hats_probe aa_probe ref303_probe master_output_probe)

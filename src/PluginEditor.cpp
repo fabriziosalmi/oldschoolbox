@@ -2290,9 +2290,9 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             g.drawText("-6",  825, modY + 74, 18, 10, juce::Justification::centredLeft);
             g.drawText("-18", 825, modY + 112, 22, 10, juce::Justification::centredLeft);
 
-            // Short-Term LUFS club loudness readout (ITU-R BS.1770)
+            // Short-term loudness readout (EBU Tech 3341 'S', ITU-R BS.1770 K-weighting)
             const float lufs = processorRef.analyzer.getShortTermLufs();
-            const juce::String lufsTxt = (lufs <= -59.5f) ? "-inf LU" : (juce::String(lufs, 1) + " LU");
+            const juce::String lufsTxt = (lufs <= -59.5f) ? "-inf LUFS" : (juce::String(lufs, 1) + " LUFS");
             const auto lufsCol = (lufs > -6.0f) ? SpaceColours::neonRed
                                : (lufs > -9.5f) ? SpaceColours::themed(SpaceColours::neonYellow)
                                                 : SpaceColours::themed(SpaceColours::neonGreen);

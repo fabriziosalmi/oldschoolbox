@@ -51,6 +51,7 @@ void VoiceBank::prepare(double sr)
     // Init sidechain attack/release from current param
     const float scRel = raw(ParamId::SC_RELEASE);
     for (auto& sc : sidechain) sc.prepare(sr, scRel);
+    for (auto& ds : duckShelf) ds.prepare(sr, kDuckShelfHz);
     fxDuck.prepare(sr, 0.12f); // ~120 ms wet ducking on Master Reverb/Delay
 }
 
@@ -198,16 +199,18 @@ void VoiceBank::renderBus(int ch, float* L, float* R, int n, float vol)
 {
     const float gain = vol * (validBus(ch) ? channelVelocity[busIndex(ch)] : 1.0f);
 
-    // For bass channels: apply sidechain ducking per-sample
+    // For bass channels: apply sidechain ducking per-sample, below kDuckShelfHz or full band
     const bool isBass = (ch == OsbBus::BASS1 || ch == OsbBus::BASS2);
     const int scIdx = ch - OsbBus::BASS1;  // 0 or 1
     const auto sc = isBass ? bassIndex(scIdx) : std::size_t {};
+    const bool lowBand = isBass && lowBandDuck[sc];
 
     auto fill = [&](auto& v) {
         for (int i = 0; i < n; ++i)
         {
             float s = v.tick() * gain;
-            if (isBass) s *= sidechain[sc].tick();
+            if (lowBand) s = duckShelf[sc].process(s, sidechain[sc].tick());
+            else if (isBass) s *= sidechain[sc].tick();
             L[i] = s;
             R[i] = s;
         }
@@ -217,6 +220,7 @@ void VoiceBank::renderBus(int ch, float* L, float* R, int n, float vol)
     if (isBass && !isActive(ch))
     {
         for (int i = 0; i < n; ++i) sidechain[sc].tick();
+        duckShelf[sc].reset();
         return;  // no audio to render
     }
 

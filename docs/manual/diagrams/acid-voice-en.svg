@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="498" viewBox="0 0 840 498" role="img" font-family="'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif">
+<title>303 voice block diagram (BASS and ACID)</title>
+<desc>A sawtooth and sub oscillator feed a tanh square shaper and a pre-drive, then a diode ladder filter whose cutoff follows the filter and accent envelopes, a sub compensation tap, a RAT-style clipper with wavefolder, a FIR decimator, an optional output high-pass, a DC blocker, the amplitude envelope and the kick sidechain.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#111318"/></marker></defs>
+<rect width="840" height="498" fill="#ffffff"/>
+<rect x="8" y="24" width="824" height="106" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="37" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">OSCILLATOR (OVERSAMPLED)</text>
+<rect x="8" y="136" width="824" height="106" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="149" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">FILTER AND SHAPER</text>
+<rect x="8" y="248" width="824" height="106" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="261" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">OUTPUT PATH</text>
+<rect x="8" y="360" width="824" height="106" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+<text x="16" y="373" font-size="10.5" font-weight="bold" text-anchor="start" fill="#52525b" letter-spacing="0.6">CHANNEL</text>
+<rect x="20" y="46" width="180.5" height="58" rx="4" fill="#e4e4e7" stroke="#111318" stroke-width="1.2"/>
+<text x="110.2" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">NOTE + FLAGS</text>
+<text x="110.2" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">slide, accent</text>
+<text x="110.2" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">octave +-12</text>
+<rect x="226.5" y="46" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="316.8" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">SAW + SUB</text>
+<text x="316.8" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">polyBLEP saw</text>
+<text x="316.8" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">sub at f/2</text>
+<rect x="433" y="46" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="523.2" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">SQUARE SHAPER</text>
+<text x="523.2" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">tanh((saw+0.16)*9.5)</text>
+<text x="523.2" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">ADAA, HPF 15 Hz</text>
+<rect x="639.5" y="46" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="729.8" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">PRE-DRIVE</text>
+<text x="729.8" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">1 + 1.1*acc + 0.25*res</text>
+<polyline points="200.5,75 226.5,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="407,75 433,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="613.5,75 639.5,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="639.5" y="158" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="729.8" y="174.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">DIODE LADDER</text>
+<text x="729.8" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">cutoff from envelopes</text>
+<text x="729.8" y="206.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">k = 5.2*res + 1.6*acc</text>
+<rect x="433" y="158" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="523.2" y="182.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">SUB COMPENSATION</text>
+<text x="523.2" y="198.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">adds LP 120 Hz tap</text>
+<rect x="226.5" y="158" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="316.8" y="174.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">RAT CLIP + FOLD</text>
+<text x="316.8" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">tanh, bias, wavefolder</text>
+<text x="316.8" y="206.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">oversampled path</text>
+<rect x="20" y="158" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="110.2" y="174.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">FIR DECIMATOR</text>
+<text x="110.2" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">96 taps, 4x to 1x</text>
+<text x="110.2" y="206.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">fc 20.5 kHz</text>
+<polyline points="729.8,104 729.8,158" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="639.5,187 613.5,187" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="433,187 407,187" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="226.5,187 200.5,187" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="20" y="270" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="110.2" y="294.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">OUTPUT HPF</text>
+<text x="110.2" y="310.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">ACID: 135 Hz</text>
+<rect x="226.5" y="270" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="316.8" y="294.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">DC BLOCKER</text>
+<text x="316.8" y="310.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">18 Hz</text>
+<rect x="433" y="270" width="180.5" height="58" rx="4" fill="#f4f5f7" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="523.2" y="286.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">AMP ENVELOPE</text>
+<text x="523.2" y="302.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">tau 1.35*decay s</text>
+<text x="523.2" y="318.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">floor 45 ms</text>
+<rect x="639.5" y="270" width="180.5" height="58" rx="4" fill="#ffffff" stroke="#3f3f46" stroke-width="1.2"/>
+<text x="729.8" y="294.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">KICK SIDECHAIN</text>
+<text x="729.8" y="310.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">SC BASS1 / SC BASS2</text>
+<polyline points="165.2,216 165.2,270" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="200.5,299 226.5,299" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="407,299 433,299" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="613.5,299 639.5,299" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="639.5" y="382" width="180.5" height="58" rx="4" fill="#e4e4e7" stroke="#111318" stroke-width="1.2"/>
+<text x="729.8" y="406.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">CHANNEL STRIP</text>
+<text x="729.8" y="422.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">BASS / ACID</text>
+<polyline points="729.8,328 729.8,382" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+</svg>
