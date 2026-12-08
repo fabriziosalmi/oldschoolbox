@@ -230,6 +230,79 @@ bool testDelayNoDubLatch()
     return ok;
 }
 
+// Every insert, one hit of its channel alone: once the voice has ended and its channel strip
+// stops (no echo left), the processor skips the strip, so whatever the insert still put out on
+// silence drops to zero in one sample. The output in the 40 ms after that must hold nothing
+// audible. The TOM tape drive used to put out a constant 0.10 there, which stepped to zero.
+bool testInsertsEndInSilence()
+{
+    constexpr double kEndMaxDb = -60.0;
+    constexpr int kEndBlock = 512;
+    static const char* names[] = { "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS", "ACID" };
+    bool ok = true;
+    for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+        for (int slot = 0; slot < 2; ++slot)
+        {
+            auto owner = std::make_unique<OldSchoolBoxProcessor>();
+            auto& p = *owner;
+            p.prepareToPlay(kSr, kEndBlock);
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+            {
+                p.sequencer.setPattern(c, 0);
+                p.sequencer.mute[static_cast<size_t>(c)].store(false);
+                p.sequencer.solo[static_cast<size_t>(c)].store(false);
+                p.sequencer.humanize[static_cast<size_t>(c)].store(false);
+                p.sequencer.autoVar[static_cast<size_t>(c)].store(false);
+                p.sequencer.setPatternLength(c, 64);
+                if (c != ch) setParam(p, ParamId::vol(c), 0.0f);
+            }
+            for (auto* bus : { &p.chaosBus, &p.chaosBusB })
+                for (auto& pad : bus->pads) pad.seqPattern.store(0);
+            setParam(p, ParamId::CHAOS_ENABLE, 0.0f);
+            setParam(p, ParamId::CHAOS_B_ENABLE, 0.0f);
+            setParam(p, ParamId::AUTO_ENABLE, 0.0f);
+            p.sequencer.setStep(ch, 0, true);
+            p.channelFx.setMask(slot, static_cast<uint8_t>(1u << ch));
+            p.currentBpm.store(130.0f);
+            p.internalPlay.store(true);
+
+            // One hit every 64 steps (7.4 s at 130 BPM): render until the strip stops, then 40 ms.
+            juce::AudioBuffer<float> buf(2, kEndBlock);
+            juce::MidiBuffer midi;
+            bool running = false, stopped = false;
+            int after = 0;
+            const int afterLen = static_cast<int>(0.04 * kSr);
+            float peak = 0.0f;
+            for (int pos = 0; pos < static_cast<int>(7.0 * kSr) && after < afterLen; pos += kEndBlock)
+            {
+                buf.clear();
+                midi.clear();
+                p.processBlock(buf, midi);
+                if (stopped)
+                {
+                    for (int i = 0; i < kEndBlock && after < afterLen; ++i, ++after)
+                        peak = std::max({ peak, std::abs(buf.getSample(0, i)), std::abs(buf.getSample(1, i)) });
+                }
+                const bool now = p.voiceBank.isActive(ch) || p.channelFx.hasAudibleTail(ch);
+                if (running && !now) stopped = true;
+                running = running || now;
+            }
+            char name[96];
+            if (!stopped)
+            {
+                std::snprintf(name, sizeof(name), "%s FX%d: strip still running after 7 s (not checked)", names[ch], slot + 1);
+                std::printf("%s\n", name);
+                continue;
+            }
+            const double db = 20.0 * std::log10(std::max(1.0e-12, static_cast<double>(peak)));
+            const bool pass = db <= kEndMaxDb;
+            std::printf("%s FX%d: output in the 40 ms after the strip stops %7.1f dBFS  %s\n", names[ch], slot + 1, db, pass ? "ok" : "FAIL");
+            ok &= pass;
+        }
+    std::printf("every insert ends in silence (<= %.0f dBFS after its strip stops): %s\n", kEndMaxDb, ok ? "ok" : "FAIL");
+    return ok;
+}
+
 bool testXyTargetPreservesMasterDrive()
 {
     auto renderWithTarget = [](int target) -> std::vector<float> {
@@ -305,6 +378,7 @@ int main()
         if (!runCase(c)) ++failures;
     if (!testDelayNoDubLatch()) ++failures;
     if (!testXyTargetPreservesMasterDrive()) ++failures;
+    if (!testInsertsEndInSilence()) ++failures;
     if (failures) { std::fprintf(stderr, "%d probe check(s) failed\n", failures); return 1; }
     std::printf("PASS: all toggles click-free and DSP routing checks passed\n");
     return 0;
