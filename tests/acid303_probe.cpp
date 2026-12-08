@@ -78,6 +78,56 @@ bool check(bool ok, const char* name)
     std::printf("%s: %s\n", name, ok ? "ok" : "FAIL");
     return ok;
 }
+
+// Mean frequency over [startSec, endSec) from the rising zero crossings (linear interpolation).
+// The settings below keep one rising crossing per period: low cutoff, no resonance.
+double pitchHz(const std::vector<float>& audio, double startSec, double endSec)
+{
+    const int start = static_cast<int>(startSec * sampleRate);
+    const int end = std::min(static_cast<int>(endSec * sampleRate), static_cast<int>(audio.size()));
+    double first = -1.0, last = -1.0;
+    int crossings = 0;
+    for (int i = std::max(1, start); i < end; ++i)
+    {
+        const float a = audio[static_cast<size_t>(i - 1)];
+        const float b = audio[static_cast<size_t>(i)];
+        if (a < 0.0f && b >= 0.0f)
+        {
+            const double t = (i - 1) + static_cast<double>(a) / static_cast<double>(a - b);
+            if (first < 0.0) first = t;
+            last = t;
+            ++crossings;
+        }
+    }
+    return crossings >= 2 ? (crossings - 1) * sampleRate / (last - first) : 0.0;
+}
+
+// Two notes one 16th apart at 130 BPM, as the sequencer plays them: the first is gated off at
+// 50% (unless the second slides into it), the second starts at 115.4 ms.
+constexpr double stepSec = 60.0 / 130.0 / 4.0;
+
+std::vector<float> renderPair(const BassVoice::Params& params, int note1, int note2, bool slide)
+{
+    BassVoice voice;
+    voice.prepare(sampleRate);
+    voice.setWaveMix(0.0f);
+    voice.setSubMix(0.0f);
+    voice.setParams(params);
+    voice.trigger303(note1, 1.0f, false, false);
+    std::vector<float> audio(static_cast<size_t>(sampleRate * 0.40));
+    const int gateOff = static_cast<int>(sampleRate * stepSec * 0.5);
+    const int second = static_cast<int>(sampleRate * stepSec);
+    for (int i = 0; i < static_cast<int>(audio.size()); ++i)
+    {
+        if (i == gateOff && !slide)
+            voice.noteOff();
+        if (i == second)
+            voice.trigger303(note2, 1.0f, slide, false);
+        audio[static_cast<size_t>(i)] = voice.tick();
+    }
+    return audio;
+}
+
 }
 
 int main()
@@ -125,6 +175,23 @@ int main()
     ok &= check(high.hfRatio > low.hfRatio * 1.6, "resonance reshapes spectrum");
     ok &= check(high.zeroCrossings > low.zeroCrossings * 1.25, "resonance adds HF motion");
     ok &= check(slideMetrics.peak > 0.04f && slideMetrics.peak < 0.98f, "slide bounded");
+
+    // Only a slid note glides. C3 -> C4, measured 5-25 ms into the second note: a plain note is
+    // at 261.6 Hz from its start; a slid one is still on its way up (45 ms RC).
+    {
+        const BassVoice::Params dry { 700.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+        const double target = 440.0 * std::pow(2.0, (60 - 69) / 12.0);
+        const auto plain = renderPair(dry, 48, 60, false);
+        const auto slid = renderPair(dry, 48, 60, true);
+        const double plainHz = pitchHz(plain, stepSec + 0.005, stepSec + 0.025);
+        const double slidHz = pitchHz(slid, stepSec + 0.005, stepSec + 0.025);
+        const double settledHz = pitchHz(slid, 0.30, 0.40);
+        std::printf("glide C3->C4 5-25 ms: plain %.1f Hz, slid %.1f Hz, slid settled %.1f Hz (target %.1f)\n",
+                    plainHz, slidHz, settledHz, target);
+        ok &= check(std::abs(plainHz / target - 1.0) < 0.02, "plain note starts at its own pitch");
+        ok &= check(slidHz < 0.8 * target, "slid note glides");
+        ok &= check(std::abs(settledHz / target - 1.0) < 0.02, "slid note reaches its pitch");
+    }
 
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

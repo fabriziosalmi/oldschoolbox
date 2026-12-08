@@ -147,7 +147,7 @@ Hardware-modeled 303 emulation with the following techniques:
 - **Self-oscillation tuning**: feedback gain calibrated for clean sine at high resonance
 - **Accent side-effect**: accent increases filter decay time, not just level
 - **Capacitor accumulation**: filter envelope does not reset on legato (charge buildup)
-- **Asymmetric slide**: portamento is faster ascending than descending
+- **Asymmetric slide**: only slid notes glide, faster ascending than descending; a plain note starts at its own pitch
 - **Gate click transient**: 0.5 ms DC bump at note onset
 - **VCA bleed**: 0.03% signal leakage when gate is closed
 - **Pre-filter drive**: accent-modulated input saturation

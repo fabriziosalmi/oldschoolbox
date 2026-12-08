@@ -9,7 +9,7 @@
 // - oversampled to ~176-192 kHz at every host rate (cleaner resonance/drive harmonics)
 // - Accent shortens decay (circuit side-effect)
 // - Capacitor accumulation (envelope doesn't reset on legato)
-// - Asymmetric slide (up faster, down slower — RC circuit behavior)
+// - Asymmetric slide on slid notes only (up faster, down slower — RC circuit behavior)
 // - Gate click transient (VCA DC bump)
 // - VCA bleed (subtle oscillator leakage when "off")
 // - Post-filter waveshaping + DC blocker
@@ -95,7 +95,11 @@ struct BassVoice
         targetFreq = midiNoteToHz(midiNote);
         const bool wasActive = active;
         const bool retrigger = !slide || !wasActive;
-        if (!wasActive) currentFreq = targetFreq;
+        // Only a slid note glides. A plain note starts at its own pitch even while the previous one
+        // is still releasing (with a 50% gate it always is), as on the TB-303, where the slide RC is
+        // switched in by the slide flag alone. Before, every note glided: a plain C3 -> C4 step
+        // averaged 168 Hz over its first 5-25 ms instead of 261.6 Hz (acid303_probe).
+        if (retrigger) currentFreq = targetFreq;
         vel = velocity;
         stepAccent = accented ? 1.0f : 0.0f;
         if (accented)
