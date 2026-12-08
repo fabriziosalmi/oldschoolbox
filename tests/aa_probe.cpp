@@ -43,6 +43,34 @@ std::vector<float> renderKick(double sr, KickVoice::Params p)
     return x;
 }
 
+// 303 square path as the voice runs it (PolyBLEP saw -> square shaper -> 4x FIR decimation),
+// once through the voice's own ADAA shaper step and once through plain fastTanh. No drift,
+// ladder or resonance in the way, so the comparison isolates the shaper's aliasing.
+std::vector<float> renderSquarePath(double sr, double f0, bool adaa)
+{
+    const int fac = 4;
+    const double os = sr * fac;
+    FirDecimator fir;
+    fir.prepare(os);
+    double phase = 0.0, u1 = (0.16 - 1.0) * 9.5, F1 = BassVoice::fastTanhIntegral(u1);
+    const double dt = f0 / os;
+    const float fd = static_cast<float>(dt);
+    std::vector<float> out;
+    for (int i = 0; i < static_cast<int>(sr * 6.5); ++i)
+    {
+        for (int k = 0; k < fac; ++k)
+        {
+            phase += dt; if (phase >= 1.0) phase -= 1.0;
+            const float t = static_cast<float>(phase);
+            const float saw = 2.0f * t - 1.0f - BassVoice::polyBLEP(t, fd);
+            const double u = (static_cast<double>(saw) + 0.16) * 9.5;
+            fir.push(adaa ? BassVoice::shapeSquareAdaa(u, u1, F1) : fastTanh(static_cast<float>(u)));
+        }
+        out.push_back(fir.output());
+    }
+    return out;
+}
+
 bool check(bool ok, const char* name) { std::printf("%s: %s\n", name, ok ? "ok" : "FAIL"); return ok; }
 }
 
@@ -69,7 +97,21 @@ int main()
     const auto ka = spec::aliasVsReference(kTest, kRef, 16384, 1024);
     std::printf("kick excessVsRef peak=%.1f dB rms=%.1f dB\n", ka.peakExcessDb, ka.excessRmsDb);
 
+    // ── 303 square shaper ADAA (gated: at least 10 dB less inharmonic energy than plain shaping) ──
+    double worstGain = 1e9;
+    for (int note : { 48, 60, 72 })
+    {
+        const double f0 = midiHz(note);
+        const auto plain = spec::aliasFloor(renderSquarePath(baseSr, f0, false), baseSr, f0, 262144);
+        const auto adaa  = spec::aliasFloor(renderSquarePath(baseSr, f0, true),  baseSr, f0, 262144);
+        const double gain = plain.aliasRmsDb - adaa.aliasRmsDb;
+        worstGain = std::min(worstGain, gain);
+        std::printf("303 square midi %d: inharmonic plain %.1f dB | ADAA %.1f dB | gain %.1f dB\n",
+                    note, plain.aliasRmsDb, adaa.aliasRmsDb, gain);
+    }
+
     bool ok = true;
+    ok &= check(worstGain >= 10.0, "303 square shaper ADAA removes >= 10 dB of aliasing");
     ok &= check(std::isfinite(ba.peakExcessDb) && std::isfinite(ka.peakExcessDb), "spectra finite");
     ok &= check(bFin && bPeak < 1.0f, "303 render finite + bounded");
     ok &= check(ka.peakExcessDb < -45.0, "kick alias floor < -45 dB");
