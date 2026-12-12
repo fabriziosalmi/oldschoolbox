@@ -63,6 +63,11 @@ jobs:
           echo "$PERF_OUT" | grep -q "allocations inside processBlock: 0"
           echo "$PERF_OUT" | grep -q "malloc/calloc/realloc inside processBlock: 0"
 
+      - name: CITATION.cff names the current release
+        run: |
+          python3 scripts/sync_citation.py --check
+          python3 scripts/test_sync_citation.py
+
       - name: Verify procedural manuals are in sync
         run: |
           python3 scripts/generate_manuals.py
