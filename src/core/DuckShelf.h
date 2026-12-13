@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
 
 // Kick ducking below the shelf frequency only: an RBJ low shelf (slope S = 1) whose gain
@@ -13,39 +14,51 @@ class DuckShelf
 public:
     void prepare(double sampleRate, double shelfHz)
     {
-        const double w0 = 2.0 * 3.14159265358979323846 * shelfHz / sampleRate;
-        cosW = static_cast<float>(std::cos(w0));
-        alpha = static_cast<float>(std::sin(w0) / 2.0 * std::sqrt(2.0));  // S = 1: independent of the gain
+        storedSr = std::max(8000.0, sampleRate);
+        setFrequency(shelfHz);
         reset();
     }
 
-    void reset() noexcept { x1 = x2 = y1 = y2 = 0.0f; }
+    void setFrequency(double shelfHz) noexcept
+    {
+        const double clamped = std::clamp(shelfHz, 40.0, std::min(800.0, storedSr * 0.25));
+        if (std::abs(clamped - lastHz) < 0.05) return;
+        lastHz = clamped;
+        const double w0 = 2.0 * 3.14159265358979323846 * clamped / storedSr;
+        cosW  = std::cos(w0);
+        alpha = std::sin(w0) / 2.0 * std::sqrt(2.0);  // S = 1: independent of the gain
+    }
+
+    void reset() noexcept { x1 = x2 = y1 = y2 = 0.0; }
 
     // gain: linear low-band gain from the sidechain ducker (1 = no duck).
     float process(float x, float gain) noexcept
     {
+        const double xd = static_cast<double>(x);
         if (gain >= 1.0f - 1.0e-6f)
         {
             // at rest: the identity, with the state kept as the identity filter would leave it
-            x2 = x1; x1 = x;
-            y2 = y1; y1 = x;
+            x2 = x1; x1 = xd;
+            y2 = y1; y1 = xd;
             return x;
         }
-        const float A = std::sqrt(gain), sA = std::sqrt(A);
-        const float ap = A + 1.0f, am = A - 1.0f, k = 2.0f * sA * alpha;
-        const float inv = 1.0f / (ap + am * cosW + k);
-        const float b0 = A * (ap - am * cosW + k) * inv;
-        const float b1 = 2.0f * A * (am - ap * cosW) * inv;
-        const float b2 = A * (ap - am * cosW - k) * inv;
-        const float a1 = -2.0f * (am + ap * cosW) * inv;
-        const float a2 = (ap + am * cosW - k) * inv;
-        const float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-        x2 = x1; x1 = x;
+        const double A = std::sqrt(std::max(1.0e-6, static_cast<double>(gain)));
+        const double sA = std::sqrt(A);
+        const double ap = A + 1.0, am = A - 1.0, k = 2.0 * sA * alpha;
+        const double inv = 1.0 / (ap + am * cosW + k);
+        const double b0 = A * (ap - am * cosW + k) * inv;
+        const double b1 = 2.0 * A * (am - ap * cosW) * inv;
+        const double b2 = A * (ap - am * cosW - k) * inv;
+        const double a1 = -2.0 * (am + ap * cosW) * inv;
+        const double a2 = (ap + am * cosW - k) * inv;
+        const double y = b0 * xd + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = xd;
         y2 = y1; y1 = y;
-        return y;
+        return static_cast<float>(y);
     }
 
 private:
-    float cosW = 1.0f, alpha = 0.0f;
-    float x1 = 0.0f, x2 = 0.0f, y1 = 0.0f, y2 = 0.0f;
+    double storedSr = 44100.0, lastHz = -1.0;
+    double cosW = 1.0, alpha = 0.0;
+    double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
 };

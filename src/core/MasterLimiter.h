@@ -36,6 +36,7 @@ public:
         fastRelCoef   = static_cast<float>(std::exp(-1.0 / (0.035 * sampleRate))); // 35 ms transient recovery
         slowAtkCoef   = static_cast<float>(std::exp(-1.0 / (0.025 * sampleRate))); // 25 ms sustained-program detector
         slowRelCoef   = static_cast<float>(std::exp(-1.0 / (0.140 * sampleRate))); // 140 ms smooth sustained release
+        bypassStep    = static_cast<float>(1.0 / std::max(1.0, 0.005 * sampleRate)); // 5 ms click-free bypass ramp
         reset();
     }
 
@@ -61,7 +62,16 @@ public:
         threshold = std::clamp(t, 0.5f, 1.0f);
         thresholdDb = 20.0f * std::log10(threshold);
     }
-    void setCeiling(float c) { ceiling = std::clamp(c, 0.80f, 0.966f); } // max -0.3 dBTP
+    void setCeiling(float c) { ceiling = std::clamp(c, 0.70f, 0.966f); } // -3.1..-0.3 dBTP
+    void setCeilingDb(float dB)
+    {
+        const float c = std::pow(10.0f, std::clamp(dB, -3.0f, -0.3f) / 20.0f);
+        setCeiling(c);
+        // Keep limiter knee/threshold tracking the user ceiling proportionally (default -0.3 dBTP -> 0.90)
+        setThreshold(std::clamp(c * (0.90f / 0.966f), 0.50f, 0.966f));
+    }
+    void setBypass(bool b) noexcept { bypassed = b; }
+    bool isBypassed() const noexcept { return bypassed; }
     void setHeadroomDb(float dB)
     {
         headroomGain = std::pow(10.0f, dB / 20.0f);
@@ -134,11 +144,23 @@ public:
         }
         lastGrDb = grDb;
 
+        // Click-free bypass crossfade while preserving constant lookaheadSamples latency
+        const float activeTarget = bypassed ? 0.0f : 1.0f;
+        activeMix = (activeTarget > activeMix) ? std::min(activeTarget, activeMix + bypassStep)
+                                               : std::max(activeTarget, activeMix - bypassStep);
+
+        const float dryDelL = outL / std::max(1.0e-6f, headroomGain);
+        const float dryDelR = outR / std::max(1.0e-6f, headroomGain);
+
         outL *= gain;
         outR *= gain;
 
-        L = softCeil(outL);
-        R = softCeil(outR);
+        const float limL = softCeil(outL);
+        const float limR = softCeil(outR);
+        L = dryDelL + activeMix * (limL - dryDelL);
+        R = dryDelR + activeMix * (limR - dryDelR);
+        if (bypassed && activeMix <= 0.001f)
+            lastGrDb = 0.0f;
     }
 
     float getGainReductionDb() const
@@ -179,6 +201,9 @@ private:
     float  thresholdDb      = -0.72424f; // 20 * log10(0.92)
     float  ceiling          = 0.966f; // -0.3 dBTP
     float  headroomGain     = 1.0f;
+    bool   bypassed         = false;
+    float  activeMix        = 1.0f;
+    float  bypassStep       = 0.0045f;
     int    writePos         = 0;
     std::array<float, kMaxLookahead> delayL {};
     std::array<float, kMaxLookahead> delayR {};

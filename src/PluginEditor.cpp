@@ -475,6 +475,74 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     wireIsoBtn(isoMidButton,  "MID", "3-Band DJ Isolator: Kill MID (250 Hz..2.5 kHz, 5 ms anti-click)", ParamId::ISO_KILL_MID, isoMidAtt);
     wireIsoBtn(isoLowButton,  "LOW", "3-Band DJ Isolator: Kill LOW (< 250 Hz, 5 ms anti-click)", ParamId::ISO_KILL_LOW, isoLowAtt);
 
+    // ── Master Header Controls: BYP | LIM | MONO | DIM | PNC (Phase 2 Master Unit Upgrade) ──
+    auto wireMasterHeaderToggle = [&](juce::TextButton& btn, const char* txt, const char* tip,
+                                      const char* paramId,
+                                      std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>& att,
+                                      const char* compId = "compactPill") {
+        btn.setComponentID(compId);
+        btn.setButtonText(txt);
+        btn.setTooltip(tip);
+        btn.setClickingTogglesState(true);
+        att = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+            processorRef.apvts, paramId, btn);
+        addAndMakeVisible(btn);
+    };
+    wireMasterHeaderToggle(masterFxBypassButton,  "BYP",  "Master FX A/B Bypass (latency-compensated, click-free)",
+                           ParamId::MASTER_FX_BYPASS, masterFxBypassAtt, "isoKill");
+    wireMasterHeaderToggle(masterLimButton,       "LIM",  "Master True-Peak Limiter ON/OFF (preserves DAW lookahead latency)",
+                           ParamId::MASTER_LIM_ON, masterLimAtt);
+    wireMasterHeaderToggle(masterMonoCheckButton, "MONO", "Full-Band Mono Monitor Check (verify club PA mono compatibility)",
+                           ParamId::MASTER_MONO_CHECK, masterMonoCheckAtt);
+    wireMasterHeaderToggle(masterDimButton,       "DIM",  "Monitor Dim -18 dB (click-free)",
+                           ParamId::MASTER_DIM, masterDimAtt);
+
+    masterPanicButton.setComponentID("isoKill");
+    masterPanicButton.setButtonText("PNC");
+    masterPanicButton.setTooltip("PANIC: Kill all active Reverb, Delay, Spiral, Chaosillator tails & Sampler pads");
+    masterPanicButton.onClick = [this] {
+        processorRef.requestPanic();
+        masterClipLatched = false;
+        processorRef.analyzer.resetTruePeakMax();
+        MusicalUnits::hud().text = "MASTER  PANIC — ALL TAILS KILLED";
+        MusicalUnits::hud().activeParamId.clear();
+        MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+        repaint();
+    };
+    addAndMakeVisible(masterPanicButton);
+
+    // Master Face A extra toggles: DRIVE PRE/POST, Pre-Limiter CLIP amount, Glue NY parallel mix
+    wireMasterHeaderToggle(masterDrivePostButton, "PRE", "Master Drive routing: PRE-FX (before Verb/Delay) or POST-FX (saturates tails)",
+                           ParamId::MASTER_DRIVE_POST, masterDrivePostAtt);
+    masterDrivePostButton.onStateChange = [this] {
+        masterDrivePostButton.setButtonText(masterDrivePostButton.getToggleState() ? "PST" : "PRE");
+    };
+    masterDrivePostButton.setButtonText(masterDrivePostButton.getToggleState() ? "PST" : "PRE");
+
+    masterClipButton.setComponentID("compactPill");
+    masterClipButton.setTooltip("Pre-Limiter 2x Oversampled Transient Clipper (Click: 0% / 35% / 70% / 100%)");
+    masterClipButton.onClick = [this] {
+        auto* param = processorRef.apvts.getParameter(ParamId::MASTER_CLIP);
+        const float cur = processorRef.apvts.getRawParameterValue(ParamId::MASTER_CLIP)->load();
+        const float next = (cur < 0.15f) ? 0.35f : (cur < 0.55f) ? 0.70f : (cur < 0.85f) ? 1.0f : 0.0f;
+        param->setValueNotifyingHost(next);
+        MusicalUnits::publishHud("MASTER CLIP", ParamId::MASTER_CLIP, next);
+        repaint(0, getHeight() - MASTER_H, getWidth(), MASTER_H);
+    };
+    addAndMakeVisible(masterClipButton);
+
+    masterCompMixButton.setComponentID("compactPill");
+    masterCompMixButton.setTooltip("Glue Compressor NY Parallel Mix (Click: 100% / 75% / 50%)");
+    masterCompMixButton.onClick = [this] {
+        auto* param = processorRef.apvts.getParameter(ParamId::MASTER_COMP_MIX);
+        const float cur = processorRef.apvts.getRawParameterValue(ParamId::MASTER_COMP_MIX)->load();
+        const float next = (cur > 0.85f) ? 0.75f : (cur > 0.60f) ? 0.50f : 1.0f;
+        param->setValueNotifyingHost(next);
+        MusicalUnits::publishHud("GLUE NY MIX", ParamId::MASTER_COMP_MIX, next);
+        repaint(0, getHeight() - MASTER_H, getWidth(), MASTER_H);
+    };
+    addAndMakeVisible(masterCompMixButton);
+
     themeButton.setComponentID("themeBtn");
     themeButton.setButtonText(uiCtx.palette.name);
     themeButton.setTooltip("Switch Hardware Theme (18 skins) — Click: Next | Shift+Click: Pick from Menu");
@@ -1370,6 +1438,14 @@ void OldSchoolBoxView::timerCallback()
 
     const float rawL = std::min(1.0f, processorRef.analyzer.getPeakL());
     const float rawR = std::min(1.0f, processorRef.analyzer.getPeakR());
+    if (processorRef.masterClipping.load(std::memory_order_relaxed))
+        masterClipLatched = true;
+    const float clipVal = processorRef.apvts.getRawParameterValue(ParamId::MASTER_CLIP)->load();
+    masterClipButton.setButtonText(clipVal <= 0.01f ? "CLP" : ("C" + juce::String(static_cast<int>(std::lround(clipVal * 100.0f)))));
+    masterClipButton.setToggleState(clipVal > 0.01f, juce::dontSendNotification);
+    const float nyVal = processorRef.apvts.getRawParameterValue(ParamId::MASTER_COMP_MIX)->load();
+    masterCompMixButton.setButtonText("NY" + juce::String(static_cast<int>(std::lround(nyVal * 100.0f))));
+    masterCompMixButton.setToggleState(nyVal < 0.99f, juce::dontSendNotification);
     masterMeterL = (rawL > masterMeterL) ? (masterMeterL + 0.65f * (rawL - masterMeterL)) : (masterMeterL * 0.88f);
     masterMeterR = (rawR > masterMeterR) ? (masterMeterR + 0.65f * (rawR - masterMeterR)) : (masterMeterR * 0.88f);
     if (masterMeterL >= masterPeakHoldL) { masterPeakHoldL = masterMeterL; masterPeakTicksL = 30; }
@@ -1731,6 +1807,33 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
         };
         if (checkPill(bay.samplerABay, processorRef.chaosBus, 0)) return;
         if (checkPill(bay.samplerBBay, processorRef.chaosBusB, 1)) return;
+
+        // Click on Master CLIP LED -> clear clip latch + reset True-Peak max hold
+        const auto clipLedR = juce::Rectangle<int>(436, modY + 114, 42, 18);
+        if (!masterFlipped && clipLedR.contains(e.x, e.y))
+        {
+            masterClipLatched = false;
+            processorRef.analyzer.resetTruePeakMax();
+            repaint(clipLedR.expanded(6));
+            return;
+        }
+        // Click on Master Loudness / True-Peak readout -> cycle LUFS-S / LUFS-M / LUFS-I / dBTP (Right-click: reset)
+        const auto lufsR = juce::Rectangle<int>(780, modY + 142 - 16, 66, 16);
+        if (lufsR.contains(e.x, e.y))
+        {
+            if (e.mods.isRightButtonDown())
+            {
+                masterClipLatched = false;
+                processorRef.analyzer.resetTruePeakMax();
+                processorRef.analyzer.resetIntegratedLufs();
+            }
+            else
+            {
+                masterLoudnessMode = (masterLoudnessMode + 1) % 4;
+            }
+            repaint(lufsR.expanded(6));
+            return;
+        }
     }
 }
 
@@ -2180,7 +2283,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
         // ── CENTER BAY (x = 432..848): MASTER OUT + FLIPPABLE FX (DRIVE/COMP/WASH <-> REVERB/DELAY) ──
         {
             const auto b2 = bay.masterBay;
-            drawBottomStripFrame(b2, "M", masterFlipped ? "MASTER // FX B" : "MASTER // FX A", mstrCol);
+            drawBottomStripFrame(b2, "M", "MASTER", mstrCol);
 
             g.setFont(SpaceArt::silkFont(8.2f, true));
             g.setColour(SpaceColours::txtDim());
@@ -2225,13 +2328,17 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
 
             if (!masterFlipped)
             {
-                // CLIP LED under DRIVE
-                const int clipX = 448, clipY = modY + 120;
-                g.setColour(isClipping ? SpaceColours::neonRed : SpaceColours::neonRed.withAlpha(0.20f));
+                // Latched true-CLIP / overload LED under DRIVE (click to clear)
+                const float clipAct = processorRef.analyzer.getClipActivity();
+                const bool  clipLit = isClipping || masterClipLatched;
+                const int clipX = 438, clipY = modY + 120;
+                g.setColour(clipLit ? SpaceColours::neonRed
+                                    : (clipAct > 0.05f ? SpaceColours::themed(SpaceColours::neonOrange)
+                                                       : SpaceColours::neonRed.withAlpha(0.20f)));
                 g.fillEllipse(static_cast<float>(clipX), static_cast<float>(clipY), 7.0f, 7.0f);
-                g.setFont(SpaceArt::monoFont(7.2f, true));
-                g.setColour(isClipping ? SpaceColours::neonRed : SpaceColours::txtDim());
-                g.drawText("CLIP", clipX + 10, clipY - 1, 30, 10, juce::Justification::centredLeft);
+                g.setFont(SpaceArt::monoFont(6.8f, true));
+                g.setColour(clipLit ? SpaceColours::neonRed : SpaceColours::txtDim());
+                g.drawText("CLIP", clipX + 9, clipY - 1, 24, 10, juce::Justification::centredLeft);
 
                 // Vertical 1176/SSL-style Gain Reduction (GR) meter right next to COMP GLUE knob
                 const float grDb = processorRef.analyzer.getCompGrDb();
@@ -2264,17 +2371,26 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                 g.drawText("DRV", 693, modY + 118, 20, 12, juce::Justification::centredRight);
             }
 
-            // Always-visible Center MASTER OUT L/R Stereo Meter
+            // Always-visible Center MASTER OUT L/R Stereo Meter (True Logarithmic dB scale: -48..0 dB)
+            auto linToLogBar = [](float v) -> float {
+                if (v <= 1.0e-4f) return 0.0f;
+                const float db = 20.0f * std::log10(v);
+                return std::clamp((db + 48.0f) / 48.0f, 0.0f, 1.0f);
+            };
             const float liveL = std::max(masterMeterL, std::min(1.0f, processorRef.analyzer.getPeakL()));
             const float liveR = std::max(masterMeterR, std::min(1.0f, processorRef.analyzer.getPeakR()));
+            const float logL  = linToLogBar(liveL);
+            const float logR  = linToLogBar(liveR);
+            const float holdLogL = linToLogBar(std::max(masterPeakHoldL, liveL));
+            const float holdLogR = linToLogBar(std::max(masterPeakHoldR, liveR));
             auto drawMasterBar = [&](float bx, float val, float pkHold)
             {
-                const auto r = juce::Rectangle<float>(bx, static_cast<float>(modY + 38), 14.0f, static_cast<float>(modH - 50));
+                const auto r = juce::Rectangle<float>(bx, static_cast<float>(modY + 38), 13.0f, static_cast<float>(modH - 52));
                 g.setColour(SpaceColours::oledBg());
                 g.fillRoundedRectangle(r, 2.5f);
                 const auto inner = r.reduced(2.0f);
                 SpaceArt::drawLedBar(g, inner, val, 14, true, false);
-                if (pkHold > 0.05f)
+                if (pkHold > 0.02f)
                 {
                     const float py = inner.getBottom() - std::clamp(pkHold, 0.0f, 1.0f) * inner.getHeight();
                     g.setColour(juce::Colours::white.withAlpha(0.92f));
@@ -2283,23 +2399,58 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
                 g.setColour(SpaceColours::borderSubtle());
                 g.drawRoundedRectangle(r, 2.5f, 0.8f);
             };
-            drawMasterBar(790.0f, liveL, std::max(masterPeakHoldL, liveL));
-            drawMasterBar(808.0f, liveR, std::max(masterPeakHoldR, liveR));
-            g.setFont(SpaceArt::monoFont(6.5f, true));
+            drawMasterBar(788.0f, logL, holdLogL);
+            drawMasterBar(804.0f, logR, holdLogR);
+            // Dedicated 4 px Master Limiter GR bar (top-down red/amber) next to L/R meter
+            {
+                const float limGr = processorRef.analyzer.getLimGrDb();
+                const auto lgrR = juce::Rectangle<float>(820.0f, static_cast<float>(modY + 38), 4.0f, static_cast<float>(modH - 52));
+                g.setColour(SpaceColours::oledBg());
+                g.fillRoundedRectangle(lgrR, 1.5f);
+                const float grFrac = std::clamp(limGr / 12.0f, 0.0f, 1.0f);
+                if (grFrac > 0.01f)
+                {
+                    g.setColour(limGr > 4.0f ? SpaceColours::neonRed : SpaceColours::themed(SpaceColours::neonOrange));
+                    g.fillRoundedRectangle(lgrR.getX(), lgrR.getY(), lgrR.getWidth(), lgrR.getHeight() * grFrac, 1.0f);
+                }
+            }
+            // True log dB tick labels matching -48..0 dB scale (0 at top, -6 at 12.5%, -18 at 37.5%, -36 at 75%)
+            const float barTop = static_cast<float>(modY + 40);
+            const float barH   = static_cast<float>(modH - 56);
+            g.setFont(SpaceArt::monoFont(6.3f, true));
             g.setColour(SpaceColours::txtDim());
-            g.drawText("0",   825, modY + 36, 18, 10, juce::Justification::centredLeft);
-            g.drawText("-6",  825, modY + 74, 18, 10, juce::Justification::centredLeft);
-            g.drawText("-18", 825, modY + 112, 22, 10, juce::Justification::centredLeft);
+            g.drawText("0",   826, static_cast<int>(barTop - 4), 18, 10, juce::Justification::centredLeft);
+            g.drawText("-6",  826, static_cast<int>(barTop + barH * (6.0f  / 48.0f) - 4), 18, 10, juce::Justification::centredLeft);
+            g.drawText("-18", 826, static_cast<int>(barTop + barH * (18.0f / 48.0f) - 4), 22, 10, juce::Justification::centredLeft);
+            g.drawText("-36", 826, static_cast<int>(barTop + barH * (36.0f / 48.0f) - 4), 22, 10, juce::Justification::centredLeft);
 
-            // Short-term loudness readout (EBU Tech 3341 'S', ITU-R BS.1770 K-weighting)
-            const float lufs = processorRef.analyzer.getShortTermLufs();
-            const juce::String lufsTxt = (lufs <= -59.5f) ? "-inf LUFS" : (juce::String(lufs, 1) + " LUFS");
-            const auto lufsCol = (lufs > -6.0f) ? SpaceColours::neonRed
-                               : (lufs > -9.5f) ? SpaceColours::themed(SpaceColours::neonYellow)
-                                                : SpaceColours::themed(SpaceColours::neonGreen);
-            g.setFont(SpaceArt::monoFont(7.0f, true));
-            g.setColour(lufs <= -59.5f ? SpaceColours::txtDim() : lufsCol);
-            g.drawText(lufsTxt, 782, modY + modH - 13, 62, 11, juce::Justification::centred);
+            // Clickable Loudness / True-Peak readout: LUFS-S | LUFS-M | LUFS-I | dBTP max (R-Click resets)
+            juce::String meterTxt;
+            juce::Colour meterCol = SpaceColours::txtDim();
+            if (masterLoudnessMode == 3)
+            {
+                const float tp = processorRef.analyzer.getTruePeakMaxDb();
+                meterTxt = (tp <= -65.0f) ? "-inf dBTP" : (juce::String(tp, 1) + " dBTP");
+                meterCol = (tp > -0.4f) ? SpaceColours::neonRed
+                         : (tp > -1.5f) ? SpaceColours::themed(SpaceColours::neonYellow)
+                                        : SpaceColours::themed(SpaceColours::neonGreen);
+                if (tp <= -65.0f) meterCol = SpaceColours::txtDim();
+            }
+            else
+            {
+                const float lv = (masterLoudnessMode == 0) ? processorRef.analyzer.getShortTermLufs()
+                               : (masterLoudnessMode == 1) ? processorRef.analyzer.getMomentaryLufs()
+                                                           : processorRef.analyzer.getIntegratedLufs();
+                const char* tag = (masterLoudnessMode == 0) ? "S " : (masterLoudnessMode == 1) ? "M " : "I ";
+                meterTxt = (lv <= -59.5f) ? (juce::String(tag) + "-inf") : (juce::String(tag) + juce::String(lv, 1) + " LU");
+                meterCol = (lv <= -59.5f) ? SpaceColours::txtDim()
+                         : (lv > -6.0f)   ? SpaceColours::neonRed
+                         : (lv > -9.5f)   ? SpaceColours::themed(SpaceColours::neonYellow)
+                                          : SpaceColours::themed(SpaceColours::neonGreen);
+            }
+            g.setFont(SpaceArt::monoFont(6.9f, true));
+            g.setColour(meterCol);
+            g.drawText(meterTxt, 782, modY + modH - 13, 64, 11, juce::Justification::centred);
         }
 
         SpaceArt::drawTorxScrew(g, 11.0f, h - 10.0f, 3.6f);
@@ -2462,14 +2613,25 @@ void OldSchoolBoxView::resized()
     layoutSamplerBay(bay.samplerABay, chaosEnableButton,  chaosOpenButton,  chaosVolFader.get(),  chaosKnobs);
     layoutSamplerBay(bay.samplerBBay, chaosBEnableButton, chaosBOpenButton, chaosBVolFader.get(), chaosBKnobs);
 
-    // Center MASTER Bay: 30px header pill + always-visible OUT fader + Face A / Face B controls
-    masterFlipButton.setBounds(static_cast<int>(bay.masterBay.getRight()) - 48, modY + 6, 42, 18);
+    // Center MASTER Bay: 30px header pills [BYP|LIM|MONO|DIM|PNC|FX B] + always-visible OUT fader + Face A/B
+    {
+        const int mr = static_cast<int>(bay.masterBay.getRight());
+        masterFlipButton.setBounds     (mr - 46,  modY + 6, 40, 18);
+        masterPanicButton.setBounds    (mr - 84,  modY + 6, 34, 18);
+        masterDimButton.setBounds      (mr - 120, modY + 6, 32, 18);
+        masterMonoCheckButton.setBounds(mr - 164, modY + 6, 40, 18);
+        masterLimButton.setBounds      (mr - 200, modY + 6, 32, 18);
+        masterFxBypassButton.setBounds (mr - 238, modY + 6, 34, 18);
+    }
     if (masterVolFader) masterVolFader->setBounds(758, modY + 50, 26, modH - 68);
 
     const int fxKy = modY + 52;
-    // Face A: DRIVE, COMP, WASH
-    if (masterKnobs[0].knob) masterKnobs[0].knob->setBounds(444, fxKy, 46, 46); // DRIVE
-    if (masterKnobs[3].knob) masterKnobs[3].knob->setBounds(510, fxKy, 46, 46); // COMP
+    // Face A: DRIVE (+ PRE/POST + CLP), COMP (+ NY), WASH
+    if (masterKnobs[0].knob) masterKnobs[0].knob->setBounds(444, fxKy - 4, 46, 46); // DRIVE
+    masterDrivePostButton.setBounds(438, modY + 34, 28, 13);
+    masterClipButton.setBounds     (468, modY + 34, 28, 13);
+    if (masterKnobs[3].knob) masterKnobs[3].knob->setBounds(510, fxKy - 4, 46, 46); // COMP
+    masterCompMixButton.setBounds  (511, modY + 115, 38, 16);
     isoHighButton.setBounds(591, modY + 50, 42, 16);
     isoMidButton.setBounds (591, modY + 69, 42, 16);
     isoLowButton.setBounds (591, modY + 88, 42, 16);
@@ -2498,6 +2660,9 @@ void OldSchoolBoxView::updateMasterFaceVisibility()
     if (masterKnobs[0].knob) masterKnobs[0].knob->setVisible(faceA); // DRIVE
     if (masterKnobs[3].knob) masterKnobs[3].knob->setVisible(faceA); // COMP
     if (masterKnobs[7].knob) masterKnobs[7].knob->setVisible(faceA); // WASH
+    masterDrivePostButton.setVisible(faceA);
+    masterClipButton.setVisible(faceA);
+    masterCompMixButton.setVisible(faceA);
     isoHighButton.setVisible(faceA);
     isoMidButton.setVisible(faceA);
     isoLowButton.setVisible(faceA);

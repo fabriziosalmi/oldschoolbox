@@ -715,6 +715,239 @@ bool checkExportAndAuxParity()
     }
     return ok;
 }
+
+bool checkPhase2MasterAndPumping()
+{
+    bool ok = true;
+
+    // 1. SidechainDucker Hold (40 ms) + Curve shapes (Convex holds deeper than Exp/Lin at mid-release)
+    {
+        auto measureAtMs = [](int curve, float holdSec, double ms) {
+            SidechainDucker sc;
+            sc.prepare(kSr, 0.12f);
+            sc.setHold(kSr, holdSec);
+            sc.setCurve(curve);
+            sc.trigger(0.85f);
+            const int n = static_cast<int>(ms * 0.001 * kSr);
+            float g = 1.0f;
+            for (int i = 0; i < n; ++i) g = sc.tick();
+            return g;
+        };
+        const float gHold30 = measureAtMs(0, 0.040f, 30.0);  // inside 40 ms hold -> must stay <= 0.17
+        const float gExp120 = measureAtMs(0, 0.0f,  120.0);
+        const float gCvx120 = measureAtMs(3, 0.0f,  120.0);  // convex stays more ducked than exp/lin at mid-release
+        std::printf("  SidechainDucker: hold30ms=%.3f exp120ms=%.3f convex120ms=%.3f\n", gHold30, gExp120, gCvx120);
+        ok &= report(gHold30 < 0.20f && gCvx120 < gExp120 - 0.10f,
+                     "SidechainDucker 40 ms hold stays pinned and Convex curve pumps deeper than Exp");
+    }
+
+    // 2. SC_GHOST = false vs true when Kick is muted
+    {
+        auto measureMutedKickBassRms = [](bool ghostOn) {
+            auto owner = std::make_unique<OldSchoolBoxProcessor>();
+            auto& p = *owner;
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+            {
+                p.sequencer.setPattern(c, 0);
+                p.sequencer.solo[static_cast<size_t>(c)].store(false);
+            }
+            p.sequencer.setPattern(OsbBus::KICK,  0x0001);
+            p.sequencer.setPattern(OsbBus::BASS1, 0x0001);
+            p.sequencer.mute[OsbBus::KICK].store(true);
+            setParam(p, ParamId::SC_BASS1, 0.95f);
+            setParam(p, ParamId::SC_BASS1_LOWBAND, 0.0f); // full-band so duck is crystal clear
+            setParam(p, ParamId::SC_HOLD, 0.030f);        // 30 ms hold
+            setParam(p, ParamId::SC_GHOST, ghostOn ? 1.0f : 0.0f);
+            setParam(p, ParamId::CHAOS_ENABLE, 0.0f);
+            setParam(p, ParamId::CHAOS_B_ENABLE, 0.0f);
+            p.prepareToPlay(kSr, 256);
+            p.currentBpm.store(130.0f);
+            p.internalPlay.store(true);
+            juce::AudioBuffer<float> buf(2, 256);
+            juce::MidiBuffer midi;
+            double sq = 0.0;
+            int cnt = 0;
+            for (int b = 0; b < 8; ++b)
+            {
+                buf.clear(); midi.clear();
+                p.processBlock(buf, midi);
+                if (b >= 1 && b <= 5) // 6..35 ms: inside 30 ms hold window
+                    for (int i = 0; i < 256; ++i) { const float v = buf.getSample(0, i); sq += v * v; ++cnt; }
+            }
+            return static_cast<float>(std::sqrt(sq / std::max(1, cnt)));
+        };
+        const float rmsGhostOn  = measureMutedKickBassRms(true);
+        const float rmsGhostOff = measureMutedKickBassRms(false);
+        std::printf("  SC_GHOST muted-kick BASS1 RMS (6-35ms): ghostOn=%.4f ghostOff=%.4f\n", rmsGhostOn, rmsGhostOff);
+        ok &= report(rmsGhostOff > rmsGhostOn * 3.0f, "SC_GHOST=false stops ducking when Kick is muted");
+    }
+
+    // 3. MasterClipper bit-transparent at 0 + shaves peaks cleanly at 1.0
+    {
+        MasterClipper cl;
+        cl.prepare(kSr);
+        float L = 0.42f, R = -0.37f;
+        cl.process(L, R, 0.0f);
+        const bool bitTrans = (L == 0.42f && R == -0.37f);
+        float peakOut = 0.0f;
+        for (int i = 0; i < 4096; ++i)
+        {
+            float sL = 1.4f * static_cast<float>(std::sin(2.0 * M_PI * 100.0 * i / kSr));
+            float sR = sL;
+            cl.process(sL, sR, 1.0f);
+            if (i > 128) peakOut = std::max(peakOut, std::abs(sL));
+        }
+        std::printf("  MasterClipper: bitTrans=%d peakOut(1.4 in)=%.4f act=%.3f\n", (int)bitTrans, peakOut, cl.getActivity());
+        ok &= report(bitTrans && peakOut < 0.95f && peakOut > 0.75f && cl.getActivity() > 0.1f,
+                     "MasterClipper is bit-transparent at 0 and shaves peaks smoothly at 1.0");
+    }
+
+    // 4. MasterLimiter latency-preserving bypass (onset delta <= 1 sample)
+    {
+        auto findImpulseDelay = [](bool bypass) {
+            MasterLimiter lim;
+            lim.prepare(kSr);
+            lim.setBypass(bypass);
+            // Settle bypass ramp
+            for (int i = 0; i < 512; ++i) { float a = 0.0f, b = 0.0f; lim.process(a, b); }
+            int peakIdx = -1;
+            float best = 0.0f;
+            for (int i = 0; i < 256; ++i)
+            {
+                float a = (i == 0) ? 0.5f : 0.0f;
+                float b = a;
+                lim.process(a, b);
+                if (std::abs(a) > best) { best = std::abs(a); peakIdx = i; }
+            }
+            return peakIdx;
+        };
+        const int dOn  = findImpulseDelay(false);
+        const int dOff = findImpulseDelay(true);
+        std::printf("  MasterLimiter latency: ON=%d smp OFF=%d smp (diff=%d)\n", dOn, dOff, std::abs(dOn - dOff));
+        ok &= report(dOn > 20 && std::abs(dOn - dOff) <= 1, "MasterLimiter bypass preserves exact lookahead latency");
+    }
+
+    // 5. Master Header Controls: MONO_CHECK, DIM (-18 dB), FX_BYPASS, PANIC
+    {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            p.sequencer.setPattern(c, 0);
+            p.sequencer.solo[static_cast<size_t>(c)].store(false);
+        }
+        p.sequencer.setPattern(OsbBus::SNARE, 0x0001);
+        p.sequencer.setPatternLength(OsbBus::SNARE, 64);
+        setParam(p, ParamId::pan(OsbBus::SNARE), 0.0f); // hard LEFT
+        setParam(p, ParamId::MASTER_MONO_CHECK, 1.0f);
+        p.prepareToPlay(kSr, 256);
+        p.currentBpm.store(130.0f);
+        p.internalPlay.store(true);
+        juce::AudioBuffer<float> buf(2, 256);
+        juce::MidiBuffer midi;
+        float maxDiff = 0.0f, monoPk = 0.0f;
+        for (int b = 0; b < 10; ++b)
+        {
+            buf.clear(); midi.clear();
+            p.processBlock(buf, midi);
+            for (int i = 0; i < 256; ++i)
+            {
+                monoPk  = std::max(monoPk, std::abs(buf.getSample(0, i)));
+                maxDiff = std::max(maxDiff, std::abs(buf.getSample(0, i) - buf.getSample(1, i)));
+            }
+        }
+        std::printf("  MASTER_MONO_CHECK on hard-left Snare: peak=%.4f max|L-R|=%.6f\n", monoPk, maxDiff);
+        ok &= report(monoPk > 0.05f && maxDiff < 1.0e-5f, "MASTER_MONO_CHECK collapses full stereo bus cleanly to mono");
+
+        // DIM -18 dB check
+        auto measureDimPeak = [](bool dimOn) {
+            auto o = std::make_unique<OldSchoolBoxProcessor>();
+            auto& pr = *o;
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c) pr.sequencer.setPattern(c, 0);
+            pr.sequencer.setPattern(0, 0x0001);
+            setParam(pr, ParamId::MASTER_DIM, dimOn ? 1.0f : 0.0f);
+            pr.prepareToPlay(kSr, 256);
+            pr.currentBpm.store(130.0f);
+            pr.internalPlay.store(true);
+            juce::AudioBuffer<float> bf(2, 256);
+            juce::MidiBuffer md;
+            float pk = 0.0f;
+            for (int b = 0; b < 8; ++b)
+            {
+                bf.clear(); md.clear();
+                pr.processBlock(bf, md);
+                for (int i = 0; i < 256; ++i) pk = std::max(pk, std::abs(bf.getSample(0, i)));
+            }
+            return pk;
+        };
+        const float normPk = measureDimPeak(false);
+        const float dimPk  = measureDimPeak(true);
+        const double dimDb = 20.0 * std::log10(std::max(1.0e-6f, dimPk) / std::max(1.0e-6f, normPk));
+        std::printf("  MASTER_DIM attenuation: %.2f dB (expected -18.0 dB)\n", dimDb);
+        ok &= report(std::abs(dimDb + 18.0) < 0.4, "MASTER_DIM attenuates output by -18.0 dB");
+
+        // PANIC kills active reverb/delay tail immediately (test on finished SNARE so only reverb rings)
+        auto o2 = std::make_unique<OldSchoolBoxProcessor>();
+        auto& pr2 = *o2;
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            pr2.sequencer.setPattern(c, 0);
+            pr2.sequencer.solo[static_cast<size_t>(c)].store(false);
+        }
+        pr2.sequencer.setPattern(OsbBus::SNARE, 0x0001);
+        pr2.sequencer.setPatternLength(OsbBus::SNARE, 64);
+        setParam(pr2, ParamId::REVERB_MIX, 0.90f);
+        setParam(pr2, ParamId::REVERB_SIZE, 0.95f);
+        pr2.prepareToPlay(kSr, 256);
+        pr2.currentBpm.store(130.0f);
+        pr2.internalPlay.store(true);
+        juce::AudioBuffer<float> bf2(2, 256);
+        juce::MidiBuffer md2;
+        for (int b = 0; b < 80; ++b) { bf2.clear(); md2.clear(); pr2.processBlock(bf2, md2); } // 0.46 s: snare finished, reverb ringing
+        pr2.internalPlay.store(false);
+        pr2.sequencer.setPattern(OsbBus::SNARE, 0);
+        float prePanicPk = 0.0f;
+        for (int b = 0; b < 4; ++b)
+        {
+            bf2.clear(); md2.clear(); pr2.processBlock(bf2, md2);
+            for (int i = 0; i < 256; ++i) prePanicPk = std::max(prePanicPk, std::abs(bf2.getSample(0, i)));
+        }
+        pr2.requestPanic();
+        for (int b = 0; b < 4; ++b) { bf2.clear(); md2.clear(); pr2.processBlock(bf2, md2); } // flush lookahead + 8 Hz DC blocker (~23 ms)
+        float postPanicPk = 0.0f;
+        for (int b = 0; b < 4; ++b)
+        {
+            bf2.clear(); md2.clear(); pr2.processBlock(bf2, md2);
+            for (int i = 0; i < 256; ++i) postPanicPk = std::max(postPanicPk, std::abs(bf2.getSample(0, i)));
+        }
+        std::printf("  MASTER PANIC reverb tail: pre=%.4f post=%.6f\n", prePanicPk, postPanicPk);
+        ok &= report(prePanicPk > 0.01f && postPanicPk < 0.001f, "MASTER PANIC kills active reverb/delay tails immediately");
+    }
+
+    // 6. OutputAnalyzer: LUFS-M, LUFS-I, low-end <120 Hz phase correlation & kickScope
+    {
+        OutputAnalyzer an;
+        an.prepare(kSr);
+        an.notifyKickTrigger();
+        // Feed 0.6 s of 80 Hz out-of-phase sub (L = +sin, R = -sin)
+        for (int i = 0; i < static_cast<int>(0.6 * kSr); ++i)
+        {
+            const float s = 0.5f * static_cast<float>(std::sin(2.0 * M_PI * 80.0 * i / kSr));
+            an.process(s, -s);
+        }
+        an.publish();
+        const float lowCorrNeg = an.getLowPhaseCorr();
+        const float lufsM = an.getMomentaryLufs();
+        const float lufsI = an.getIntegratedLufs();
+        const bool kScope = an.hasKickScope();
+        std::printf("  OutputAnalyzer Phase 2: lowCorr(80Hz inv)=%.3f LUFS-M=%.1f LUFS-I=%.1f kickScope=%d\n",
+                    lowCorrNeg, lufsM, lufsI, (int)kScope);
+        ok &= report(lowCorrNeg < -0.85f && lufsM > -20.0f && lufsI > -20.0f && kScope,
+                     "OutputAnalyzer tracks <120 Hz phase correlation, LUFS-M, LUFS-I and kick-synced scope");
+    }
+
+    return ok;
+}
 } // namespace
 
 int main()
@@ -728,6 +961,7 @@ int main()
     ok &= checkChaosillatorP0();
     ok &= checkMasterChainP0();
     ok &= checkExportAndAuxParity();
+    ok &= checkPhase2MasterAndPumping();
     std::printf("\n%s: p0_quality_probe\n", ok ? "PASS" : "FAIL");
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -9,6 +9,7 @@
 #include "core/PlateReverb.h"
 #include "core/GlueCompressor.h"
 #include "core/MasterDrive.h"
+#include "core/MasterClipper.h"
 #include "core/MasterLimiter.h"
 #include "core/OutputAnalyzer.h"
 #include "core/VisualState.h"
@@ -82,7 +83,7 @@ public:
     std::atomic<float> bpmNudgePercent { 0.0f };
 
     // Lock-free audio-thread parameter snapshot for sample-accurate quantized scene switching
-    static constexpr size_t MAX_SCENE_PARAMS = 160;
+    static constexpr size_t MAX_SCENE_PARAMS = 256;
     struct SceneParamEntry
     {
         juce::RangedAudioParameter* param = nullptr;
@@ -220,6 +221,7 @@ public:
     // Master FX + analyzer (audio thread only, except analyzer which exposes atomic state)
     PlateReverb     plateReverb;
     MasterDrive     masterDrive;
+    MasterClipper   masterClipper;
     GlueCompressor  glueComp;
     MasterLimiter   masterLimiter;
     OutputAnalyzer  analyzer;
@@ -235,6 +237,8 @@ public:
     std::atomic<bool> dubThrowHeld { false };
     std::atomic<bool> killSubHeld  { false };
     std::atomic<bool> masterClipping { false };
+    std::atomic<bool> panicRequest { false };
+    void requestPanic() { panicRequest.store(true, std::memory_order_release); }
 
 private:
     static std::size_t idx(int i) { return static_cast<std::size_t>(i); }
@@ -288,6 +292,7 @@ private:
     // Per-sample parameter smoothing (~10 ms, eliminates zipper noise on live automation, #28)
     float paramSmoothAlpha = 0.002f;
     float smDrive = 0.0f, smDelayMix = 0.0f, smReverbMix = 0.0f, smCompAmt = 0.0f;
+    float smClipAmt = 0.0f;
     float smDjFilter = 0.0f;
     float smMasterVol = 1.0f;
     std::array<float, OsbBus::COUNT> smVol {};
@@ -301,6 +306,7 @@ private:
     // TIGHT / MONO<120 master switches (filters always run so their state is warm).
     std::array<float, OsbBus::COUNT> smAudible {};
     float smTight = 0.0f, smMonoSub = 0.0f;
+    float smMasterFxBypass = 0.0f, smMonoCheck = 0.0f, smDim = 0.0f;
     float toggleRampStep = 1.0f / 220.0f;
     float delaySmoothCoeff = 0.0004f, delayThrowAlpha = 0.0045f;
 

@@ -14,43 +14,95 @@
 #include "BeatLfo.h"
 #include "DuckShelf.h"
 
-// Sidechain ducker: kick triggers a click-free 1 ms attack / exponential release envelope.
+// Sidechain ducker: kick triggers a click-free 0.3 ms attack, optional peak hold (0..80 ms),
+// and selectable recovery curve (0=Exp, 1=Linear, 2=S-Curve, 3=Convex late-snap pumping).
 struct SidechainDucker
 {
     float env          = 0.0f;
     float targetEnv    = 0.0f;
-    float attackCoeff  = 0.02f;
+    float attackCoeff  = 0.07f;
     float releaseCoeff = 0.999f;
+    float relPeak      = 0.0f;
+    float relPhase     = 1.0f;
+    float relPhaseInc  = 0.0001f;
+    int   holdSamples  = 0;
+    int   holdRem      = 0;
+    int   curve        = 0; // 0=EXP, 1=LIN, 2=S-CURVE, 3=CONVEX
+    bool  inAttack     = false;
 
     void prepare(double sr, float relSec = 0.15f)
     {
-        attackCoeff = 1.0f - static_cast<float>(std::exp(-1.0 / (0.001 * sr))); // 1 ms anti-click attack
-        setRelease(sr, relSec);
-        env = targetEnv = 0.0f;
+        const double safeSr = std::max(8000.0, sr);
+        attackCoeff = 1.0f - static_cast<float>(std::exp(-1.0 / (0.0003 * safeSr))); // 0.3 ms click-free punch attack
+        setRelease(safeSr, relSec);
+        env = targetEnv = relPeak = 0.0f;
+        relPhase = 1.0f;
+        holdSamples = holdRem = 0;
+        curve = 0;
+        inAttack = false;
     }
 
     void trigger(float amount)
     {
-        targetEnv = std::clamp(amount, 0.0f, 0.98f);
+        const float clamped = std::clamp(amount, 0.0f, 0.98f);
+        if (clamped <= 1.0e-5f) return;
+        targetEnv = clamped;
+        inAttack = true;
     }
 
     void setRelease(double sr, float relSec)
     {
-        releaseCoeff = static_cast<float>(std::exp(-1.0 / (std::max(0.01, static_cast<double>(relSec)) * sr)));
+        const double safeSr  = std::max(8000.0, sr);
+        const double safeRel = std::max(0.01, static_cast<double>(relSec));
+        releaseCoeff = static_cast<float>(std::exp(-1.0 / (safeRel * safeSr)));
+        // Non-exponential shapes reach full recovery in 2.6 * relSec (matches perceived exp release)
+        relPhaseInc  = static_cast<float>(1.0 / std::max(1.0, safeRel * 2.6 * safeSr));
     }
+
+    void setHold(double sr, float holdSec)
+    {
+        holdSamples = static_cast<int>(std::lround(std::clamp(holdSec, 0.0f, 0.080f) * std::max(8000.0, sr)));
+    }
+
+    void setCurve(int c) { curve = std::clamp(c, 0, 3); }
 
     // Returns gain multiplier: 1.0 = no duck, 0.0 = fully ducked
     float tick()
     {
-        if (targetEnv > env)
+        if (inAttack)
         {
             env += attackCoeff * (targetEnv - env);
-            if (targetEnv - env < 0.01f)
-                targetEnv = 0.0f; // peak reached → switch to release
+            if (targetEnv - env < 0.005f)
+            {
+                env = targetEnv;
+                targetEnv = 0.0f;
+                inAttack = false;
+                holdRem = holdSamples;
+                relPeak = env;
+                relPhase = 0.0f;
+            }
+        }
+        else if (holdRem > 0)
+        {
+            --holdRem;
+        }
+        else if (curve == 0)
+        {
+            env *= releaseCoeff;
+        }
+        else if (relPhase < 1.0f)
+        {
+            relPhase = std::min(1.0f, relPhase + relPhaseInc);
+            if (curve == 1)
+                env = relPeak * (1.0f - relPhase);
+            else if (curve == 2)
+                env = relPeak * 0.5f * (1.0f + std::cos(3.14159265f * relPhase));
+            else
+                env = relPeak * (1.0f - relPhase * relPhase); // convex late-snap pumping
         }
         else
         {
-            env *= releaseCoeff;
+            env = 0.0f;
         }
         return 1.0f - env;
     }
@@ -77,12 +129,16 @@ public:
     void requestBassNote(int bassIdx, int midiNote);
     int  getBassNote(int bassIdx) const;
 
-    // Master FX wet ducking driven by kick (audio thread)
-    float tickFxDuck() { return fxDuck.tick(); }
+    // Master FX & Sampler wet ducking driven by kick (audio thread)
+    float tickFxDuck()      { return fxDuck.tick(); }
+    float tickSamplerDuck() { return samplerDuck.tick(); }
 
     void setLfoBank(const BeatLfoBank* bank) { lfoBank = bank; }
+    void setActiveBpm(float bpm) noexcept { activeBpm = std::clamp(bpm, 20.0f, 300.0f); }
+    void setKickAudible(bool audible) noexcept { kickAudible = audible; }
+    bool consumeKickTriggered() noexcept { const bool k = kickTriggeredFlag; kickTriggeredFlag = false; return k; }
 
-    // Kick ducking of each bass channel: below kDuckShelfHz only (DuckShelf), or the whole band.
+    // Kick ducking of each bass channel: below SC_SHELF_HZ only (DuckShelf), or the whole band.
     static constexpr double kDuckShelfHz = 150.0;
     std::array<bool, 2> lowBandDuck { true, false };
 
@@ -99,10 +155,15 @@ private:
     Perc2Voice perc2;
     std::array<BassVoice, 2> bass;
 
-    // Sidechain duckers (one per bass channel + one for Master Reverb/Delay wet)
+    // Sidechain duckers (2 bass channels + Master FX + Sampler A/B + Tom/Perc1/Perc2)
     std::array<SidechainDucker, 2> sidechain;
     std::array<DuckShelf, 2> duckShelf;
     SidechainDucker fxDuck;
+    SidechainDucker samplerDuck;
+    std::array<SidechainDucker, 3> tomPercDuck; // TOM, PERC1, PERC2
+    float activeBpm = 130.0f;
+    bool  kickAudible = true;
+    bool  kickTriggeredFlag = false;
 
     std::array<std::atomic<bool>, OsbBus::COUNT> uiTriggers {};
     std::array<std::atomic<int>,  2>             uiBassNotes {};   // init in constructor

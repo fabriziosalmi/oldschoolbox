@@ -997,9 +997,9 @@ public:
         sL = processBusChan(sL, busFxL);
         sR = processBusChan(sR, busFxR);
 
-        // 5. Euclidean gate + reverse Kick ducking (~70% depth)
+        // 5. Euclidean gate + reverse Kick ducking (depth controlled by SC_SAMPLER_DEPTH, 1.0 = no duck)
         gateEnv += gateAlpha * (gateTarget - gateEnv);
-        const float duck = 0.30f + 0.70f * kickDuckGain;
+        const float duck = std::clamp(kickDuckGain, 0.0f, 1.0f);
         const float busGain = gateEnv * duck * vol * 0.72f;
         outL = sL * busGain;
         outR = sR * busGain;

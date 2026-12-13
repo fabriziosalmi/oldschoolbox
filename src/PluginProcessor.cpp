@@ -146,8 +146,13 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     bandIsolator.prepare(sampleRate);
     chaosillator.prepare(sampleRate);
     masterDrive.prepare(sampleRate);
+    masterClipper.prepare(sampleRate);
     glueComp.prepare(sampleRate);
     masterLimiter.prepare(sampleRate);
+    smClipAmt = apvts.getRawParameterValue(ParamId::MASTER_CLIP)->load();
+    smMasterFxBypass = apvts.getRawParameterValue(ParamId::MASTER_FX_BYPASS)->load() > 0.5f ? 1.0f : 0.0f;
+    smMonoCheck = apvts.getRawParameterValue(ParamId::MASTER_MONO_CHECK)->load() > 0.5f ? 1.0f : 0.0f;
+    smDim = apvts.getRawParameterValue(ParamId::MASTER_DIM)->load() > 0.5f ? 1.0f : 0.0f;
     masterLimiter.setThreshold(0.90f);
     masterLimiter.setCeiling(0.966f); // -0.3 dBTP True-Peak ceiling (#30)
     const int limLatency = masterLimiter.getLatencySamples();
@@ -174,7 +179,32 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 {
     juce::ScopedNoDenormals noDenormals;
 
+    // ── PANIC: kill all active FX tails & Sampler pads cleanly on audio thread (0 allocs) ──
+    if (panicRequest.exchange(false, std::memory_order_acquire))
+    {
+        plateReverb.reset();
+        std::fill(delay.bufL.begin(), delay.bufL.end(), 0.0f);
+        std::fill(delay.bufR.begin(), delay.bufR.end(), 0.0f);
+        delay.tailEnergy = 0.0f;
+        delay.contentHold = 0;
+        delay.throwTailActive = false;
+        delay.throwSendEnv = 0.0f;
+        delHp1L = delHp1PrevL = delHp2L = delHp2PrevL = 0.0f;
+        delHp1R = delHp1PrevR = delHp2R = delHp2PrevR = 0.0f;
+        delLpL = delLpR = 0.0f;
+        revWetHpL = revWetHpR = revWetPrevL = revWetPrevR = 0.0f;
+        reverbContentHold = 0;
+        spiralFx.resetStates();
+        channelFx.resetStates();
+        chaosillator.reset();
+        chaosBus.stopAllPads();
+        chaosBusB.stopAllPads();
+    }
+
+    voiceBank.setKickAudible(sequencer.isChannelAudible(OsbBus::KICK));
     voiceBank.consumeUiTriggers();
+    if (voiceBank.consumeKickTriggered())
+        analyzer.notifyKickTrigger();
     if (!midi.isEmpty())
         midiInCount.fetch_add(1, std::memory_order_relaxed);
     midiLearn.processIncomingMidi(midi);
@@ -355,7 +385,21 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     float tmpL[STACK_MAX], tmpR[STACK_MAX];
     float spiralInL[STACK_MAX], spiralInR[STACK_MAX];
     float xyBusL[STACK_MAX], xyBusR[STACK_MAX];
+    float preMasterFxL[STACK_MAX], preMasterFxR[STACK_MAX];
     const int xyTarget = chaosillator.target.load(std::memory_order_relaxed);
+    const float compMixTarget  = apvts.getRawParameterValue(ParamId::MASTER_COMP_MIX)->load();
+    const bool  drivePostFx    = apvts.getRawParameterValue(ParamId::MASTER_DRIVE_POST)->load() > 0.5f;
+    const bool  masterFxBypass = apvts.getRawParameterValue(ParamId::MASTER_FX_BYPASS)->load() > 0.5f;
+    const float clipTarget     = apvts.getRawParameterValue(ParamId::MASTER_CLIP)->load();
+    const bool  limOn          = apvts.getRawParameterValue(ParamId::MASTER_LIM_ON)->load() > 0.5f;
+    const float limCeilDb      = apvts.getRawParameterValue(ParamId::MASTER_LIM_CEIL)->load();
+    const bool  monoCheckOn    = apvts.getRawParameterValue(ParamId::MASTER_MONO_CHECK)->load() > 0.5f;
+    const bool  dimOn          = apvts.getRawParameterValue(ParamId::MASTER_DIM)->load() > 0.5f;
+    voiceBank.setActiveBpm(activeBpm);
+    voiceBank.setKickAudible(sequencer.isChannelAudible(OsbBus::KICK));
+    glueComp.setMix(compMixTarget);
+    masterLimiter.setBypass(!limOn);
+    masterLimiter.setCeilingDb(limCeilDb);
 
     // True 1-sample-accurate sub-block splitting: split audio rendering at every scheduled
     // sequencer event's exact sampleOffset (identical timing at 32 or 2048 samples!)
@@ -381,6 +425,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         else
         {
             TransportSync::dispatchEvent(voiceBank, ev);
+            if (voiceBank.consumeKickTriggered())
+                analyzer.notifyKickTrigger();
         }
         ++nextEventIdx;
     }
@@ -516,10 +562,14 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         }
     }
 
-    // ── Kick-driven wet ducking envelope for Master Delay, Reverb & Chaos Bus (#15/#27) ──
+    // ── Kick-driven wet ducking envelopes for Master Delay/Reverb/Spiral and Sampler A/B (#15/#27) ──
     float fxDuckBuf[STACK_MAX];
+    float samplerDuckBuf[STACK_MAX];
     for (int i = 0; i < blockSize; ++i)
-        fxDuckBuf[i] = voiceBank.tickFxDuck();
+    {
+        fxDuckBuf[i]      = voiceBank.tickFxDuck();
+        samplerDuckBuf[i] = voiceBank.tickSamplerDuck();
+    }
 
     // ── Underground Chaos Sample Bus A & B (mixed into master pre-FX, ducked by Kick + tapped to Spiral FX) ──
     if ((chaosOn || chaosBus.isPlaying()) && chaosVol > 0.001f)
@@ -530,7 +580,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         for (int i = 0; i < blockSize; ++i)
         {
             float cL = 0.0f, cR = 0.0f;
-            chaosBus.process(cL, cR, chaosGrit, chaosVol, fxDuckBuf[i], chaosPitch, chaosOn);
+            chaosBus.process(cL, cR, chaosGrit, chaosVol, samplerDuckBuf[i], chaosPitch, chaosOn);
             analyzer.feedChaosSample(cL, cR);
             dstL[i] += cL;
             dstR[i] += cR;
@@ -546,7 +596,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         for (int i = 0; i < blockSize; ++i)
         {
             float cL = 0.0f, cR = 0.0f;
-            chaosBusB.process(cL, cR, chaosBGrit, chaosBVol, fxDuckBuf[i], chaosBPitch, chaosBOn);
+            chaosBusB.process(cL, cR, chaosBGrit, chaosBVol, samplerDuckBuf[i], chaosBPitch, chaosBOn);
             analyzer.feedChaosBSample(cL, cR);
             dstL[i] += cL;
             dstR[i] += cR;
@@ -566,10 +616,15 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         }
     }
 
-    // ── Master Drive ("Mackie 1202 Redline" 2× oversampled, smoothed #26/#28) ──
-    // Runs after non-master Chaosillator recombination so switching XY target never
-    // causes voices to bypass Master Drive.
-    if (driveAmt > 0.001f || smDrive > 0.001f)
+    // Snapshot pre-Master-FX dry mix for click-free latency-aligned A/B Master FX Bypass
+    if (masterFxBypass || smMasterFxBypass > 0.0005f)
+    {
+        std::memcpy(preMasterFxL, mainL + offset, static_cast<size_t>(blockSize) * sizeof(float));
+        std::memcpy(preMasterFxR, mainR + offset, static_cast<size_t>(blockSize) * sizeof(float));
+    }
+
+    // ── Master Drive ("Mackie 1202 Redline" 2× oversampled, smoothed #26/#28) — PRE-FX mode ──
+    if (!drivePostFx && (driveAmt > 0.001f || smDrive > 0.001f))
     {
         for (int i = 0; i < blockSize; ++i)
         {
@@ -709,6 +764,16 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         masterDcPrevR = xR;
         mainL[offset + i] = masterDcOutL;
         mainR[offset + i] = masterDcOutR;
+    }
+
+    // ── Optional POST-FX Master Drive (saturates Reverb/Delay/Spiral tails before Glue) ──
+    if (drivePostFx && (driveAmt > 0.001f || smDrive > 0.001f))
+    {
+        for (int i = 0; i < blockSize; ++i)
+        {
+            smDrive += paramSmoothAlpha * (driveAmt - smDrive);
+            masterDrive.process(mainL[offset + i], mainR[offset + i], smDrive);
+        }
     }
 
     // ── Master Glue Compressor ──
@@ -868,26 +933,62 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         killLr4LA = {}; killLr4LB = {}; killLr4RA = {}; killLr4RB = {};
     }
 
-    // ── Master output fader + peak-following limiter + NaN/Inf sanitization + analyzer tap ──
+    // ── Click-free A/B Master FX Bypass crossfade (preserves limiter latency) ──
+    if (masterFxBypass || smMasterFxBypass > 0.0005f)
+    {
+        for (int i = 0; i < blockSize; ++i)
+        {
+            smMasterFxBypass = masterFxBypass ? std::min(1.0f, smMasterFxBypass + toggleRampStep)
+                                              : std::max(0.0f, smMasterFxBypass - toggleRampStep);
+            mainL[offset + i] += smMasterFxBypass * (preMasterFxL[i] - mainL[offset + i]);
+            mainR[offset + i] += smMasterFxBypass * (preMasterFxR[i] - mainR[offset + i]);
+        }
+    }
+
+    // ── Master output fader + Pre-Limiter 2x Clipper + True-Peak Limiter + Mono Check + Dim + Analyzer ──
     const float masterVolTarget = apvts.getRawParameterValue(ParamId::MASTER_VOL)->load();
     bool clippedThisBlock = false;
     for (int i = 0; i < blockSize; ++i)
     {
         smMasterVol += paramSmoothAlpha * (masterVolTarget - smMasterVol);
+        smClipAmt   += paramSmoothAlpha * (clipTarget - smClipAmt);
+        smMonoCheck  = monoCheckOn ? std::min(1.0f, smMonoCheck + toggleRampStep)
+                                   : std::max(0.0f, smMonoCheck - toggleRampStep);
+        smDim        = dimOn       ? std::min(1.0f, smDim + toggleRampStep)
+                                   : std::max(0.0f, smDim - toggleRampStep);
         float& sL = mainL[offset + i];
         float& sR = mainR[offset + i];
         sL *= smMasterVol;
         sR *= smMasterVol;
         if (!std::isfinite(sL)) sL = 0.0f;
         if (!std::isfinite(sR)) sR = 0.0f;
-        if (std::abs(sL) > 0.90f || std::abs(sR) > 0.90f)
-            clippedThisBlock = true;
+        if (smClipAmt > 0.001f && smMasterFxBypass < 0.999f)
+            masterClipper.process(sL, sR, smClipAmt * (1.0f - smMasterFxBypass));
         masterLimiter.process(sL, sR);
+        // True clip/overload detection separated from routine 0.5-3 dB limiting
+        if (std::abs(sL) > 0.96f || std::abs(sR) > 0.96f || masterLimiter.getGainReductionDb() > 4.0f)
+            clippedThisBlock = true;
+        // Post-limiter full-band Mono Check (for club PA mono compatibility verification)
+        if (smMonoCheck > 0.0005f)
+        {
+            const float m = 0.5f * (sL + sR);
+            sL += smMonoCheck * (m - sL);
+            sR += smMonoCheck * (m - sR);
+        }
+        // Post-limiter -18 dB monitor Dim
+        if (smDim > 0.0005f)
+        {
+            const float dimGain = 1.0f - smDim * (1.0f - 0.12589254f);
+            sL *= dimGain;
+            sR *= dimGain;
+        }
         sL = std::isfinite(sL) ? std::clamp(sL, -1.0f, 1.0f) : 0.0f;
         sR = std::isfinite(sR) ? std::clamp(sR, -1.0f, 1.0f) : 0.0f;
         analyzer.process(sL, sR);
     }
-    masterClipping.store(clippedThisBlock || masterLimiter.getGainReductionDb() > 0.5f, std::memory_order_relaxed);
+    analyzer.setLimGrDb(masterLimiter.getGainReductionDb());
+    analyzer.setClipActivity(masterClipper.getActivity());
+    masterClipping.store(clippedThisBlock, std::memory_order_relaxed);
 
     offset += blockSize;
     } // end offset loop

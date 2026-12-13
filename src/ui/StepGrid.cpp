@@ -2890,22 +2890,24 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
 
     // Clean studio-instrument header: OSCILLOSCOPE | short-term loudness and PSR | true peak.
     // PSR (peak to short-term loudness ratio) = true peak of the last 3 s minus LUFS-S.
-    const float tpDb = analyzerRef.getTruePeakDb();
+    const float tpDb = analyzerRef.getTruePeakMaxDb();
     const float lufs = analyzerRef.getShortTermLufs();
+    const float lufsM = analyzerRef.getMomentaryLufs();
     const juce::String dbStr = (tpDb > -66.0f)
         ? ("TP " + juce::String(tpDb, 1) + " dBTP")
         : "TP -inf dBTP";
     const juce::String drStr = (lufs > -55.0f)
-        ? (juce::String(lufs, 1) + " LUFS  PSR " + juce::String(analyzerRef.getPsrDb(), 1) + " dB")
-        : "-inf LUFS  PSR --";
+        ? ("S " + juce::String(lufs, 1) + "  M " + juce::String(lufsM, 1) + "  PSR " + juce::String(analyzerRef.getPsrDb(), 1))
+        : "S -inf  M -inf  PSR --";
 
-    g.setFont(SpaceArt::monoFont(8.2f, true));
+    g.setFont(SpaceArt::monoFont(8.0f, true));
     g.setColour(greenCol.withAlpha(0.75f));
-    g.drawText("OSCILLOSCOPE", static_cast<int>(oled.getX() + 12), static_cast<int>(oled.getY() + 8), 96, 14, juce::Justification::centredLeft);
+    g.drawText(analyzerRef.hasKickScope() ? "KICK SCOPE 32ms" : "OSCILLOSCOPE",
+               static_cast<int>(oled.getX() + 12), static_cast<int>(oled.getY() + 8), 106, 14, juce::Justification::centredLeft);
     g.setColour(SpaceColours::themed(SpaceColours::neonCyan).withAlpha(0.88f));
-    g.drawText(drStr, static_cast<int>(oled.getX() + 108), static_cast<int>(oled.getY() + 8), 165, 14, juce::Justification::centred);
+    g.drawText(drStr, static_cast<int>(oled.getX() + 118), static_cast<int>(oled.getY() + 8), 162, 14, juce::Justification::centred);
     g.setColour(tpDb > -0.72f ? SpaceColours::neonRed : SpaceColours::txtMid());
-    g.drawText(dbStr, static_cast<int>(oled.getRight() - 108), static_cast<int>(oled.getY() + 8), 96, 14, juce::Justification::centredRight);
+    g.drawText(dbStr, static_cast<int>(oled.getRight() - 102), static_cast<int>(oled.getY() + 8), 90, 14, juce::Justification::centredRight);
 
     const auto scopeR = juce::Rectangle<float>(oled.getX() + 12.0f, oled.getY() + 26.0f, oled.getWidth() - 24.0f, 130.0f);
     // Whisper-subtle Tektronix graticule (7% grid so the phosphor trace pops with maximum contrast #27!)
@@ -2919,6 +2921,7 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     g.drawHorizontalLine(static_cast<int>(scopeR.getCentreY()), scopeR.getX(), scopeR.getRight());
 
     const int liveHead = analyzerRef.getScopeHead();
+    const bool useKickScope = analyzerRef.hasKickScope();
     const float midY = scopeR.getCentreY();
     const float amp  = scopeR.getHeight() * 0.44f;
     for (int age = SCOPE_HIST - 1; age >= 0; --age)
@@ -2928,7 +2931,9 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         juce::Path p;
         for (int i = 0; i < OutputAnalyzer::SCOPE_SIZE; ++i)
         {
-            const float sample = (age == 0) ? analyzerRef.getScopeSample(liveHead + i) : frame[static_cast<size_t>(i)];
+            const float sample = (age == 0)
+                ? (useKickScope ? analyzerRef.getKickScopeSample(i) : analyzerRef.getScopeSample(liveHead + i))
+                : frame[static_cast<size_t>(i)];
             const float px = scopeR.getX() + 3.0f + (static_cast<float>(i) / static_cast<float>(OutputAnalyzer::SCOPE_SIZE - 1)) * (scopeR.getWidth() - 6.0f);
             const float py = midY - std::clamp(sample, -1.0f, 1.0f) * amp;
             if (i == 0) p.startNewSubPath(px, py);
@@ -2973,10 +2978,17 @@ void StepGrid::paintScopeScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         g.fillRect(std::min(midX, dotX), phR.getCentreY() - 2.5f, std::abs(dotX - midX), 5.0f);
         g.setColour(pCol);
         g.fillEllipse(dotX - 4.0f, phR.getCentreY() - 4.0f, 8.0f, 8.0f);
-        g.setFont(SpaceArt::monoFont(7.4f, true));
+        g.setFont(SpaceArt::monoFont(7.2f, true));
         g.setColour(pCol);
         g.drawText(juce::String(corr >= 0.0f ? "+" : "") + juce::String(corr, 2),
-                   static_cast<int>(phR.getRight() - 38), static_cast<int>(phR.getY() + 4), 34, 14, juce::Justification::centredRight);
+                   static_cast<int>(phR.getRight() - 88), static_cast<int>(phR.getY() + 4), 34, 14, juce::Justification::centredRight);
+        // Low-End (<120 Hz) Club Sub Phase Correlation badge
+        const float lowCorr = analyzerRef.getLowPhaseCorr();
+        const auto lCol = (lowCorr < 0.2f) ? SpaceColours::neonRed : (lowCorr > 0.75f ? greenCol : amberCol);
+        g.setFont(SpaceArt::monoFont(6.8f, true));
+        g.setColour(lCol);
+        g.drawText("SUB " + juce::String(lowCorr >= 0.0f ? "+" : "") + juce::String(lowCorr, 2),
+                   static_cast<int>(phR.getRight() - 52), static_cast<int>(phR.getY() + 4), 48, 14, juce::Justification::centredRight);
     }
 
     // Sub / Mid / High Sound-System Balance Bar (60-250 Hz / 500-2k Hz / 4k-8k Hz)

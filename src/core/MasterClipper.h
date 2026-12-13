@@ -1,0 +1,85 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include "HalfBand2x.h"
+#include "../voices/DspConstants.h"
+
+// Pre-limiter 2x oversampled transient clipper (double-precision 1st-order ADAA).
+// Shaves sharp drum/kick peaks 0..4 dB BEFORE MasterLimiter so the limiter delivers
+// +2..3 LUFS cleaner club loudness without pumping. Bypassed bit-transparently at amount <= 0.001.
+class MasterClipper
+{
+public:
+    void prepare(double sr)
+    {
+        sampleRate = std::max(8000.0, sr);
+        actDecay   = static_cast<float>(std::exp(-1.0 / (0.080 * sampleRate))); // 80 ms meter hold
+        reset();
+    }
+
+    void reset()
+    {
+        upL.reset(); upR.reset();
+        dnL.reset(); dnR.reset();
+        u1L = u1R = 0.0;
+        f1L = f1R = fastTanhIntegral(0.0);
+        activity  = 0.0f;
+    }
+
+    // amount in [0, 1]: 0 = bit-transparent bypass, 1 = tight -3.5 dB soft-knee shave + makeup
+    void process(float& L, float& R, float amount) noexcept
+    {
+        if (amount <= 0.001f)
+        {
+            activity *= actDecay;
+            return;
+        }
+        if (!std::isfinite(L)) L = 0.0f;
+        if (!std::isfinite(R)) R = 0.0f;
+
+        const float a = std::clamp(amount, 0.0f, 1.0f);
+        // Smooth engagement over [0, 0.04] so turning from 0 has zero click
+        const float engage = std::min(1.0f, a * 25.0f);
+        // Drive 1.0..1.75 (+0..+4.9 dB) into normalized ceiling ~0.92 so peaks shave cleanly
+        const double preDrive  = 1.0 + static_cast<double>(a) * 0.75;
+        const double ceilLevel = 0.92;
+        const double invCeil   = 1.0 / ceilLevel;
+
+        auto clipChan = [&](float x, HalfBand2x& up, HalfBand2x& dn, double& u1, double& f1) noexcept -> float {
+            float s0 = 0.0f, s1 = 0.0f;
+            up.upsample(x, s0, s1);
+
+            const double d0 = static_cast<double>(s0) * preDrive * invCeil;
+            const double d1 = static_cast<double>(s1) * preDrive * invCeil;
+            const float  y0 = fastTanhAdaa(d0, u1, f1) * static_cast<float>(ceilLevel);
+            const float  y1 = fastTanhAdaa(d1, u1, f1) * static_cast<float>(ceilLevel);
+
+            return dn.downsample(y0, y1);
+        };
+
+        const float cL = clipChan(L, upL, dnL, u1L, f1L);
+        const float cR = clipChan(R, upR, dnR, u1R, f1R);
+
+        const float outL = L + engage * (cL - L);
+        const float outR = R + engage * (cR - R);
+
+        // Track transient shave activity (0..1) for CLIP/shave LED feedback
+        const float diff = std::max(std::abs(L * static_cast<float>(preDrive) - outL),
+                                    std::abs(R * static_cast<float>(preDrive) - outR));
+        const float instAct = std::clamp(diff * 2.5f * engage, 0.0f, 1.0f);
+        activity = (instAct > activity) ? instAct : (activity * actDecay);
+
+        L = outL;
+        R = outR;
+    }
+
+    float getActivity() const noexcept { return activity; }
+
+private:
+    double     sampleRate = 44100.0;
+    float      actDecay   = 0.9997f;
+    float      activity   = 0.0f;
+    HalfBand2x upL, upR, dnL, dnR;
+    double     u1L = 0.0, u1R = 0.0;
+    double     f1L = fastTanhIntegral(0.0), f1R = fastTanhIntegral(0.0);
+};

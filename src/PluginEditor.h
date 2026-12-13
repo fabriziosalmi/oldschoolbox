@@ -104,6 +104,19 @@ private:
 
     bool masterFlipped = false;
     juce::TextButton masterFlipButton;
+    juce::TextButton masterFxBypassButton;
+    juce::TextButton masterLimButton;
+    juce::TextButton masterMonoCheckButton;
+    juce::TextButton masterDimButton;
+    juce::TextButton masterPanicButton;
+    juce::TextButton masterDrivePostButton;
+    juce::TextButton masterClipButton;
+    juce::TextButton masterCompMixButton;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterFxBypassAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterLimAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterMonoCheckAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterDimAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterDrivePostAtt;
 
     // Master FX extra controls + Top-bar THEME switch
     juce::TextButton dubThrowButton;
@@ -159,6 +172,8 @@ private:
     float masterMeterL = 0.0f, masterMeterR = 0.0f;
     float masterPeakHoldL = 0.0f, masterPeakHoldR = 0.0f;
     int   masterPeakTicksL = 0, masterPeakTicksR = 0;
+    int   masterLoudnessMode = 0; // 0=LUFS-S, 1=LUFS-M, 2=LUFS-I, 3=dBTP max
+    bool  masterClipLatched  = false;
     double bootStartMs = 0.0;
     bool   bootDone    = false;
     SpaceColours::NegativeInvertEffect negativeFx;

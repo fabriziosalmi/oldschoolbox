@@ -75,10 +75,20 @@ namespace ParamId
     constexpr const char* BASS2_DECAY  = "bass2_decay";
     constexpr const char* BASS2_ACCENT = "bass2_accent";
 
-    // Sidechain (kick → bass ducking, per-bass amount)
-    constexpr const char* SC_BASS1 = "sc_bass1";
-    constexpr const char* SC_BASS2 = "sc_bass2";
-    constexpr const char* SC_RELEASE = "sc_release";
+    // Sidechain (kick → bass/FX/sampler/tom ducking)
+    constexpr const char* SC_BASS1         = "sc_bass1";
+    constexpr const char* SC_BASS2         = "sc_bass2";
+    constexpr const char* SC_RELEASE       = "sc_release";
+    constexpr const char* SC_HOLD          = "sc_hold";          // 0..80 ms peak hold before recovery
+    constexpr const char* SC_CURVE         = "sc_curve";         // 0=EXP, 1=LIN, 2=S-CURVE, 3=CONVEX
+    constexpr const char* SC_SYNC          = "sc_sync";          // 0=FREE, 1=1/16, 2=1/8, 3=1/8d, 4=1/4, 5=1/2
+    constexpr const char* SC_GHOST         = "sc_ghost";         // true=ghost kick ducks even when muted
+    constexpr const char* SC_BASS1_LOWBAND = "sc_bass1_lowband"; // true=low-band shelf, false=full-band
+    constexpr const char* SC_BASS2_LOWBAND = "sc_bass2_lowband"; // true=low-band shelf, false=full-band
+    constexpr const char* SC_SHELF_HZ      = "sc_shelf_hz";      // 80..320 Hz low-band duck shelf
+    constexpr const char* SC_FX_DEPTH      = "sc_fx_depth";      // Master Reverb/Delay/Spiral wet duck depth
+    constexpr const char* SC_SAMPLER_DEPTH = "sc_sampler_depth"; // Sampler A/B kick duck depth
+    constexpr const char* SC_TOM_DEPTH     = "sc_tom_depth";     // Tom/Perc1/Perc2 kick duck depth
 
     // Global
     constexpr const char* SWING = "swing";
@@ -130,6 +140,14 @@ namespace ParamId
     constexpr const char* DJ_FILTER     = "dj_filter";    // bipolar DJ isolator (-1 LP .. 0 bypass .. +1 HP)
     constexpr const char* ISO_KILL_LOW  = "iso_kill_low"; // 3-band DJ isolator LOW kill (< 250 Hz)
     constexpr const char* ISO_KILL_MID  = "iso_kill_mid"; // 3-band DJ isolator MID kill (250..2500 Hz)
-    constexpr const char* ISO_KILL_HIGH = "iso_kill_high";// 3-band DJ isolator HIGH kill (> 2500 Hz)
-    constexpr const char* MASTER_VOL    = "master_vol";   // Master output fader (0..1.25, 1.0 = 0 dB unity)
+    constexpr const char* ISO_KILL_HIGH    = "iso_kill_high";// 3-band DJ isolator HIGH kill (> 2500 Hz)
+    constexpr const char* MASTER_VOL       = "master_vol";   // Master output fader (0..1.25, 1.0 = 0 dB unity)
+    constexpr const char* MASTER_CLIP      = "master_clip";      // Pre-limiter 2x oversampled transient clipper (0..1)
+    constexpr const char* MASTER_LIM_ON    = "master_lim_on";    // Master true-peak limiter enable (latency-preserving bypass)
+    constexpr const char* MASTER_LIM_CEIL  = "master_lim_ceil";  // Master limiter ceiling (-3.0..-0.3 dBTP)
+    constexpr const char* MASTER_COMP_MIX  = "master_comp_mix";  // Glue compressor NY parallel mix (0..1)
+    constexpr const char* MASTER_DRIVE_POST = "master_drive_post";// false=Drive pre-FX, true=Drive post-Reverb/Delay
+    constexpr const char* MASTER_FX_BYPASS = "master_fx_bypass"; // Latency-compensated Master FX A/B bypass
+    constexpr const char* MASTER_MONO_CHECK = "master_mono_check";// Full-band post-limiter mono monitor check
+    constexpr const char* MASTER_DIM       = "master_dim";       // -18 dB studio/live monitor dim
 }

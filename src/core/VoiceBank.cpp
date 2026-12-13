@@ -51,8 +51,11 @@ void VoiceBank::prepare(double sr)
     // Init sidechain attack/release from current param
     const float scRel = raw(ParamId::SC_RELEASE);
     for (auto& sc : sidechain) sc.prepare(sr, scRel);
-    for (auto& ds : duckShelf) ds.prepare(sr, kDuckShelfHz);
-    fxDuck.prepare(sr, 0.12f); // ~120 ms wet ducking on Master Reverb/Delay
+    for (auto& ds : duckShelf) ds.prepare(sr, raw(ParamId::SC_SHELF_HZ));
+    fxDuck.prepare(sr, 0.12f);      // ~120 ms wet ducking on Master Reverb/Delay/Spiral
+    samplerDuck.prepare(sr, 0.12f); // ~120 ms ducking on Sampler A/B
+    for (auto& td : tomPercDuck) td.prepare(sr, scRel);
+    kickTriggeredFlag = false;
 }
 
 // UI thread → sets atomic flag
@@ -104,17 +107,50 @@ void VoiceBank::trigger(int ch, float vel)
                              raw(ParamId::KICK_DRIVE), raw(ParamId::KICK_SUB),
                              raw(ParamId::KICK_RUMBLE) });
             kick.trigger(vel);
+            kickTriggeredFlag = true;
 
-            // Trigger sidechain duckers for both bass channels
+            // Trigger sidechain duckers (respecting Ghost Kick vs Post-Mute Kick toggle)
+            if (raw(ParamId::SC_GHOST) > 0.5f || kickAudible)
             {
-                const float scAmt1 = raw(ParamId::SC_BASS1);
-                const float scAmt2 = raw(ParamId::SC_BASS2);
-                const float scRel  = raw(ParamId::SC_RELEASE);
-                sidechain[0].setRelease(storedSampleRate, scRel);
-                sidechain[1].setRelease(storedSampleRate, scRel);
+                const float scAmt1   = raw(ParamId::SC_BASS1);
+                const float scAmt2   = raw(ParamId::SC_BASS2);
+                const float scHold   = raw(ParamId::SC_HOLD);
+                const int   scCurve  = static_cast<int>(std::lround(raw(ParamId::SC_CURVE)));
+                const int   scSync   = static_cast<int>(std::lround(raw(ParamId::SC_SYNC)));
+                // BPM-synced release divisions: 0=FREE, 1=1/16, 2=1/8, 3=1/8d, 4=1/4, 5=1/2
+                static constexpr float kSyncMul[6] = { 0.0f, 0.25f, 0.50f, 0.75f, 1.0f, 2.0f };
+                const float beatSec  = 60.0f / std::max(20.0f, activeBpm);
+                const float scRel    = (scSync > 0 && scSync < 6)
+                    ? std::clamp(beatSec * kSyncMul[scSync] * 0.45f, 0.015f, 0.80f)
+                    : raw(ParamId::SC_RELEASE);
+
+                for (auto& sc : sidechain)
+                {
+                    sc.setRelease(storedSampleRate, scRel);
+                    sc.setHold(storedSampleRate, scHold);
+                    sc.setCurve(scCurve);
+                }
                 if (scAmt1 > 0.001f) sidechain[0].trigger(scAmt1);
                 if (scAmt2 > 0.001f) sidechain[1].trigger(scAmt2);
-                fxDuck.trigger(0.45f * vel); // ~-5 dB wet duck on Master Reverb/Delay
+
+                const float fxDepth = raw(ParamId::SC_FX_DEPTH);
+                fxDuck.setHold(storedSampleRate, scHold * 0.5f);
+                fxDuck.setCurve(scCurve);
+                if (fxDepth > 0.001f) fxDuck.trigger(fxDepth * vel);
+
+                const float smpDepth = raw(ParamId::SC_SAMPLER_DEPTH);
+                samplerDuck.setHold(storedSampleRate, scHold * 0.5f);
+                samplerDuck.setCurve(scCurve);
+                if (smpDepth > 0.001f) samplerDuck.trigger(smpDepth * vel);
+
+                const float tomDepth = raw(ParamId::SC_TOM_DEPTH);
+                for (auto& td : tomPercDuck)
+                {
+                    td.setRelease(storedSampleRate, scRel);
+                    td.setHold(storedSampleRate, scHold);
+                    td.setCurve(scCurve);
+                    if (tomDepth > 0.001f) td.trigger(tomDepth * vel);
+                }
             }
             break;
 
@@ -199,10 +235,18 @@ void VoiceBank::renderBus(int ch, float* L, float* R, int n, float vol)
 {
     const float gain = vol * (validBus(ch) ? channelVelocity[busIndex(ch)] : 1.0f);
 
-    // For bass channels: apply sidechain ducking per-sample, below kDuckShelfHz or full band
+    // For bass channels: apply sidechain ducking per-sample, below SC_SHELF_HZ or full band
     const bool isBass = (ch == OsbBus::BASS1 || ch == OsbBus::BASS2);
+    const bool isTomPerc = (ch == OsbBus::TOM || ch == OsbBus::PERC1 || ch == OsbBus::PERC2);
     const int scIdx = ch - OsbBus::BASS1;  // 0 or 1
     const auto sc = isBass ? bassIndex(scIdx) : std::size_t {};
+    const auto tpIdx = isTomPerc ? static_cast<std::size_t>(ch - OsbBus::TOM) : std::size_t {};
+    if (isBass)
+    {
+        lowBandDuck[sc] = raw(sc == 0 ? ParamId::SC_BASS1_LOWBAND : ParamId::SC_BASS2_LOWBAND) > 0.5f;
+        if (lowBandDuck[sc])
+            duckShelf[sc].setFrequency(static_cast<double>(raw(ParamId::SC_SHELF_HZ)));
+    }
     const bool lowBand = isBass && lowBandDuck[sc];
 
     auto fill = [&](auto& v) {
@@ -211,17 +255,23 @@ void VoiceBank::renderBus(int ch, float* L, float* R, int n, float vol)
             float s = v.tick() * gain;
             if (lowBand) s = duckShelf[sc].process(s, sidechain[sc].tick());
             else if (isBass) s *= sidechain[sc].tick();
+            else if (isTomPerc) s *= tomPercDuck[tpIdx].tick();
             L[i] = s;
             R[i] = s;
         }
     };
 
-    // When bass voice is inactive, just tick the sidechain ducker so it decays
+    // When bass or tom/perc voice is inactive, just tick the sidechain ducker so it decays
     if (isBass && !isActive(ch))
     {
         for (int i = 0; i < n; ++i) sidechain[sc].tick();
         duckShelf[sc].reset();
         return;  // no audio to render
+    }
+    if (isTomPerc && !isActive(ch))
+    {
+        for (int i = 0; i < n; ++i) tomPercDuck[tpIdx].tick();
+        return;
     }
 
     // Safety: if called with null buffers, nothing to do
