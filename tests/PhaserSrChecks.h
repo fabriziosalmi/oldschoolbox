@@ -30,21 +30,30 @@ struct FormerPhaser
 
     void process(float& L, float& R, double curPpq)
     {
-        const float phLfo = 0.5f - 0.5f * fastSin(static_cast<float>(std::fmod(curPpq * 0.125, 1.0)) * Dsp::TWO_PI_F);
-        const float fc = 700.0f + phLfo * 5600.0f;
-        const float t = std::tan(Dsp::PI_F * std::min(fc, static_cast<float>(fs) * 0.42f) / static_cast<float>(fs));
-        const float c = (t - 1.0f) / (t + 1.0f);
-        auto ap = [&](float x, float& z) noexcept {
+        auto posMod1 = [](double x) noexcept {
+            double f = std::fmod(x, 1.0);
+            if (f < 0.0) f += 1.0;
+            return static_cast<float>(f);
+        };
+        const float phLfoL = 0.5f - 0.5f * fastSin(posMod1(curPpq * 0.125) * Dsp::TWO_PI_F);
+        const float phLfoR = 0.5f - 0.5f * fastSin(posMod1(curPpq * 0.125 + 0.25) * Dsp::TWO_PI_F);
+        const float fcL = 700.0f + phLfoL * 5600.0f;
+        const float fcR = 700.0f + phLfoR * 5600.0f;
+        const float tL = std::tan(Dsp::PI_F * std::min(fcL, static_cast<float>(fs) * 0.42f) / static_cast<float>(fs));
+        const float tR = std::tan(Dsp::PI_F * std::min(fcR, static_cast<float>(fs) * 0.42f) / static_cast<float>(fs));
+        const float cL = (tL - 1.0f) / (tL + 1.0f);
+        const float cR = (tR - 1.0f) / (tR + 1.0f);
+        auto ap = [](float x, float& z, float c) noexcept {
             const float y = c * x + z;
             z = x - c * y;
             return y;
         };
         const float env2 = 1.0f;
-        const float aL = ap(ap(L + prevL * 0.45f, ap1L), ap2L);
-        const float aR = ap(ap(R + prevR * 0.45f, ap1R), ap2R);
+        const float aL = ap(ap(L + prevL * 0.45f, ap1L, cL), ap2L, cL);
+        const float aR = ap(ap(R + prevR * 0.45f, ap1R, cR), ap2R, cR);
         prevL = aL; prevR = aR;
         L += env2 * (0.55f * (L + aL) - L);
-        R += env2 * (0.55f * (R - aR) - R);
+        R += env2 * (0.55f * (R + aR) - R);
     }
 };
 

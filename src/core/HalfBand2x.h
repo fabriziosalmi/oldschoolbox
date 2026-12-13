@@ -26,6 +26,14 @@ public:
         return 0.5f * (d0 + d1);
     }
 
+    inline void reset() noexcept
+    {
+        a0 = {};
+        a1 = {};
+        b0 = {};
+        b1 = {};
+    }
+
 private:
     static constexpr float kA0 = 0.07986642623635751f;
     static constexpr float kA1 = 0.5453536510711322f;

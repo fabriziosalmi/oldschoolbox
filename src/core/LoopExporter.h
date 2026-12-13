@@ -5,6 +5,8 @@
 #include "Scenes.h"
 #include "TransportSync.h"
 #include "ChaosSampleBus.h"
+#include "ChannelInsertFx.h"
+#include "ParamIds.h"
 #include "BeatLfo.h"
 
 // Zero-dialog 4-bar WAV & MIDI exporter for direct DAW Drag & Drop ([↗ WAV] / [↗ MIDI]).
@@ -46,7 +48,7 @@ namespace LoopExporter
                 if (ch >= 6)
                 {
                     const int bi = ch - 6;
-                    note = 36 + static_cast<int>(seq.getBassNoteOffset(bi, st));
+                    note = 48 + static_cast<int>(seq.getBassNoteOffset(bi, st)); // matches TransportSync::process (C3 = 48)
                     if (seq.getBassOctUp(bi, st))   note += 12;
                     if (seq.getBassOctDown(bi, st)) note -= 12;
                     note = std::clamp(note, 12, 108);
@@ -228,7 +230,8 @@ namespace LoopExporter
                                 const juce::File& targetDir,
                                 const ChaosSampleBus* srcChaosA = nullptr,
                                 const ChaosSampleBus* srcChaosB = nullptr,
-                                const BeatLfoBank* srcLfo = nullptr)
+                                const BeatLfoBank* srcLfo = nullptr,
+                                const ChannelInsertFx* srcFx = nullptr)
     {
         if (!targetDir.isDirectory() && !targetDir.createDirectory())
             return 0;
@@ -267,6 +270,17 @@ namespace LoopExporter
         voices.prepare(sr);
         if (srcLfo != nullptr) voices.setLfoBank(&lfoCopy);
 
+        ChannelInsertFx fxCopy;
+        fxCopy.prepare(sr);
+        if (srcFx != nullptr)
+        {
+            fxCopy.setMask(0, srcFx->getMask(0));
+            fxCopy.setMask(1, srcFx->getMask(1));
+        }
+        const bool tightMode = apvts.getRawParameterValue(ParamId::TIGHT)->load() > 0.5f;
+        const float xoAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * (tightMode ? 150.0 : 300.0) / sr));
+        std::array<float, OsbBus::COUNT> xoLpL {}, xoLpR {};
+
         const bool chaosAOn = apvts.getRawParameterValue(ParamId::CHAOS_ENABLE)->load() > 0.5f;
         const bool chaosBOn = apvts.getRawParameterValue(ParamId::CHAOS_B_ENABLE)->load() > 0.5f;
         const int   chaosABank  = static_cast<int>(apvts.getRawParameterValue(ParamId::CHAOS_BANK)->load());
@@ -282,25 +296,51 @@ namespace LoopExporter
         const float chaosBPitch = apvts.getRawParameterValue(ParamId::CHAOS_B_PITCH)->load();
         const float chaosBVol   = apvts.getRawParameterValue(ParamId::CHAOS_B_VOL)->load();
 
+        auto copySamplerState = [&](ChaosSampleBus& dst, const ChaosSampleBus* src) -> bool {
+            dst.prepare(sr);
+            bool anyPadActive = false;
+            if (src != nullptr)
+            {
+                if (src->getCustomFilePath().isNotEmpty())
+                {
+                    juce::File f(src->getCustomFilePath());
+                    if (f.existsAsFile()) dst.loadCustomFile(f);
+                }
+                for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+                {
+                    const auto& sp = src->pads[static_cast<size_t>(p)];
+                    auto& dp = dst.pads[static_cast<size_t>(p)];
+                    dp.bankIdx.store(sp.bankIdx.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    dp.loopEnabled.store(sp.loopEnabled.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    dp.reverse.store(sp.reverse.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    dp.muted.store(sp.muted.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    dp.gain.store(sp.gain.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    dp.pitchSemis.store(sp.pitchSemis.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    dp.pan.store(sp.pan.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    dp.sliceStart.store(sp.sliceStart.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    const uint16_t pat = sp.seqPattern.load(std::memory_order_relaxed);
+                    dp.seqPattern.store(pat, std::memory_order_relaxed);
+                    if (sp.customFilePath.isNotEmpty())
+                    {
+                        juce::File pf(sp.customFilePath);
+                        if (pf.existsAsFile()) dst.loadPadCustomFile(p, pf);
+                    }
+                    if (pat != 0u || (src->isPadPlaying(p) && sp.loopEnabled.load(std::memory_order_relaxed)))
+                    {
+                        anyPadActive = true;
+                        if (src->isPadPlaying(p) && sp.loopEnabled.load(std::memory_order_relaxed))
+                            dst.triggerPad(p);
+                    }
+                }
+            }
+            return anyPadActive;
+        };
+
         ChaosSampleBus busA, busB;
-        if (chaosAOn)
-        {
-            busA.prepare(sr);
-            if (srcChaosA != nullptr && srcChaosA->getCustomFilePath().isNotEmpty())
-            {
-                juce::File f(srcChaosA->getCustomFilePath());
-                if (f.existsAsFile()) busA.loadCustomFile(f);
-            }
-        }
-        if (chaosBOn)
-        {
-            busB.prepare(sr);
-            if (srcChaosB != nullptr && srcChaosB->getCustomFilePath().isNotEmpty())
-            {
-                juce::File f(srcChaosB->getCustomFilePath());
-                if (f.existsAsFile()) busB.loadCustomFile(f);
-            }
-        }
+        const bool padsAActive = copySamplerState(busA, srcChaosA);
+        const bool padsBActive = copySamplerState(busB, srcChaosB);
+        const bool renderA = (chaosAOn || padsAActive) && chaosAVol > 0.001f;
+        const bool renderB = (chaosBOn || padsBActive) && chaosBVol > 0.001f;
 
         std::array<int, Sequencer::NUM_CHANNELS> lastSteps;
         lastSteps.fill(-1);
@@ -328,9 +368,10 @@ namespace LoopExporter
             stems[static_cast<size_t>(b)].clear();
         }
         juce::AudioBuffer<float> stemSamplerA, stemSamplerB;
-        if (chaosAOn) { stemSamplerA.setSize(2, totalSamples); stemSamplerA.clear(); }
-        if (chaosBOn) { stemSamplerB.setSize(2, totalSamples); stemSamplerB.clear(); }
+        if (renderA) { stemSamplerA.setSize(2, totalSamples); stemSamplerA.clear(); }
+        if (renderB) { stemSamplerB.setSize(2, totalSamples); stemSamplerB.clear(); }
 
+        const double ppqPerSmp = safeBpm / (60.0 * sr);
         float tmpL[blockSize], tmpR[blockSize], fxDuck[blockSize];
         for (int pass = 0; pass < 2; ++pass)
         {
@@ -338,12 +379,15 @@ namespace LoopExporter
             while (pos < totalSamples)
             {
                 const int n = std::min(blockSize, totalSamples - pos);
+                const double blockStartPpq = ppq;
                 TransportSync::EventQueue evQ;
                 TransportSync::process(nullptr, seq, voices, lastSteps, prevBar, swing,
                                        dummyScenes.data(), snap, rng, nullptr, pendingMidi,
                                        vis, nullptr, 0.0f, 0.0f,
                                        true, ppq, static_cast<float>(safeBpm), sr, n, &evQ);
                 if (srcLfo != nullptr) lfoCopy.update(ppq);
+                busA.consumeManualTrigger(chaosABank);
+                busB.consumeManualTrigger(chaosBBank);
 
                 const int64_t cBar = seq.currentBar.load(std::memory_order_relaxed);
                 bool dummyThrow = false;
@@ -356,6 +400,8 @@ namespace LoopExporter
                         const auto& ev = evQ.events[static_cast<size_t>(nextEv)];
                         if (ev.type == TransportSync::ScheduledEvent::Type::ChaosStep)
                         {
+                            if (renderA) busA.onPadSeqStep(ev.note, cBar, chaosAGate, &rng);
+                            if (renderB) busB.onPadSeqStep(ev.note, cBar, chaosBGate, &rng);
                             if (chaosAOn) busA.onStep(ev.note, cBar, false, chaosABank, chaosADens, chaosAGate, chaosAPitch, rng, dummyThrow);
                             if (chaosBOn) busB.onStep(ev.note, cBar, false, chaosBBank, chaosBDens, chaosBGate, chaosBPitch, rng, dummyThrow);
                         }
@@ -369,6 +415,7 @@ namespace LoopExporter
                     if (nextEv < evQ.count)
                         split = std::min(split, evQ.events[static_cast<size_t>(nextEv)].sampleOffset);
                     const int subN = std::max(1, split - off);
+                    const double subPpq = blockStartPpq + static_cast<double>(off) * ppqPerSmp;
 
                     for (int b = 0; b < OsbBus::COUNT; ++b)
                     {
@@ -383,44 +430,64 @@ namespace LoopExporter
                         std::memset(tmpR, 0, static_cast<size_t>(subN) * sizeof(float));
                         voices.renderBus(b, tmpL, tmpR, subN, vol[static_cast<size_t>(b)]);
 
+                        const float p  = std::clamp(pan[static_cast<size_t>(b)], 0.0f, 1.0f);
+                        const float gL = std::sin((1.0f - p) * Dsp::HALF_PI_F);
+                        const float gR = std::sin(p * Dsp::HALF_PI_F);
+                        const size_t bi = static_cast<size_t>(b);
+                        for (int i = 0; i < subN; ++i)
+                        {
+                            const float mono = tmpL[i];
+                            float sL = mono * gL;
+                            float sR = mono * gR;
+                            xoLpL[bi] += xoAlpha * (sL - xoLpL[bi]);
+                            xoLpR[bi] += xoAlpha * (sR - xoLpR[bi]);
+                            const float loMono = 0.5f * (xoLpL[bi] + xoLpR[bi]);
+                            sL = loMono + (sL - xoLpL[bi]);
+                            sR = loMono + (sR - xoLpR[bi]);
+                            fxCopy.processSample(b, sL, sR, static_cast<float>(safeBpm), subPpq + static_cast<double>(i) * ppqPerSmp);
+                            tmpL[i] = std::isfinite(sL) ? std::clamp(sL, -1.0f, 1.0f) : 0.0f;
+                            tmpR[i] = std::isfinite(sR) ? std::clamp(sR, -1.0f, 1.0f) : 0.0f;
+                        }
                         if (pass == 1)
                         {
-                            const float p  = std::clamp(pan[static_cast<size_t>(b)], 0.0f, 1.0f);
-                            const float gL = std::sin((1.0f - p) * Dsp::HALF_PI_F);
-                            const float gR = std::sin(p * Dsp::HALF_PI_F);
-                            float* dstL = stems[static_cast<size_t>(b)].getWritePointer(0, pos + off);
-                            float* dstR = stems[static_cast<size_t>(b)].getWritePointer(1, pos + off);
-                            for (int i = 0; i < subN; ++i)
-                            {
-                                dstL[i] = std::tanh(tmpL[i] * gL);
-                                dstR[i] = std::tanh(tmpR[i] * gR);
-                            }
+                            float* dstL = stems[bi].getWritePointer(0, pos + off);
+                            float* dstR = stems[bi].getWritePointer(1, pos + off);
+                            std::memcpy(dstL, tmpL, static_cast<size_t>(subN) * sizeof(float));
+                            std::memcpy(dstR, tmpR, static_cast<size_t>(subN) * sizeof(float));
                         }
                     }
 
                     for (int i = 0; i < subN; ++i)
                         fxDuck[i] = voices.tickFxDuck();
 
-                    if (chaosAOn)
+                    if (renderA)
                     {
                         float* dstL = (pass == 1) ? stemSamplerA.getWritePointer(0, pos + off) : nullptr;
                         float* dstR = (pass == 1) ? stemSamplerA.getWritePointer(1, pos + off) : nullptr;
                         for (int i = 0; i < subN; ++i)
                         {
                             float cL = 0.0f, cR = 0.0f;
-                            busA.process(cL, cR, chaosAGrit, chaosAVol, fxDuck[i]);
-                            if (pass == 1) { dstL[i] = std::tanh(cL); dstR[i] = std::tanh(cR); }
+                            busA.process(cL, cR, chaosAGrit, chaosAVol, fxDuck[i], chaosAPitch, chaosAOn);
+                            if (pass == 1)
+                            {
+                                dstL[i] = std::isfinite(cL) ? std::clamp(cL, -1.0f, 1.0f) : 0.0f;
+                                dstR[i] = std::isfinite(cR) ? std::clamp(cR, -1.0f, 1.0f) : 0.0f;
+                            }
                         }
                     }
-                    if (chaosBOn)
+                    if (renderB)
                     {
                         float* dstL = (pass == 1) ? stemSamplerB.getWritePointer(0, pos + off) : nullptr;
                         float* dstR = (pass == 1) ? stemSamplerB.getWritePointer(1, pos + off) : nullptr;
                         for (int i = 0; i < subN; ++i)
                         {
                             float cL = 0.0f, cR = 0.0f;
-                            busB.process(cL, cR, chaosBGrit, chaosBVol, fxDuck[i]);
-                            if (pass == 1) { dstL[i] = std::tanh(cL); dstR[i] = std::tanh(cR); }
+                            busB.process(cL, cR, chaosBGrit, chaosBVol, fxDuck[i], chaosBPitch, chaosBOn);
+                            if (pass == 1)
+                            {
+                                dstL[i] = std::isfinite(cL) ? std::clamp(cL, -1.0f, 1.0f) : 0.0f;
+                                dstR[i] = std::isfinite(cR) ? std::clamp(cR, -1.0f, 1.0f) : 0.0f;
+                            }
                         }
                     }
                     off += subN;
@@ -464,8 +531,8 @@ namespace LoopExporter
 
         for (int b = 0; b < OsbBus::COUNT; ++b)
             writeStem(kStemNames[b], stems[static_cast<size_t>(b)]);
-        if (chaosAOn) writeStem("09_SAMPLER_A", stemSamplerA);
-        if (chaosBOn) writeStem("10_SAMPLER_B", stemSamplerB);
+        if (renderA) writeStem("09_SAMPLER_A", stemSamplerA);
+        if (renderB) writeStem("10_SAMPLER_B", stemSamplerB);
         return written;
     }
 } // namespace LoopExporter

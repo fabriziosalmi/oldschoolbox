@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include "DspConstants.h"
+#include "../core/HalfBand2x.h"
 
 // State-of-the-art snare: dual-tone body with pitch sweep, band-passed noise,
 // snap transient, output saturation, LP/HP shaping.
@@ -25,9 +26,23 @@ public:
         noiseHpAlpha = noiseHpV.alpha;
         noiseHpGain  = noiseHpV.gain;
         noiseGen.setSampleRate(sr);
-        noiseLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 10000.0 / sr));
-        // Output LP @ 14kHz (analog bandwidth)
-        outLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 14000.0 / sr));
+        noiseLpAlpha = voicedOnePoleLp(10000.0, sr);
+        // Ultrasonic noise guard ONLY at sr > 48 kHz (2-pole Butterworth LP @ 20 kHz: flat <0.05 dB
+        // up to 16 kHz, stops 24-96 kHz ultrasonic noise from over-driving fastTanh).
+        useUltraLp = (sr > 48500.0);
+        if (useUltraLp)
+        {
+            const double w0 = Dsp::TWO_PI * 20000.0 / sr;
+            const double cosW = std::cos(w0), alpha = std::sin(w0) / std::sqrt(2.0), a0 = 1.0 + alpha;
+            uB0 = static_cast<float>(((1.0 - cosW) * 0.5) / a0);
+            uB1 = 2.0f * uB0;
+            uB2 = uB0;
+            uA1 = static_cast<float>((-2.0 * cosW) / a0);
+            uA2 = static_cast<float>((1.0 - alpha) / a0);
+        }
+        uZ1 = uZ2 = 0.0f;
+        // Output LP @ 14kHz (voiced at 44.1 kHz across all host rates)
+        outLpAlpha = voicedOnePoleLp(14000.0, sr);
         // 20 Hz DC blocker (keeps post-tanh output centered, zero sub-mud)
         dcCoeff = static_cast<float>(std::exp(-Dsp::TWO_PI * 20.0 / sr));
         dcX1 = dcY1 = 0.0f;
@@ -39,9 +54,8 @@ public:
         snapEnvCoeff    = static_cast<float>(std::exp(-1.0 / (0.014 * sr)));
         bodyPunchCoeff  = static_cast<float>(std::exp(-1.0 / (0.006 * sr)));
         noiseFastCoeff  = static_cast<float>(std::exp(-1.0 / (0.010 * sr)));
-        prevPreSat = 0.0f;
-        decA.reset();
-        decB.reset();
+        up2x.reset();
+        dn2x.reset();
     }
 
     void setParams(const Params& p)
@@ -64,11 +78,11 @@ public:
         // Deterministic per-hit seed rotation to prevent machine-gunning on fast rolls
         noiseGen.reset(99991u ^ (++hitCounter * 2654435761u));
         noiseHpState = noiseHpState2 = noiseLpState = 0.0f;
+        uZ1 = uZ2 = 0.0f;
         outLpState = 0.0f;
         dcX1 = dcY1 = 0.0f;
-        prevPreSat = 0.0f;
-        decA.reset();
-        decB.reset();
+        up2x.reset();
+        dn2x.reset();
         pitchSweepEnv = 1.0f;
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
@@ -123,17 +137,22 @@ public:
         // wire-buzz tail.
         float n = noiseLpState * params.noise * (noiseEnvState + noiseFastEnv * 0.7f * (0.55f + 0.45f * vel));
 
-        // Snap transient (14 ms crack, high-passed so it never muddies the kick sub/lows).
-        // Velocity → snap crack (vel=1 unchanged; soft hits crack less).
-        float snap = hp * params.snap * snapEnvState * 1.15f * (0.45f + 0.55f * vel);
+        // Snap transient (14 ms crack, HP@2kHz; ultrasonic 20 kHz Butterworth guard only > 48 kHz)
+        float snapSrc = hp;
+        if (useUltraLp)
+        {
+            const float y = uB0 * snapSrc + uZ1;
+            uZ1 = uB1 * snapSrc - uA1 * y + uZ2;
+            uZ2 = uB2 * snapSrc - uA2 * y;
+            snapSrc = y;
+        }
+        float snap = snapSrc * params.snap * snapEnvState * 1.15f * (0.45f + 0.55f * vel);
 
-        // Mix + 2x oversampled polyphase half-band soft saturation (eliminates HF wire intermodulation)
+        // Mix + true 4-coef HIIR 2x oversampled soft saturation (eliminates HF wire intermodulation)
         const float preSat = body * 0.5f + n * 0.7f + snap;
-        const float midSat = 0.5f * (prevPreSat + preSat);
-        prevPreSat = preSat;
-        const float s0 = fastTanh(midSat * 1.3f);
-        const float s1 = fastTanh(preSat * 1.3f);
-        float out = 0.5f * (decB.tick(s0, 0.28382934f) + decA.tick(s1, 0.07986643f)) * 0.85f;
+        float u0 = 0.0f, u1 = 0.0f;
+        up2x.upsample(preSat, u0, u1);
+        float out = dn2x.downsample(fastTanh(u0 * 1.3f), fastTanh(u1 * 1.3f)) * 0.85f;
 
         // Output LP + DC blocker
         outLpState += outLpAlpha * (out - outLpState);
@@ -167,13 +186,7 @@ private:
     int      samplesRemaining = 0;
     int      durationSamples  = 0;
     double   phase1 = 0.0, phase2 = 0.0, phase3 = 0.0;
-    float    prevPreSat = 0.0f;
-    struct Ap1 {
-        float x1 = 0.0f, y1 = 0.0f;
-        inline float tick(float x, float c) noexcept { const float y = c * (x - y1) + x1; x1 = x; y1 = y; return y; }
-        void reset() noexcept { x1 = y1 = 0.0f; }
-    };
-    Ap1      decA {}, decB {};
+    HalfBand2x up2x {}, dn2x {};
     float    bodyEnvCoeff = 0.999f, noiseEnvCoeff = 0.999f, snapEnvCoeff = 0.99f;
     float    bodyEnvState = 1.0f, noiseEnvState = 1.0f, snapEnvState = 1.0f;
     float    bodyPunchEnv = 0.0f, bodyPunchCoeff = 0.99f;   // fast attack thwack
@@ -181,6 +194,8 @@ private:
     float    pitchSweepEnv = 1.0f, pitchSweepCoeff = 0.999f;
     float    noiseHpState = 0.0f, noiseHpState2 = 0.0f, noiseHpAlpha = 0.1f, noiseHpGain = 1.0f;
     float    noiseLpState = 0.0f, noiseLpAlpha = 0.1f;
+    bool     useUltraLp = false;
+    float    uB0 = 1.0f, uB1 = 0.0f, uB2 = 0.0f, uA1 = 0.0f, uA2 = 0.0f, uZ1 = 0.0f, uZ2 = 0.0f;
     float    outLpState = 0.0f, outLpAlpha = 0.1f;
     float    dcCoeff = 0.997f, dcX1 = 0.0f, dcY1 = 0.0f;
     float    declickCoeff = 0.985f, declickTail = 0.0f, lastOut = 0.0f;

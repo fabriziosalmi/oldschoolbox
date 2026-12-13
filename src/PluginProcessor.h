@@ -268,10 +268,13 @@ private:
     float masterDcPrevL = 0.0f, masterDcOutL = 0.0f;
     float masterDcPrevR = 0.0f, masterDcOutR = 0.0f;
 
-    // Master Linkwitz-Riley LR4 (24 dB/oct) Elliptical M/S Mono-Maker @ 120 Hz on Side channel
+    // Master Linkwitz-Riley LR4 (24 dB/oct) Elliptical M/S Mono-Maker @ 120 Hz.
+    // Phase-coherent: AP2(120 Hz) runs on Mid and dry Side so Mid & Side stay 0-deg phase-locked
+    // across 80-300 Hz and zero cancellation notches occur during the 5 ms toggle ramp.
     struct BiquadState { float z1 = 0.0f, z2 = 0.0f; };
     float lr4B0 = 1.0f, lr4B1 = 0.0f, lr4B2 = 0.0f, lr4A1 = 0.0f, lr4A2 = 0.0f;
     BiquadState sideLr4A {}, sideLr4B {};
+    BiquadState midAp2 {}, sideAp2 {};
 
     // Master Reverb wet HPF @ 250 Hz + Master Delay smooth 12 dB/oct HPF @ 300 Hz & 6 kHz damping
     float delHp1L = 0.0f, delHp1PrevL = 0.0f, delHp2L = 0.0f, delHp2PrevL = 0.0f;
@@ -280,6 +283,7 @@ private:
     float delHpAlpha = 0.95f, delLpAlpha = 0.45f;
     float revWetHpL = 0.0f, revWetHpR = 0.0f, revWetPrevL = 0.0f, revWetPrevR = 0.0f;
     float fxWetHpAlpha = 0.96f;
+    int   reverbContentHold = 0;
 
     // Per-sample parameter smoothing (~10 ms, eliminates zipper noise on live automation, #28)
     float paramSmoothAlpha = 0.002f;
@@ -299,7 +303,6 @@ private:
     float smTight = 0.0f, smMonoSub = 0.0f;
     float toggleRampStep = 1.0f / 220.0f;
     float delaySmoothCoeff = 0.0004f, delayThrowAlpha = 0.0045f;
-    float cachedRevMix = -1.0f, cachedRevWetBase = 0.0f, cachedRevDry = 1.0f;
 
     // Master Bipolar DJ Isolator ("WASH") — 2-pole SVF per channel (LP < 0, bypass 0, HP > 0)
     struct DjSvf { float ic1 = 0.0f, ic2 = 0.0f; };
@@ -307,11 +310,37 @@ private:
     float cachedDjVal = 0.0f, cachedDjA1 = 0.0f, cachedDjA2 = 0.0f, cachedDjA3 = 0.0f;
     float cachedDjK = 1.0f, cachedDjMix = 0.0f;
     bool  cachedDjIsHp = false, cachedDjValid = false;
-    // Momentary KILL SUB (24 dB/oct HPF @ 120 Hz with 12 ms clickless wet/dry crossfade!)
-    float killHp1L = 0.0f, killHp1PrevL = 0.0f, killHp2L = 0.0f, killHp2PrevL = 0.0f;
-    float killHp1R = 0.0f, killHp1PrevR = 0.0f, killHp2R = 0.0f, killHp2PrevR = 0.0f;
-    float killHpAlpha = 0.97f;
+    // Momentary KILL SUB (true LR4 24 dB/oct HPF @ 120 Hz with 12 ms clickless crossfade)
+    BiquadState killLr4LA {}, killLr4LB {}, killLr4RA {}, killLr4RB {};
     float smKillSub = 0.0f, killFadeAlpha = 0.002f;
+
+    // Sample-accurate latency alignment for DAW Multi-Out Aux Buses 1..8 (matches MasterLimiter lookahead)
+    struct AuxDelayLine
+    {
+        std::vector<float> bufL, bufR;
+        int pos = 0;
+        int delaySamples = 0;
+        void prepare(int d)
+        {
+            delaySamples = std::max(0, d);
+            const int sz = std::max(1, delaySamples);
+            bufL.assign(static_cast<size_t>(sz), 0.0f);
+            bufR.assign(static_cast<size_t>(sz), 0.0f);
+            pos = 0;
+        }
+        inline void process(float& L, float& R) noexcept
+        {
+            if (delaySamples <= 0) return;
+            const float outL = bufL[static_cast<size_t>(pos)];
+            const float outR = bufR[static_cast<size_t>(pos)];
+            bufL[static_cast<size_t>(pos)] = L;
+            bufR[static_cast<size_t>(pos)] = R;
+            if (++pos >= delaySamples) pos = 0;
+            L = outL;
+            R = outR;
+        }
+    };
+    std::array<AuxDelayLine, OsbBus::COUNT> auxLatency {};
 
     // Master stereo delay line, allocated in prepareToPlay for 2 seconds at
     // the host sample rate (4-point Hermite cubic interpolation + authentic Dub Throw send gate).
@@ -319,9 +348,10 @@ private:
         std::vector<float> bufL, bufR;
         int writePos = 0;
         int size = 1;
-        float smoothedDelay = 0.0f;   // 55 ms tape-style smoothed delay time in samples
-        float throwSendEnv  = 0.0f;   // 5 ms clickless Dub Throw input send gate
-        float tailEnergy    = 0.0f;   // tracks current delay line peak to keep tails audible
+        float smoothedDelay = -1.0f;   // 55 ms tape-style smoothed delay time (<0 snaps on first use)
+        float throwSendEnv  = 0.0f;    // 5 ms clickless Dub Throw input send gate
+        float tailEnergy    = 0.0f;    // tracks current delay line peak to keep tails audible
+        int   contentHold   = 0;       // samples remaining while written echoes travel through delay line
         bool  throwTailActive = false; // true only while a DUB THROW tail is still decaying
     };
     DelayState delay {};

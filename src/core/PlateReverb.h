@@ -195,11 +195,22 @@ private:
 
         inline float readFrac(float delaySamples) const noexcept
         {
+            // 4-point Hermite cubic interpolation (avoids linear HF dulling drift at 44.1 vs 96/192 kHz)
             const int di = static_cast<int>(delaySamples);
             const float f = delaySamples - static_cast<float>(di);
-            int i0 = writePos - di; if (i0 < 0) i0 += size;
-            int i1 = i0 - 1;        if (i1 < 0) i1 += size;
-            return buf[static_cast<size_t>(i0)] * (1.0f - f) + buf[static_cast<size_t>(i1)] * f;
+            int i1 = writePos - di; if (i1 < 0)    i1 += size;
+            int i0 = i1 + 1;        if (i0 >= size) i0 -= size;
+            int i2 = i1 - 1;        if (i2 < 0)    i2 += size;
+            int i3 = i2 - 1;        if (i3 < 0)    i3 += size;
+            const float y0 = buf[static_cast<size_t>(i0)];
+            const float y1 = buf[static_cast<size_t>(i1)];
+            const float y2 = buf[static_cast<size_t>(i2)];
+            const float y3 = buf[static_cast<size_t>(i3)];
+            const float c0 = y1;
+            const float c1 = 0.5f * (y2 - y0);
+            const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+            const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+            return ((c3 * f + c2) * f + c1) * f + c0;
         }
 
         inline void write(float v) noexcept

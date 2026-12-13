@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 #include "DspConstants.h"
+#include "../core/HalfBand2x.h"
 
 // SOTA synthesized kick for Acid / Free Tekno / Hard Techno.
 // - Dual-stage pitch drop + tonal knock + beater + HP click (deterministic seed rotation)
@@ -36,15 +37,22 @@ public:
         samplesRemaining = 0;
         hitCounter = 0;
         pitchDecayCoeff = static_cast<float>(std::exp(-1.0 / (0.030 * sampleRate)));
-        clickHpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 3600.0 / sampleRate));
+        const auto clickHpV = voicedOnePoleHp(3600.0, sampleRate);
+        clickHpAlpha = clickHpV.alpha;
+        clickHpGain  = clickHpV.gain;
+        clickLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 16000.0 / sampleRate));
+        clickLpState = 0.0f;
         outLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 14500.0 / sampleRate));
         outLpState = 0.0f;
         subLpState = 0.0f;
         // Split-band crossover @ 85 Hz running at 2x oversampled rate
         splitLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 85.0 / (2.0 * sampleRate)));
         splitLpState = 0.0f;
-        decA.reset();
-        decB.reset();
+        dec2x.reset();
+        driveSmoothAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate)));
+        smDrive = params.drive;
+        ceilAdaaU1 = 0.0;
+        ceilAdaaF1 = fastTanhIntegral(0.0);
         // DC blocker — removes asymmetry from drive saturation
         dcBlockerAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 20.0 / sampleRate));
         dcInPrev = dcOut = 0.0f;
@@ -66,6 +74,7 @@ public:
         rumbleLpAlpha  = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 190.0 / sampleRate));
         rumbleHpAlpha  = static_cast<float>(std::exp(-Dsp::TWO_PI * 34.0 / sampleRate));
         rumbleDuckRel  = 1.0f - static_cast<float>(std::exp(-1.0 / (0.105 * sampleRate))); // 105 ms swell between kicks
+        rumbleEnergyDecay = static_cast<float>(std::exp(-1.0 / (0.0227 * sampleRate)));   // SR-invariant 22.7 ms tracker
         rumbleLp1 = rumbleLp2 = rumbleHpState = rumbleHpPrev = 0.0f;
         rumbleDuck = 1.0f;
         rumbleEnergy = 0.0f;
@@ -96,8 +105,11 @@ public:
         beaterPhase      = 0.0;
         knockPhase       = 0.0;
         splitLpState     = 0.0f;
-        decA.reset();
-        decB.reset();
+        dec2x.reset();
+        smDrive          = params.drive;
+        ceilAdaaU1       = 0.0;
+        ceilAdaaF1       = fastTanhIntegral(0.0);
+        clickLpState     = 0.0f;
         pitchEnvState    = 1.0f;
         // K2: deterministic per-hit click seed rotation (reproducible across loads, zero mechanical repetition)
         ++hitCounter;
@@ -166,14 +178,19 @@ public:
                           * (1.0 + 0.08 * static_cast<double>(bodyEnv));
 
         // ── Main body oscillator (2x oversampled with K1 Split-Band Dual-Stage Drive @ 85 Hz) ──
+        smDrive += driveSmoothAlpha * (params.drive - smDrive);
+        const float drv = smDrive;
         const double phaseInc = (Dsp::TWO_PI * freq) / sampleRate;
         const float punchScale = 1.0f + punchBodyEnv * params.punch * 4.60f;
-        const float h2Gain = (0.035f + params.drive * 0.075f) * bodyEnv;
-        const float h3Gain = params.drive * 0.115f * bodyEnv;
+        const float h2Gain = (0.035f + drv * 0.075f) * bodyEnv;
+        const float h3Gain = drv * 0.115f * bodyEnv;
         knockPhase += (Dsp::TWO_PI * (115.0 + params.tune * 1.25 + params.pitchEnv * 85.0)) / sampleRate;
         if (knockPhase >= Dsp::TWO_PI) knockPhase -= Dsp::TWO_PI;
         const float knockAmt = (0.08f + params.punch * 0.16f + params.pitchEnv * 0.06f) * (1.0f - params.sub * 0.18f);
         const float knockSample = fastSinD(knockPhase) * knockEnv * knockAmt;
+
+        // Smooth C1 engage blend over drive in [0, 0.02] prevents the +2.5 dB step jump at drive = 0.001
+        const float driveBlend = std::clamp(drv / 0.02f, 0.0f, 1.0f);
 
         auto evalBody = [&](double ph) -> float
         {
@@ -188,30 +205,31 @@ public:
 
             // Split-band crossover @ 85 Hz: keep sub fundamental monolithic while driving mid/punch!
             splitLpState += splitLpAlpha * (b - splitLpState);
-            if (params.drive > 0.001f)
+            if (driveBlend > 0.0f)
             {
                 const float lo = splitLpState;
                 const float hi = b - lo;
 
                 // Clean-warm sub (< 85 Hz) — preserves sound-system weight even at DRIVE = 1.0
-                const float loClean = fastTanh(lo * (1.0f + params.drive * 0.45f));
+                const float loClean = fastTanh(lo * (1.0f + drv * 0.45f));
 
-                // Valve A: asymmetric tube saturation on mid/punch (> 85 Hz)
-                const float valveAIn = hi + hi * hi * (0.12f * params.drive);
-                float valveA = fastTanh(valveAIn * (1.0f + params.drive * 11.0f));
-                if (valveA > 0.0f) valveA *= (1.0f - params.drive * 0.10f);
+                // Valve A: C1-smooth asymmetric tube saturation on mid/punch (> 85 Hz)
+                const float valveAIn = hi + hi * hi * (0.12f * drv);
+                float valveA = fastTanh(valveAIn * (1.0f + drv * 11.0f));
+                valveA *= (1.0f - drv * 0.05f * (1.0f + fastTanh(valveA * 3.0f)));
 
                 // Valve B: rational hard-shoulder punch clipper (hard techno / tekno bite)
-                const float vBIn = valveA * (1.0f + params.drive * 2.8f);
-                const float valveB = vBIn / (1.0f + std::abs(vBIn) * (0.45f + params.drive * 0.35f));
-                const float bite = fastTanh((valveB - hi) * (1.8f + params.drive * 4.2f));
+                const float vBIn = valveA * (1.0f + drv * 2.8f);
+                const float valveB = vBIn / (1.0f + std::abs(vBIn) * (0.45f + drv * 0.35f));
+                const float bite = fastTanh((valveB - hi) * (1.8f + drv * 4.2f));
 
-                const float hiOut = hi * (1.0f - params.drive * 0.55f)
-                                  + valveA * (0.28f + params.drive * 0.36f)
-                                  + valveB * (params.drive * 0.42f)
-                                  + bite   * (params.drive * 0.28f);
+                const float hiOut = hi * (1.0f - drv * 0.55f)
+                                  + valveA * (0.28f + drv * 0.36f)
+                                  + valveB * (drv * 0.42f)
+                                  + bite   * (drv * 0.28f);
 
-                b = (loClean + hiOut) * (0.90f / (0.74f + params.drive * 0.24f));
+                const float driven = (loClean + hiOut) * (0.90f / (0.74f + drv * 0.24f));
+                b = b + driveBlend * (driven - b);
             }
             return b;
         };
@@ -224,10 +242,8 @@ public:
         if (phase >= Dsp::TWO_PI) phase -= Dsp::TWO_PI;
         const float bodyEnd = evalBody(phase);
 
-        // 2x polyphase half-band IIR decimation (suppresses Valve A/B HF aliasing far better than boxcar)
-        const float d0 = decB.tick(bodyMid, 0.28382934f);
-        const float d1 = decA.tick(bodyEnd, 0.07986643f);
-        float body = 0.5f * (d0 + d1) * bodyEnv;
+        // True 4-coef HIIR 2x polyphase half-band IIR decimation (-53 to -74 dB stopband)
+        float body = dec2x.downsample(bodyMid, bodyEnd) * bodyEnv;
 
         // ── K2: Phase-locked sub oscillator (half-rate locked to body sweep, 34 Hz floor) ──
         subFade = std::min(1.0f, subFade + subFadeInc);
@@ -241,13 +257,15 @@ public:
         // Velocity → attack snap (vel=1 unchanged; soft hits lose the beater click)
         const float velAttack = 0.6f + 0.4f * vel;
 
-        // ── Click transient — HP noise + tonal beater for speaker translation ──
+        // ── Click transient — band-limited HP noise + tonal beater for speaker translation ──
         float click = 0.0f;
         if (clickEnv > 0.0001f)
         {
             float raw = noiseGen.tick() * clickEnv;
             clickHpState += clickHpAlpha * (raw - clickHpState);
-            click = (raw - clickHpState) * params.punch * 1.5f * velAttack;
+            const float hp = (raw - clickHpState) * clickHpGain;
+            clickLpState += clickLpAlpha * (hp - clickLpState);
+            click = clickLpState * params.punch * 1.5f * velAttack;
             clickEnv *= clickCoeff;
         }
 
@@ -293,7 +311,7 @@ public:
             rumbleHpState = rumbleHpAlpha * (rumbleHpState + rumbleLp2 - rumbleHpPrev);
             rumbleHpPrev = rumbleLp2;
             const float rOut = fastTanh(rumbleHpState * 1.4f) * rumbleDuck * (0.48f * params.rumble);
-            rumbleEnergy = rumbleEnergy * 0.999f + std::abs(rumbleLp2) * 0.001f;
+            rumbleEnergy = rumbleEnergy * rumbleEnergyDecay + std::abs(rumbleLp2) * (1.0f - rumbleEnergyDecay);
             out += rOut;
         }
 
@@ -311,8 +329,9 @@ public:
         if (attackCounter < attackSamples)
             out *= static_cast<float>(attackCounter++) / static_cast<float>(attackSamples);
 
-        // Soft ceiling: louder perceived punch, bounded output (+ 1.8 ms retrigger de-click tail)
-        float finalOut = fastTanh(out * (1.10f + params.drive * 0.28f)) * (0.94f - params.drive * 0.04f);
+        // Soft ceiling with ADAA (suppresses click/beater ceiling aliasing) + 1.8 ms retrigger de-click tail
+        const double ceilDrive = static_cast<double>(1.10f + drv * 0.28f);
+        float finalOut = fastTanhAdaa(static_cast<double>(out) * ceilDrive, ceilAdaaU1, ceilAdaaF1) * (0.94f - drv * 0.04f);
         if (std::abs(declickTail) > 1.0e-5f)
         {
             finalOut = std::clamp(finalOut + declickTail, -0.98f, 0.98f);
@@ -329,12 +348,11 @@ public:
 
 private:
     static constexpr size_t NUM_RUMBLE_TAPS = 4;
-    struct Ap1 {
-        float x1 = 0.0f, y1 = 0.0f;
-        inline float tick(float x, float c) noexcept { const float y = c * (x - y1) + x1; x1 = x; y1 = y; return y; }
-        void reset() noexcept { x1 = y1 = 0.0f; }
-    };
-    Ap1 decA {}, decB {};
+    HalfBand2x dec2x {};
+    float      smDrive = 0.30f;
+    float      driveSmoothAlpha = 0.0045f;
+    double     ceilAdaaU1 = 0.0;
+    double     ceilAdaaF1 = fastTanhIntegral(0.0);
 
     Params   params;
     float    vel              = 1.0f;
@@ -378,6 +396,9 @@ private:
     float   clickCoeff       = 0.0f;
     float   clickHpState     = 0.0f;
     float   clickHpAlpha     = 0.01f;
+    float   clickHpGain      = 1.0f;
+    float   clickLpState     = 0.0f;
+    float   clickLpAlpha     = 0.8f;
     float   beaterEnv        = 0.0f;
     float   beaterCoeff      = 0.0f;
 
@@ -393,6 +414,7 @@ private:
     float   rumbleHpPrev     = 0.0f;
     float   rumbleDuck       = 1.0f;
     float   rumbleEnergy     = 0.0f;
+    float   rumbleEnergyDecay = 0.999f;
 
     // Output LP filter (analog bandwidth limit)
     float   outLpState       = 0.0f;

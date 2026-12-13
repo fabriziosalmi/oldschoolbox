@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cmath>
 #include <vector>
+#include "HalfBand2x.h"
 #include "../voices/DspConstants.h"
 
 // Studio-grade Kaoss-style X-Y live performance FX processor with exclusive routing
@@ -97,8 +98,9 @@ public:
     {
         sampleRate     = std::max(8000.0, sr);
         // CRUSH hold rate is defined in Hz at the 44.1 kHz voicing rate (1.0 at 44.1 kHz exactly)
-        crushRateRatio = sampleRate == 44100.0 ? 1.0f : static_cast<float>(44100.0 / sampleRate);
+        crushRateRatio = std::abs(sampleRate - 44100.0) < 1.0e-6 ? 1.0f : static_cast<float>(44100.0 / sampleRate);
         rampStep       = static_cast<float>(1.0 / (0.010 * sampleRate)); // 10 ms anti-click wet ramp
+        modeFadeStep   = static_cast<float>(1.0 / (0.005 * sampleRate)); // 5 ms click-free mode crossfade
         smAlpha        = 1.0f - static_cast<float>(std::exp(-1.0 / (0.014 * sampleRate))); // 14 ms XY smoothing
         delSmoothAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.045 * sampleRate))); // 45 ms tape glide
         gateAlpha      = 1.0f - static_cast<float>(std::exp(-1.0 / (0.0035 * sampleRate))); // 3.5 ms gate edge
@@ -121,28 +123,44 @@ public:
         dubTailHoldSamples = 0;
         smX = 0.5f;
         smY = 0.5f;
-        smDelaySmp = static_cast<float>(sampleRate * 0.125);
-        lastMode = -1;
+        smDelaySmp = -1.0f;
+        activeMode = -1;
+        modeFade = 1.0f;
+        freeGatePpq = 0.0;
+        lastStartPpq = -1.0;
         resetFilterAndFxStates();
     }
 
     void processBlock(float* L, float* R, int numSamples, float bpm, double startPpq)
     {
         const bool want = isLiveActive();
-        const int  m    = std::clamp(mode.load(std::memory_order_relaxed), 0, ModeCount - 1);
-        const bool dubTailAlive = (m == ModeDub && (dubTailPeak > 0.0005f || dubTailHoldSamples > 0));
+        const int  reqMode = std::clamp(mode.load(std::memory_order_relaxed), 0, ModeCount - 1);
+        const int  curMode = (activeMode < 0) ? reqMode : activeMode;
+        const bool dubTailAlive = (curMode == ModeDub && (dubTailPeak > 0.0005f || dubTailHoldSamples > 0));
 
         if (!want && wetMix <= 0.0f && !dubTailAlive)
             return;
 
-        if (m != lastMode)
-        {
-            resetFilterAndFxStates();
-            lastMode = m;
-        }
-
         const float tx = std::clamp(padX.load(std::memory_order_relaxed), 0.0f, 1.0f);
         const float ty = std::clamp(padY.load(std::memory_order_relaxed), 0.0f, 1.0f);
+
+        // Rising edge from idle (wetMix == 0): snap XY to finger position & clear stale SVF/ADAA states
+        if (want && wetMix <= 0.0f && !dubTailAlive)
+        {
+            smX = tx;
+            smY = ty;
+            activeMode = reqMode;
+            modeFade = 1.0f;
+            resetFilterAndFxStates();
+        }
+        else if (activeMode < 0)
+        {
+            activeMode = reqMode;
+            modeFade = 1.0f;
+            resetFilterAndFxStates();
+        }
+        const bool transportFrozen = (std::abs(startPpq - lastStartPpq) < 1.0e-12 && startPpq < 1.0e-9);
+        lastStartPpq = startPpq;
         const float srF = static_cast<float>(sampleRate);
         const float safeBpm = std::clamp(bpm, 40.0f, 240.0f);
         const double beatSec = 60.0 / static_cast<double>(safeBpm);
@@ -202,13 +220,31 @@ public:
             return ((c3 * f + c2) * f + c1) * f + c0;
         };
 
-        if (m == ModeFilter)      updateFilterCoeffs(smX, smY);
-        else if (m == ModeCrush)  updateCrushCoeffs(smY);
+        if (activeMode == ModeFilter)      updateFilterCoeffs(smX, smY);
+        else if (activeMode == ModeCrush)  updateCrushCoeffs(smY);
 
         for (int i = 0; i < numSamples; ++i)
         {
             const float dryL = std::isfinite(L[i]) ? L[i] : 0.0f;
             const float dryR = std::isfinite(R[i]) ? R[i] : 0.0f;
+
+            // Click-free 5 ms mode switch crossfade when switching modes while active
+            if (reqMode != activeMode)
+            {
+                modeFade = std::max(0.0f, modeFade - modeFadeStep);
+                if (modeFade <= 0.0f)
+                {
+                    resetFilterAndFxStates();
+                    activeMode = reqMode;
+                    if (activeMode == ModeFilter)     updateFilterCoeffs(smX, smY);
+                    else if (activeMode == ModeCrush) updateCrushCoeffs(smY);
+                }
+            }
+            else if (modeFade < 1.0f)
+            {
+                modeFade = std::min(1.0f, modeFade + modeFadeStep);
+            }
+            const int m = activeMode;
 
             const bool keepWet = want || (m == ModeDub && (dubTailPeak > 0.0005f || dubTailHoldSamples > 0));
             wetMix  = keepWet ? std::min(1.0f, wetMix + rampStep) : std::max(0.0f, wetMix - rampStep);
@@ -260,7 +296,10 @@ public:
                 const float mul = 0.125f * std::pow(4.0f, smX); // 1/32 -> 1/2 beat smoothly
                 const float targetDel = std::clamp(static_cast<float>(beatSec * mul * sampleRate),
                                                    4.0f, static_cast<float>(delaySize - 4));
-                smDelaySmp += delSmoothAlpha * (targetDel - smDelaySmp);
+                if (smDelaySmp < 0.0f)
+                    smDelaySmp = targetDel; // snap on first entry (no pitch dive)
+                else
+                    smDelaySmp += delSmoothAlpha * (targetDel - smDelaySmp);
 
                 const float dL = readHermite(delayL, delayWrite, delaySize, smDelaySmp);
                 const float dR = readHermite(delayR, delayWrite, delaySize, smDelaySmp);
@@ -280,9 +319,13 @@ public:
                 if (++delayWrite >= delaySize) delayWrite = 0;
 
                 blockDubPeak = std::max(blockDubPeak, std::max(std::abs(dL), std::abs(dR)));
-                const float wetReturn = 0.68f;
-                fxL = dryL + dL * wetReturn;
-                fxR = dryR + dR * wetReturn;
+                // DC-block wet return only so dry sub-bass stays 100% phase-untouched
+                const float wRawL = dL * 0.68f;
+                const float wRawR = dR * 0.68f;
+                dcOutL = (wRawL - dcPrevL) + dcAlpha * dcOutL; dcPrevL = wRawL;
+                dcOutR = (wRawR - dcPrevR) + dcAlpha * dcOutR; dcPrevR = wRawR;
+                fxL = dryL + dcOutL;
+                fxR = dryR + dcOutR;
             }
             else if (m == ModeCrush)
             {
@@ -312,36 +355,51 @@ public:
             }
             else // ModeGate
             {
-                // Beat-synced 3.5 ms anti-click trance gate (1/4, 1/8, 1/16, 1/32) + 2x oversampled warm drive
-                const double curPpq = startPpq + static_cast<double>(i) * ppqPerSample;
+                // Beat-synced 3.5 ms anti-click trance gate (free-runs when transport is stopped!)
+                // + HalfBand2x + 1st-order ADAA warm drive (eliminates 6.5x boxcar aliasing & HF droop)
+                if (transportFrozen)
+                    freeGatePpq += ppqPerSample;
+                const double curPpq = transportFrozen ? freeGatePpq : (startPpq + static_cast<double>(i) * ppqPerSample);
                 const double mult = (smX < 0.25f) ? 1.0 : (smX < 0.50f ? 2.0 : (smX < 0.75f ? 4.0 : 8.0));
-                const float ph = static_cast<float>(std::fmod(std::max(0.0, curPpq * mult), 1.0));
+                double phD = std::fmod(curPpq * mult, 1.0);
+                if (phD < 0.0) phD += 1.0;
+                const float ph = static_cast<float>(phD);
                 const float targetG = (ph < 0.52f) ? 1.0f : 0.03f;
                 gateEnv += gateAlpha * (targetG - gateEnv);
 
-                const float drv  = 1.0f + smY * 5.5f;
+                const double drv = static_cast<double>(1.0f + smY * 5.5f);
                 const float comp = 1.0f / (1.0f + smY * 0.48f);
-                const float midL = 0.5f * (prevDryL + dryL);
-                const float midR = 0.5f * (prevDryR + dryR);
-                prevDryL = dryL;
-                prevDryR = dryR;
-                const float satL = 0.5f * (fastTanh(midL * drv) + fastTanh(dryL * drv)) * comp;
-                const float satR = 0.5f * (fastTanh(midR * drv) + fastTanh(dryR * drv)) * comp;
+                float u0L = 0.0f, u1L = 0.0f, u0R = 0.0f, u1R = 0.0f;
+                gateUpL.upsample(dryL, u0L, u1L);
+                gateUpR.upsample(dryR, u0R, u1R);
+                const float y0L = fastTanhAdaa(static_cast<double>(u0L) * drv, gateAdaaU1L, gateAdaaF1L);
+                const float y1L = fastTanhAdaa(static_cast<double>(u1L) * drv, gateAdaaU1L, gateAdaaF1L);
+                const float y0R = fastTanhAdaa(static_cast<double>(u0R) * drv, gateAdaaU1R, gateAdaaF1R);
+                const float y1R = fastTanhAdaa(static_cast<double>(u1R) * drv, gateAdaaU1R, gateAdaaF1R);
+                const float satL = gateDnL.downsample(y0L, y1L) * comp;
+                const float satR = gateDnR.downsample(y0R, y1R) * comp;
                 fxL = satL * gateEnv;
                 fxR = satR * gateEnv;
             }
 
-            // 18 Hz DC blocker + soft safety ceiling on wet path
-            dcOutL = (fxL - dcPrevL) + dcAlpha * dcOutL; dcPrevL = fxL;
-            dcOutR = (fxR - dcPrevR) + dcAlpha * dcOutR; dcPrevR = fxR;
-            fxL = std::isfinite(dcOutL) ? std::clamp(dcOutL, -2.5f, 2.5f) : 0.0f;
-            fxR = std::isfinite(dcOutR) ? std::clamp(dcOutR, -2.5f, 2.5f) : 0.0f;
+            // 18 Hz DC blocker (skipped for ModeDub, which already DC-blocked its wet return only)
+            // + smooth soft safety ceiling (no hard ±2.5 digital clip)
+            if (m != ModeDub)
+            {
+                dcOutL = (fxL - dcPrevL) + dcAlpha * dcOutL; dcPrevL = fxL;
+                dcOutR = (fxR - dcPrevR) + dcAlpha * dcOutR; dcPrevR = fxR;
+                fxL = dcOutL;
+                fxR = dcOutR;
+            }
+            fxL = std::isfinite(fxL) ? (2.5f * fastTanh(fxL * 0.4f)) : 0.0f;
+            fxR = std::isfinite(fxR) ? (2.5f * fastTanh(fxR * 0.4f)) : 0.0f;
 
-            L[i] = dryL + wetMix * (fxL - dryL);
-            R[i] = dryR + wetMix * (fxR - dryR);
+            const float effWet = wetMix * modeFade;
+            L[i] = dryL + effWet * (fxL - dryL);
+            R[i] = dryR + effWet * (fxR - dryR);
         }
 
-        if (m == ModeDub)
+        if (activeMode == ModeDub)
         {
             dubTailPeak = blockDubPeak;
             if (want)
@@ -366,12 +424,16 @@ private:
         crushHoldL = crushHoldR = 0.0f;
         crushPhase = 0.0f;
         gateEnv = 1.0f;
-        prevDryL = prevDryR = 0.0f;
+        gateUpL.reset(); gateUpR.reset();
+        gateDnL.reset(); gateDnR.reset();
+        gateAdaaU1L = gateAdaaU1R = 0.0;
+        gateAdaaF1L = gateAdaaF1R = fastTanhIntegral(0.0);
         dubHpL = dubHpPrevL = dubHpR = dubHpPrevR = 0.0f;
         dubLpL = dubLpR = 0.0f;
         dcPrevL = dcOutL = dcPrevR = dcOutR = 0.0f;
         dubTailPeak = 0.0f;
         dubTailHoldSamples = 0;
+        smDelaySmp = -1.0f;
         std::fill(delayL.begin(), delayL.end(), 0.0f);
         std::fill(delayR.begin(), delayR.end(), 0.0f);
         delayWrite = 0;
@@ -379,6 +441,7 @@ private:
 
     double sampleRate     = 44100.0;
     float  rampStep       = 1.0f / 441.0f;
+    float  modeFadeStep   = 1.0f / 220.0f;
     float  smAlpha        = 0.002f;
     float  delSmoothAlpha = 0.0005f;
     float  gateAlpha      = 0.006f;
@@ -387,12 +450,15 @@ private:
     float  dcAlpha        = 0.997f;
 
     float  wetMix = 0.0f;
+    float  modeFade = 1.0f;
     float  sendEnv = 0.0f;
     float  dubTailPeak = 0.0f;
     int    dubTailHoldSamples = 0;
     float  smX = 0.5f, smY = 0.5f;
     float  smDelaySmp = 5512.0f;
-    int    lastMode = -1;
+    int    activeMode = -1;
+    double freeGatePpq = 0.0;
+    double lastStartPpq = -1.0;
 
     Svf svfLpL {}, svfLpR {};
     Svf svfHpL {}, svfHpR {};
@@ -400,7 +466,9 @@ private:
     float crushPhase = 0.0f;
     float crushRateRatio = 1.0f;
     float gateEnv = 1.0f;
-    float prevDryL = 0.0f, prevDryR = 0.0f;
+    HalfBand2x gateUpL {}, gateUpR {}, gateDnL {}, gateDnR {};
+    double gateAdaaU1L = 0.0, gateAdaaF1L = fastTanhIntegral(0.0);
+    double gateAdaaU1R = 0.0, gateAdaaF1R = fastTanhIntegral(0.0);
     float dubHpL = 0.0f, dubHpPrevL = 0.0f, dubHpR = 0.0f, dubHpPrevR = 0.0f;
     float dubLpL = 0.0f, dubLpR = 0.0f;
     float dcPrevL = 0.0f, dcOutL = 0.0f, dcPrevR = 0.0f, dcOutR = 0.0f;

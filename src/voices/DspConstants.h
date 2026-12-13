@@ -51,10 +51,20 @@ inline float fastTanhAdaa(double u, double& u1, double& F1) noexcept
 }
 
 // Fast sin — parabolic approximation with correction, max error ~0.001.
-// Input: x in [0, TWO_PI].  Replaces std::sin for oscillators.
+// Returns +sin(x) for any finite x; fast-path avoids fmod for oscillators in
+// [0, 2*pi] and wavefolders in [-pi, pi].
 inline float fastSin(float x)
 {
-    x -= Dsp::PI_F;  // shift [0, 2π] → [-π, π]
+    if (x > Dsp::PI_F && x <= Dsp::TWO_PI_F)
+    {
+        x -= Dsp::TWO_PI_F;
+    }
+    else if (x < -Dsp::PI_F || x > Dsp::PI_F)
+    {
+        x = std::fmod(x + Dsp::PI_F, Dsp::TWO_PI_F);
+        if (x < 0.0f) x += Dsp::TWO_PI_F;
+        x -= Dsp::PI_F;
+    }
     const float y = (4.0f / Dsp::PI_F) * x
                   - (4.0f / (Dsp::PI_F * Dsp::PI_F)) * x * std::abs(x);
     return 0.225f * (y * std::abs(y) - y) + y;
@@ -89,7 +99,7 @@ constexpr double VOICING_SR = 44100.0;
 // density constant.
 inline float noiseDensityGain(double sr)
 {
-    return sr == VOICING_SR ? 1.0f : static_cast<float>(std::sqrt(sr / VOICING_SR));
+    return std::abs(sr - VOICING_SR) < 1.0e-6 ? 1.0f : static_cast<float>(std::sqrt(sr / VOICING_SR));
 }
 
 // Fixed-length voices (kick, tom) stop after a set duration while their envelope is still
@@ -123,13 +133,33 @@ struct VoicedOnePoleHp
 inline VoicedOnePoleHp voicedOnePoleHp(double cutoffHz, double sr)
 {
     const double pRef = std::exp(-Dsp::TWO_PI * cutoffHz / VOICING_SR);
-    if (sr == VOICING_SR)
+    if (std::abs(sr - VOICING_SR) < 1.0e-6)
         return { 1.0f - static_cast<float>(pRef), 1.0f };
     const double gRef   = 2.0 * pRef / (1.0 + pRef);
     const double corner = (VOICING_SR / Dsp::PI) * std::atan((1.0 - pRef) / (1.0 + pRef));
     const double t      = std::tan(Dsp::PI * std::min(corner, 0.45 * sr) / sr);
     const double p      = (1.0 - t) / (1.0 + t);
     return { static_cast<float>(1.0 - p), static_cast<float>(gRef * (1.0 + p) / (2.0 * p)) };
+}
+
+// One-pole low-pass `y += alpha * (x - y)` voiced at 44.1 kHz: matches the exact 44.1 kHz
+// magnitude response at min(cutoffHz, 12 kHz) at any host sample rate (bit-identical at 44.1 kHz).
+// Eliminates the -2..-3 dB HF darkening at 96/192 kHz when cutoffHz is 8-16 kHz.
+inline float voicedOnePoleLp(double cutoffHz, double sr)
+{
+    const double p44 = std::exp(-Dsp::TWO_PI * cutoffHz / VOICING_SR);
+    if (std::abs(sr - VOICING_SR) < 1.0e-6)
+        return 1.0f - static_cast<float>(p44);
+    const double fRef = std::min(cutoffHz, 12000.0);
+    const double w44  = Dsp::TWO_PI * fRef / VOICING_SR;
+    const double g2   = ((1.0 - p44) * (1.0 - p44))
+                      / (1.0 + p44 * p44 - 2.0 * p44 * std::cos(w44));
+    const double wSr  = Dsp::TWO_PI * fRef / std::max(8000.0, sr);
+    const double denom = std::max(1.0e-9, 1.0 - g2);
+    const double b    = (1.0 - g2 * std::cos(wSr)) / denom;
+    const double disc = std::max(0.0, b * b - 1.0);
+    const double p    = std::clamp(b - std::sqrt(disc), 0.0, 0.99999);
+    return static_cast<float>(1.0 - p);
 }
 
 // ── Xorshift32 noise ──────────────────────────────────────────────────────────

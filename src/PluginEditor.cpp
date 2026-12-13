@@ -1585,7 +1585,8 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
                                 processorRef.sequencer, processorRef.apvts,
                                 processorRef.currentBpm.load(std::memory_order_relaxed),
                                 processorRef.getSampleRateSafe(), dir,
-                                &processorRef.chaosBus, &processorRef.chaosBusB, &processorRef.beatLfo);
+                                &processorRef.chaosBus, &processorRef.chaosBusB, &processorRef.beatLfo,
+                                &processorRef.channelFx);
                         });
                 }
             });

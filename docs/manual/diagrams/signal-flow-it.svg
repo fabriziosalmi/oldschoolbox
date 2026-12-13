@@ -60,7 +60,7 @@
 <text x="254.8" y="294.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">8 Hz</text>
 <rect x="20" y="254" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
 <text x="89.6" y="278.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">COMPRESSORE</text>
-<text x="89.6" y="294.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">HPF SC 90 Hz</text>
+<text x="89.6" y="294.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">HPF SC 70 Hz</text>
 <polyline points="720.4,208 720.4,254" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
 <polyline points="680.8,283 654.8,283" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
 <polyline points="515.6,283 489.6,283" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>

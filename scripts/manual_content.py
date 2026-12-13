@@ -1085,18 +1085,18 @@ def ch_master(doc: Doc) -> None:
     doc.h2("Master DC blocker and glue compressor", "Blocco DC master e compressore glue")
     doc.p(T(
         f"An {n(v('master_dc_hz'))} Hz DC blocker precedes the compressor. `comp_amount` ($a$, 0 to 1) is a single "
-        "control that moves every compressor setting at once. The detector mixes an RMS value of the "
-        f"sidechain (high-passed at {n(v('gc_sc_hz'))} Hz, 12 dB/oct) with the raw peak, "
+        "control that moves every compressor setting at once. Both the RMS and peak detectors are fed by the "
+        f"sidechain high-passed at {n(v('gc_sc_hz'))} Hz (12 dB/oct Butterworth), mixed "
         f"{n(v('gc_det', 0))} each; the stereo link takes the louder channel. Below 0.001 the compressor is "
         "bypassed.",
         f"Un blocco DC a {n(v('master_dc_hz'))} Hz precede il compressore. `comp_amount` ($a$, da 0 a 1) è un "
-        "unico controllo che sposta insieme tutte le impostazioni del compressore. Il detector mescola un valore "
-        f"RMS del sidechain (filtrato passa-alto a {n(v('gc_sc_hz'))} Hz, 12 dB/oct) con il picco grezzo, "
-        f"{n(v('gc_det', 0))} ciascuno; il link stereo prende il canale più forte. Sotto 0.001 il compressore è "
-        "escluso."))
+        "unico controllo che sposta insieme tutte le impostazioni del compressore. Sia il detector RMS sia "
+        f"quello di picco ricevono il sidechain filtrato passa-alto a {n(v('gc_sc_hz'))} Hz (Butterworth 12 dB/oct), "
+        f"miscelati al {n(v('gc_det', 0))} ciascuno; il link stereo prende il canale più forte. Sotto 0.001 il "
+        "compressore è escluso."))
     doc.formula(
         r"\mathrm{thr} = @t0@ - @t1@\,a\ \mathrm{dB} \quad R = @r0@ + @r1@\,a \quad W = @k0@ + @k1@\,a\ \mathrm{dB} \quad "
-        r"\mathrm{makeup} = @mk@\,a\ \mathrm{dB}",
+        r"\mathrm{makeup} = @mk@\ \mathrm{dB}",
         "src/core/GlueCompressor.h, updateCoeffs (thresholdDb, ratio, kneeDb, makeupDb)",
         "Glue compressor settings", "Impostazioni del compressore glue",
         t0=v("gc_thr", 0), t1=v("gc_thr", 1), r0=v("gc_ratio", 0), r1=v("gc_ratio", 1),
@@ -1104,31 +1104,22 @@ def ch_master(doc: Doc) -> None:
     doc.formula(
         r"o = E_{dB} - \mathrm{thr} \qquad "
         r"\mathrm{GR} = \begin{cases} o\,(1 - 1/R) & o > W/2 \\ \dfrac{(o + W/2)^2}{2W}\,(1 - 1/R) & |o| \le W/2 \\ 0 & \text{otherwise} \end{cases} \qquad "
-        r"g = 10^{\,(\mathrm{makeup}\cdot\min(1,\,\mathrm{GR}/@mr@) - \mathrm{GR})/20}",
-        "src/core/GlueCompressor.h, GlueCompressor::process (soft knee, makeupScale, gain)",
-        "Glue compressor gain computer", "Calcolo del guadagno del compressore glue",
-        mr=v("gc_makeup_ref"))
+        r"g = 10^{\,(\mathrm{makeup} - \mathrm{GR})/20}",
+        "src/core/GlueCompressor.h, GlueCompressor::process (soft knee, gain)",
+        "Glue compressor gain computer", "Calcolo del guadagno del compressore glue")
     doc.p(T(
         f"Timing also follows $a$: attack ${n(v('gc_attack', 0) * 1000)} - {n(v('gc_attack', 1) * 1000)}\\,a$ ms, "
         f"release ${n(v('gc_release', 0) * 1000)} - {n(v('gc_release', 1) * 1000)}\\,a$ ms, RMS window "
         f"${n(v('gc_rms', 0) * 1000)} - {n(v('gc_rms', 1) * 1000)}\\,a$ ms. $E_{{dB}}$ is the detector level in dB "
         "and $W$ the knee width. At $a = 1$ the threshold is "
-        f"{n(v('gc_thr', 0) - v('gc_thr', 1))} dB with ratio {n(v('gc_ratio', 0) + v('gc_ratio', 1))}:1.",
+        f"{n(v('gc_thr', 0) - v('gc_thr', 1))} dB with ratio {n(v('gc_ratio', 0) + v('gc_ratio', 1))}:1. "
+        "The meter next to `GLUE` shows the live gain reduction $\\mathrm{GR}$ directly.",
         f"Anche i tempi seguono $a$: attacco ${n(v('gc_attack', 0) * 1000)} - {n(v('gc_attack', 1) * 1000)}\\,a$ ms, "
         f"rilascio ${n(v('gc_release', 0) * 1000)} - {n(v('gc_release', 1) * 1000)}\\,a$ ms, finestra RMS "
         f"${n(v('gc_rms', 0) * 1000)} - {n(v('gc_rms', 1) * 1000)}\\,a$ ms. $E_{{dB}}$ è il livello del detector in "
         "dB e $W$ l'ampiezza del knee. Con $a = 1$ la soglia è "
-        f"{n(v('gc_thr', 0) - v('gc_thr', 1))} dB con rapporto {n(v('gc_ratio', 0) + v('gc_ratio', 1))}:1."))
-    give_back = round(100 * v('gc_makeup') / v('gc_makeup_ref'))
-    doc.p(T(
-        "The makeup grows with the reduction up to "
-        f"{n(v('gc_makeup_ref'))} dB of it, so it gives back {n(round(give_back * 0.5))} % of it at $a = 0.5$ and "
-        f"{n(give_back)} % at $a = 1$. The meter next to `GLUE` shows what the signal loses after the makeup, "
-        "$-20\\log_{10} g$, not $\\mathrm{GR}$.",
-        "Il makeup cresce con la riduzione fino a "
-        f"{n(v('gc_makeup_ref'))} dB di essa, quindi ne restituisce il {n(round(give_back * 0.5))} % con $a = 0.5$ e "
-        f"il {n(give_back)} % con $a = 1$. Il meter accanto a `GLUE` mostra quanto perde il segnale dopo il "
-        "makeup, $-20\\log_{10} g$, non $\\mathrm{GR}$."))
+        f"{n(v('gc_thr', 0) - v('gc_thr', 1))} dB con rapporto {n(v('gc_ratio', 0) + v('gc_ratio', 1))}:1. "
+        "Il meter accanto a `GLUE` mostra direttamente la riduzione di guadagno $\\mathrm{GR}$."))
 
     doc.h2("Mono-maker and TIGHT", "Mono-maker e TIGHT")
     doc.p(T(

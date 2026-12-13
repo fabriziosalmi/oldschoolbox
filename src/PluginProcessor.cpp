@@ -98,6 +98,8 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
         lr4A2 = static_cast<float>((1.0 - alpha) / a0);
         sideLr4A = {};
         sideLr4B = {};
+        midAp2   = {};
+        sideAp2  = {};
     }
     fxWetHpAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 250.0 / sampleRate));
     delHpAlpha   = static_cast<float>(std::exp(-Dsp::TWO_PI * 300.0 / sampleRate));
@@ -106,6 +108,7 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     delHp1R = delHp1PrevR = delHp2R = delHp2PrevR = 0.0f;
     delLpL  = delLpR      = 0.0f;
     revWetHpL = revWetHpR = revWetPrevL = revWetPrevR = 0.0f;
+    reverbContentHold = 0;
 
     // Parameter smoothing (~10 ms) (#28)
     paramSmoothAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.010 * sampleRate)));
@@ -122,14 +125,11 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     smMasterVol = apvts.getRawParameterValue(ParamId::MASTER_VOL)->load();
     djSvfL = {}; djSvfR = {};
     cachedDjValid = false;
-    cachedRevMix = -1.0f;
     delaySmoothCoeff = 1.0f - static_cast<float>(std::exp(-1.0 / (0.055 * sampleRate))); // 55 ms tape glide
     delayThrowAlpha  = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate))); // 5 ms send gate
-    killHpAlpha   = static_cast<float>(std::exp(-Dsp::TWO_PI * 120.0 / sampleRate));
     killFadeAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.012 * sampleRate))); // 12 ms clickless crossfade
     smKillSub     = 0.0f;
-    killHp1L = killHp1PrevL = killHp2L = killHp2PrevL = 0.0f;
-    killHp1R = killHp1PrevR = killHp2R = killHp2PrevR = 0.0f;
+    killLr4LA = {}; killLr4LB = {}; killLr4RA = {}; killLr4RB = {};
     for (int ch = 0; ch < OsbBus::COUNT; ++ch)
     {
         smVol[idx(ch)] = volParams[idx(ch)]->load();
@@ -150,7 +150,9 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     masterLimiter.prepare(sampleRate);
     masterLimiter.setThreshold(0.90f);
     masterLimiter.setCeiling(0.966f); // -0.3 dBTP True-Peak ceiling (#30)
-    setLatencySamples(masterLimiter.getLatencySamples());
+    const int limLatency = masterLimiter.getLatencySamples();
+    setLatencySamples(limLatency);
+    for (auto& ad : auxLatency) ad.prepare(limLatency);
     outMidiBuffer.ensureSize(2048);
     masterLimiter.setHeadroomDb(-1.5f);
     analyzer.prepare(sampleRate);
@@ -160,9 +162,10 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     delay.bufL.assign(static_cast<size_t>(delay.size), 0.0f);
     delay.bufR.assign(static_cast<size_t>(delay.size), 0.0f);
     delay.writePos = 0;
-    delay.smoothedDelay = 0.0f;
+    delay.smoothedDelay = -1.0f;
     delay.throwSendEnv = 0.0f;
     delay.tailEnergy = 0.0f;
+    delay.contentHold = 0;
     delay.throwTailActive = false;
 }
 
@@ -323,8 +326,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     float delayTimeSec;
     if (delaySyncDiv > 0)
     {
-        // BPM-synced divisions: beat = 60/bpm
-        const float beat = 60.0f / std::max(20.0f, currentBpm.load(std::memory_order_relaxed));
+        // BPM-synced divisions using activeBpm (respects DJ pitch nudge)
+        const float beat = 60.0f / std::max(20.0f, activeBpm);
         // 0=off, 1=1/4, 2=1/8, 3=1/8d, 4=1/16, 5=1/16d, 6=1/32
         static constexpr float divMul[] = { 0.f, 1.0f, 0.5f, 0.75f, 0.25f, 0.375f, 0.125f };
         delayTimeSec = beat * divMul[std::clamp(delaySyncDiv, 0, 6)];
@@ -368,10 +371,12 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             // 4x16 per-pad sequencer + live GATE/STUT always run on master clock (independent of AUTO)
             chaosBus.onPadSeqStep(ev.note, chaosBar, chaosGate, &audioRng);
             chaosBusB.onPadSeqStep(ev.note, chaosBar, chaosBGate, &audioRng);
+            bool dubA = false, dubB = false;
             if (chaosOn)
-                chaosBus.onStep(ev.note, chaosBar, chaosInFill, chaosBank, chaosDens, chaosGate, chaosPitch, audioRng, autoDubThrow);
+                chaosBus.onStep(ev.note, chaosBar, chaosInFill, chaosBank, chaosDens, chaosGate, chaosPitch, audioRng, dubA);
             if (chaosBOn)
-                chaosBusB.onStep(ev.note, chaosBar, chaosInFill, chaosBBank, chaosBDens, chaosBGate, chaosBPitch, audioRng, autoDubThrow);
+                chaosBusB.onStep(ev.note, chaosBar, chaosInFill, chaosBBank, chaosBDens, chaosBGate, chaosBPitch, audioRng, dubB);
+            if (dubA || dubB) autoDubThrow = true;
         }
         else
         {
@@ -482,10 +487,13 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                 {
                     auto* auxL = auxBuf.getWritePointer(0);
                     auto* auxR = auxBuf.getWritePointer(1);
+                    auto& lat = auxLatency[idx(voice)];
                     for (int i = 0; i < blockSize; ++i)
                     {
-                        auxL[offset + i] += tmpL[i];
-                        auxR[offset + i] += tmpR[i];
+                        float aL = tmpL[i], aR = tmpR[i];
+                        lat.process(aL, aR);
+                        auxL[offset + i] += aL;
+                        auxR[offset + i] += aR;
                     }
                 }
             }
@@ -581,11 +589,14 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     const bool  dubTailBoost  = throwActive || delay.throwTailActive;
     const float baseDelayFb   = tightMode ? (delayFb * 0.75f) : delayFb;
     const bool  delayNeeded   = dubTailBoost || delayMix > 0.001f || smDelayMix > 0.001f
-                             || delay.throwSendEnv > 0.001f || delay.tailEnergy > 0.0015f;
+                             || delay.throwSendEnv > 0.001f || delay.tailEnergy > 0.0015f
+                             || delay.contentHold > 0;
     if (delayNeeded)
     {
         auto& dl = delay;
         const float targetDelay = static_cast<float>(delaySamples);
+        if (dl.smoothedDelay < 0.0f)
+            dl.smoothedDelay = targetDelay; // snap on first engage (no 55 ms pitch dive)
         const float smoothCoeff = delaySmoothCoeff;
         const float throwAlpha  = delayThrowAlpha;
         const float effDelayFb  = dubTailBoost ? std::max(baseDelayFb, 0.78f) : baseDelayFb;
@@ -638,9 +649,15 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             if (!std::isfinite(delLpL)) delLpL = 0.0f;
             if (!std::isfinite(delLpR)) delLpR = 0.0f;
 
-            // Soft analog tape saturation inside feedback loop (replaces digital ±3.5 hard clamp)
-            dl.bufL[static_cast<size_t>(dl.writePos)] = fastTanh(delLpL * 0.42f) * 2.38f;
-            dl.bufR[static_cast<size_t>(dl.writePos)] = fastTanh(delLpR * 0.42f) * 2.38f;
+            // Warm analog tape saturation inside feedback loop (tamed +2.8 dBFS ceiling vs old +7.5 dBFS)
+            const float wrL = fastTanh(delLpL * 0.72f) * 1.38f;
+            const float wrR = fastTanh(delLpR * 0.72f) * 1.38f;
+            dl.bufL[static_cast<size_t>(dl.writePos)] = wrL;
+            dl.bufR[static_cast<size_t>(dl.writePos)] = wrR;
+            if (std::max(std::abs(wrL), std::abs(wrR)) > 1.0e-4f)
+                dl.contentHold = static_cast<int>(readDelay) + 8;
+            else if (dl.contentHold > 0)
+                --dl.contentHold;
 
             // Balanced mono-leaning wet return (mid + 30% side) — rock-solid phase & club-safe
             const float wetMid  = 0.5f * (dL + dR);
@@ -653,31 +670,31 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             if (++dl.writePos >= dl.size) dl.writePos = 0;
         }
         dl.tailEnergy = blockTailPeak;
-        if (!throwActive && dl.tailEnergy <= 0.0015f)
+        if (!throwActive && dl.tailEnergy <= 0.0015f && dl.contentHold <= 0)
             dl.throwTailActive = false;
     }
 
-    // ── Master Reverb (Dattorro 1997 plate tank, wet HPF @ 250 Hz + kick ducked) ──
-    if (reverbMix > 0.001f || smReverbMix > 0.001f)
+    // ── Master Reverb (parallel send/return Dattorro plate tank: dry stays 0 dB, natural tail drain) ──
+    if (reverbMix > 0.001f || smReverbMix > 0.001f || reverbContentHold > 0)
     {
+        const int revDrainLen = static_cast<int>(currentSampleRate * 2.5);
         for (int i = 0; i < blockSize; ++i)
         {
             smReverbMix += paramSmoothAlpha * (reverbMix - smReverbMix);
-            if (std::abs(smReverbMix - cachedRevMix) > 1.0e-7f)
-            {
-                cachedRevMix = smReverbMix;
-                const float clamped = std::clamp(smReverbMix, 0.0f, 1.0f);
-                cachedRevWetBase = std::sqrt(clamped);
-                cachedRevDry     = std::sqrt(1.0f - clamped);
-            }
-            const float wetGain = cachedRevWetBase * fxDuckBuf[i];
-            const float dryGain = cachedRevDry;
+            const float sendAmt = std::clamp(smReverbMix, 0.0f, 1.0f);
+            const float inL = mainL[offset + i] * sendAmt;
+            const float inR = mainR[offset + i] * sendAmt;
             float wL = 0.0f, wR = 0.0f;
-            plateReverb.process(mainL[offset + i], mainR[offset + i], wL, wR);
+            plateReverb.process(inL, inR, wL, wR);
             revWetHpL = fxWetHpAlpha * (revWetHpL + wL - revWetPrevL); revWetPrevL = wL;
             revWetHpR = fxWetHpAlpha * (revWetHpR + wR - revWetPrevR); revWetPrevR = wR;
-            mainL[offset + i] = mainL[offset + i] * dryGain + revWetHpL * wetGain;
-            mainR[offset + i] = mainR[offset + i] * dryGain + revWetHpR * wetGain;
+            const float wetGain = 0.85f * fxDuckBuf[i];
+            mainL[offset + i] += revWetHpL * wetGain;
+            mainR[offset + i] += revWetHpR * wetGain;
+            if (std::max(std::abs(inL), std::abs(inR)) > 1.0e-4f || std::max(std::abs(wL), std::abs(wR)) > 1.0e-4f)
+                reverbContentHold = revDrainLen;
+            else if (reverbContentHold > 0)
+                --reverbContentHold;
         }
     }
 
@@ -703,20 +720,27 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             glueComp.setAmount(std::clamp(smCompAmt, 0.0f, 1.0f));
             glueComp.process(mainL[offset + i], mainR[offset + i]);
         }
-        analyzer.setCompGrDb(glueComp.getAppliedReductionDb());
+        analyzer.setCompGrDb(glueComp.getGainReductionDb());
     }
     else
     {
         analyzer.setCompGrDb(0.0f);
     }
 
-    // ── Master Linkwitz-Riley LR4 (24 dB/oct) Elliptical M/S Mono-Maker (< 120 Hz Side HPF) ──
-    // Always run so the filter state is warm when the switch flips on.
+    // ── Master Linkwitz-Riley LR4 (24 dB/oct) Phase-Coherent M/S Mono-Maker (< 120 Hz Side HPF) ──
+    // AP2(120 Hz) matches the exact phase of LR4 HPF(120 Hz) on both Mid and dry Side, eliminating
+    // 180-deg L/R phase inversion near 120 Hz and preventing cancellation notches during toggle ramps.
     {
-        auto runBiquad = [&](float x, BiquadState& st) -> float {
+        auto runHp2 = [&](float x, BiquadState& st) -> float {
             const float y = lr4B0 * x + st.z1;
             st.z1 = lr4B1 * x - lr4A1 * y + st.z2;
             st.z2 = lr4B2 * x - lr4A2 * y;
+            return y;
+        };
+        auto runAp2 = [&](float x, BiquadState& st) -> float {
+            const float y = lr4A2 * x + st.z1;
+            st.z1 = lr4A1 * x - lr4A1 * y + st.z2;
+            st.z2 = x - lr4A2 * y;
             return y;
         };
         for (int i = 0; i < blockSize; ++i)
@@ -725,10 +749,12 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             const float side = 0.5f * (mainL[offset + i] - mainR[offset + i]);
             smMonoSub = monoSubOn ? std::min(1.0f, smMonoSub + toggleRampStep)
                                   : std::max(0.0f, smMonoSub - toggleRampStep);
-            const float sideLr4 = runBiquad(runBiquad(side, sideLr4A), sideLr4B);
-            const float sideOut = side + smMonoSub * (sideLr4 - side);
-            mainL[offset + i] = mid + sideOut;
-            mainR[offset + i] = mid - sideOut;
+            const float midAligned  = runAp2(mid, midAp2);
+            const float sideAligned = runAp2(side, sideAp2);
+            const float sideLr4     = runHp2(runHp2(side, sideLr4A), sideLr4B);
+            const float sideOut     = sideAligned + smMonoSub * (sideLr4 - sideAligned);
+            mainL[offset + i] = midAligned + sideOut;
+            mainR[offset + i] = midAligned - sideOut;
         }
     }
 
@@ -763,10 +789,10 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         bandIsolator.processBlock(mainL + offset, mainR + offset, blockSize, kLow, kMid, kHigh);
     }
 
-    // ── Master Bipolar DJ Isolator ("WASH") + Momentary KILL SUB (< 150 Hz) ──
+    // ── Master Bipolar DJ Isolator ("WASH") + Momentary KILL SUB (LR4 24 dB/oct @ 120 Hz) ──
     const float djTarget = apvts.getRawParameterValue(ParamId::DJ_FILTER)->load();
     const bool  killSub  = killSubHeld.load(std::memory_order_relaxed);
-    if (std::abs(djTarget) > 0.012f || std::abs(smDjFilter) > 0.012f)
+    if (std::abs(djTarget) > 0.006f || std::abs(smDjFilter) > 0.006f)
     {
         const float srF = static_cast<float>(std::max(8000.0, currentSampleRate));
         for (int i = 0; i < blockSize; ++i)
@@ -819,19 +845,27 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     }
     if (killSub || smKillSub > 0.0005f)
     {
+        auto runKillHp2 = [&](float x, BiquadState& st) -> float {
+            const float y = lr4B0 * x + st.z1;
+            st.z1 = lr4B1 * x - lr4A1 * y + st.z2;
+            st.z2 = lr4B2 * x - lr4A2 * y;
+            return y;
+        };
         const float targetKill = killSub ? 1.0f : 0.0f;
         for (int i = 0; i < blockSize; ++i)
         {
             smKillSub += killFadeAlpha * (targetKill - smKillSub);
             const float xL = mainL[offset + i];
             const float xR = mainR[offset + i];
-            killHp1L = killHpAlpha * (killHp1L + xL - killHp1PrevL); killHp1PrevL = xL;
-            killHp2L = killHpAlpha * (killHp2L + killHp1L - killHp2PrevL); killHp2PrevL = killHp1L;
-            killHp1R = killHpAlpha * (killHp1R + xR - killHp1PrevR); killHp1PrevR = xR;
-            killHp2R = killHpAlpha * (killHp2R + killHp1R - killHp2PrevR); killHp2PrevR = killHp1R;
-            mainL[offset + i] = xL * (1.0f - smKillSub) + killHp2L * smKillSub;
-            mainR[offset + i] = xR * (1.0f - smKillSub) + killHp2R * smKillSub;
+            const float hpL = runKillHp2(runKillHp2(xL, killLr4LA), killLr4LB);
+            const float hpR = runKillHp2(runKillHp2(xR, killLr4RA), killLr4RB);
+            mainL[offset + i] = xL * (1.0f - smKillSub) + hpL * smKillSub;
+            mainR[offset + i] = xR * (1.0f - smKillSub) + hpR * smKillSub;
         }
+    }
+    else
+    {
+        killLr4LA = {}; killLr4LB = {}; killLr4RA = {}; killLr4RB = {};
     }
 
     // ── Master output fader + peak-following limiter + NaN/Inf sanitization + analyzer tap ──
@@ -1441,29 +1475,51 @@ juce::File OldSchoolBoxProcessor::exportMasterWav4Bars(double sampleRate)
     if (auto* p = offline->apvts.getParameter(ParamId::MIDI_OUT))    p->setValueNotifyingHost(0.0f);
     if (spiralFx.isLatched() && !offline->spiralFx.isLatched())
         offline->spiralFx.toggleLatch();
+    // Re-trigger any looping Sampler A/B pads that were actively playing in live session
+    for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+    {
+        if (chaosBus.isPadPlaying(p) && chaosBus.pads[static_cast<size_t>(p)].loopEnabled.load(std::memory_order_relaxed))
+            offline->chaosBus.triggerPad(p);
+        if (chaosBusB.isPadPlaying(p) && chaosBusB.pads[static_cast<size_t>(p)].loopEnabled.load(std::memory_order_relaxed))
+            offline->chaosBusB.triggerPad(p);
+    }
 
     juce::AudioBuffer<float> outBuf(2, totalSamples);
     outBuf.clear();
 
+    const int limLatency = offline->masterLimiter.getLatencySamples();
     const int numCh = std::max(2, offline->getTotalNumOutputChannels());
     juce::AudioBuffer<float> scratch(numCh, blockSize);
     juce::MidiBuffer emptyMidi;
 
-    // 2-Pass seamless loop wrap-around: pass 0 warms Reverb/Delay/Comp/Spiral/LFO tails, pass 1 captures Main L/R
+    // 2-Pass seamless loop wrap-around with exact MasterLimiter latency compensation:
+    // pass 0 warms Reverb/Delay/Comp/Spiral/LFO tails; pass 1 renders totalSamples + limLatency
+    // and skips the first limLatency samples so Beat 1 lands at sample 0 of outBuf.
     for (int pass = 0; pass < 2; ++pass)
     {
+        const int passLen = (pass == 0) ? totalSamples : (totalSamples + limLatency);
         int pos = 0;
-        while (pos < totalSamples)
+        while (pos < passLen)
         {
-            const int n = std::min(blockSize, totalSamples - pos);
+            const int n = std::min(blockSize, passLen - pos);
             scratch.setSize(numCh, n, false, false, true);
             scratch.clear();
             emptyMidi.clear();
             offline->processBlock(scratch, emptyMidi);
             if (pass == 1)
             {
-                outBuf.copyFrom(0, pos, scratch, 0, 0, n);
-                outBuf.copyFrom(1, pos, scratch, 1, 0, n);
+                const int blkEnd = pos + n;
+                if (blkEnd > limLatency)
+                {
+                    const int srcOff = std::max(0, limLatency - pos);
+                    const int dstOff = std::max(0, pos - limLatency);
+                    const int copyN  = std::min(n - srcOff, totalSamples - dstOff);
+                    if (copyN > 0)
+                    {
+                        outBuf.copyFrom(0, dstOff, scratch, 0, srcOff, copyN);
+                        outBuf.copyFrom(1, dstOff, scratch, 1, srcOff, copyN);
+                    }
+                }
             }
             pos += n;
         }

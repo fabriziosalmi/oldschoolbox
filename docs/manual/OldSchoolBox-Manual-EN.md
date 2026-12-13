@@ -462,19 +462,17 @@ $z$ is `reverb_size`, $m$ is `reverb_mix` and $e_{fx}$ the kick ducking gain. Th
 
 ## 7.5 Master DC blocker and glue compressor
 
-An 8 Hz DC blocker precedes the compressor. `comp_amount` ($a$, 0 to 1) is a single control that moves every compressor setting at once. The detector mixes an RMS value of the sidechain (high-passed at 90 Hz, 12 dB/oct) with the raw peak, 0.5 each; the stereo link takes the louder channel. Below 0.001 the compressor is bypassed.
+An 8 Hz DC blocker precedes the compressor. `comp_amount` ($a$, 0 to 1) is a single control that moves every compressor setting at once. Both the RMS and peak detectors are fed by the sidechain high-passed at 70 Hz (12 dB/oct Butterworth), mixed 0.5 each; the stereo link takes the louder channel. Below 0.001 the compressor is bypassed.
 
 $$
-\mathrm{thr} = -6 - 9.5\,a\ \mathrm{dB} \quad R = 1.3 + 3.3\,a \quad W = 5 + 5\,a\ \mathrm{dB} \quad \mathrm{makeup} = 5.4\,a\ \mathrm{dB}
+\mathrm{thr} = -6 - 9.5\,a\ \mathrm{dB} \quad R = 1.3 + 3.3\,a \quad W = 5 + 5\,a\ \mathrm{dB} \quad \mathrm{makeup} = 0\ \mathrm{dB}
 $$
 
 $$
-o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o\,(1 - 1/R) & o > W/2 \\ \dfrac{(o + W/2)^2}{2W}\,(1 - 1/R) & |o| \le W/2 \\ 0 & \text{otherwise} \end{cases} \qquad g = 10^{\,(\mathrm{makeup}\cdot\min(1,\,\mathrm{GR}/6) - \mathrm{GR})/20}
+o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o\,(1 - 1/R) & o > W/2 \\ \dfrac{(o + W/2)^2}{2W}\,(1 - 1/R) & |o| \le W/2 \\ 0 & \text{otherwise} \end{cases} \qquad g = 10^{\,(\mathrm{makeup} - \mathrm{GR})/20}
 $$
 
-Timing also follows $a$: attack $10 - 6\,a$ ms, release $180 - 60\,a$ ms, RMS window $26 - 10\,a$ ms. $E_{dB}$ is the detector level in dB and $W$ the knee width. At $a = 1$ the threshold is -15.5 dB with ratio 4.6:1.
-
-The makeup grows with the reduction up to 6 dB of it, so it gives back 45 % of it at $a = 0.5$ and 90 % at $a = 1$. The meter next to `GLUE` shows what the signal loses after the makeup, $-20\log_{10} g$, not $\mathrm{GR}$.
+Timing also follows $a$: attack $10 - 5\,a$ ms, release $160 - 50\,a$ ms, RMS window $26 - 10\,a$ ms. $E_{dB}$ is the detector level in dB and $W$ the knee width. At $a = 1$ the threshold is -15.5 dB with ratio 4.6:1. The meter next to `GLUE` shows the live gain reduction $\mathrm{GR}$ directly.
 
 ## 7.6 Mono-maker and TIGHT
 
@@ -523,7 +521,7 @@ $$
 
 *Figure 7. DJ wash cutoff against control position.*
 
-$w$ is `dj_filter` (-1 to +1). The host shows `BYPASS` for $|w| \le 0.012$; the high-pass tops out at 7525 Hz. The wet signal fades in over the first 8.3 % of travel so leaving the centre never clicks.
+$w$ is `dj_filter` (-1 to +1). The host shows `BYPASS` for $|w| \le 0.006$; the high-pass tops out at 7525 Hz. The wet signal fades in over the first 8.3 % of travel so leaving the centre never clicks.
 
 `KILL SUB` (key `K`, momentary) crossfades to a 120 Hz high-pass built from two one-pole sections (12 dB/oct), with a 12 ms time constant.
 
@@ -600,9 +598,9 @@ The 12 factory presets are levelled to the same loudness, -14 LUFS (measured on 
 |----------------|------------|------------|
 | `SP23 Tribe 170` | -3.0 | 0.708 |
 | `Mental Tekno 175` | -2.5 | 0.750 |
-| `Acidcore 180` | -3.7 | 0.653 |
-| `Hardtek 185` | -2.8 | 0.724 |
-| `Tribecore 190` | -4.5 | 0.596 |
+| `Acidcore 180` | -2.4 | 0.759 |
+| `Hardtek 185` | -1.6 | 0.832 |
+| `Tribecore 190` | -2.0 | 0.794 |
 | `Jungletek / Raggatek` | -0.3 | 0.966 |
 | `Teknival Dub Wall` | +1.2 | 1.148 |
 | `Detroit Techno` | +4.7 | 1.718 |
@@ -1080,7 +1078,7 @@ File and symbol of the C++ source for every formula in this manual. At generatio
 | 18 | Delay feedback saturation and wet return | `src/PluginProcessor.cpp, processBlock (delay feedback write, wet return)` |
 | 19 | Reverb decay, damping and mix | `src/core/PlateReverb.h, setParams; src/PluginProcessor.cpp, processBlock (plateReverb.setParams, cachedRevWetBase)` |
 | 20 | Glue compressor settings | `src/core/GlueCompressor.h, updateCoeffs (thresholdDb, ratio, kneeDb, makeupDb)` |
-| 21 | Glue compressor gain computer | `src/core/GlueCompressor.h, GlueCompressor::process (soft knee, makeupScale, gain)` |
+| 21 | Glue compressor gain computer | `src/core/GlueCompressor.h, GlueCompressor::process (soft knee, gain)` |
 | 22 | Mono-maker | `src/PluginProcessor.cpp, processBlock (M/S mono-maker, sideOut)` |
 | 23 | Chaosillator FILT mode | `src/core/Chaosillator.h, processBlock (FILT mode: lpFc, hpFc, k)` |
 | 24 | Chaosillator DUB, CRUSH and GATE modes | `src/core/Chaosillator.h, processBlock (DUB, CRUSH, GATE modes)` |

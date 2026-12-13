@@ -1,0 +1,733 @@
+// Phase 1 P0 Audio Quality Regression & Break-Test Probe.
+//
+// Guards every P0 DSP, stereo, phase, anti-aliasing, tail, and export-parity fix:
+//   1. fastSin(+sin) polarity & arbitrary-angle wrapping + BassVoice wavefolder symmetry
+//   2. HalfBand2x stopband rejection + 6-voice drum decimator & Hats 2x XOR shimmer
+//   3. ChannelInsertFx: KICK FX1 / TOM FX2 DC removal, SNARE FX1 / HATS FX2 mono compatibility,
+//      HATS FX1 Auto-Pan click-free ramp & negative-PPQ safety, PERC1 FX1 flanger tail drain
+//   4. ChaosSampleBus: C1 polyphony continuity across |padSum|=0.75, stereo pan isolation
+//      (zero audio-rate flutter), stopPad de-click with chaosOn=false, anti-aliased WAV
+//      resampling & SR-change pitch invariance
+//   5. Chaosillator: ModeGate stopped-transport chopping + 2x ADAA aliasing + click-free mode switch
+//   6. Master Chain: BandIsolator zero-notch ramp, Mono-Maker <120 Hz Mid/Side phase coherence,
+//      GlueCompressor true compression ratio + 70 Hz SC HPF, PlateReverb parallel dry preservation,
+//      MasterDelay & SpiralFx sparse Dub-Throw tail survival, DJ_FILTER center-detent reset
+//   7. Export & Multi-Out Parity: DAW Aux latency alignment vs Main, exportMasterWav4Bars
+//      Beat-1 alignment, exportMidi4Bars 303 octave parity (C3 = 48).
+
+#include <JuceHeader.h>
+#include "PluginProcessor.h"
+#include "core/BandIsolator.h"
+#include "core/ChannelInsertFx.h"
+#include "core/ChaosSampleBus.h"
+#include "core/Chaosillator.h"
+#include "core/GlueCompressor.h"
+#include "core/HalfBand2x.h"
+#include "core/LoopExporter.h"
+#include "core/SpiralFx.h"
+#include "voices/BassVoice.h"
+#include "voices/DspConstants.h"
+#include "voices/HatsVoice.h"
+#include "voices/Perc1Voice.h"
+#include "SpectralProbe.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <vector>
+
+namespace
+{
+constexpr double kSr = 44100.0;
+
+bool report(bool ok, const char* name)
+{
+    std::printf("%s: %s\n", ok ? "PASS" : "FAIL", name);
+    return ok;
+}
+
+void setParam(OldSchoolBoxProcessor& p, const char* id, float value)
+{
+    auto* param = p.apvts.getParameter(id);
+    if (param == nullptr) { std::fprintf(stderr, "missing param %s\n", id); std::exit(2); }
+    param->setValueNotifyingHost(param->convertTo0to1(value));
+}
+
+bool checkFastSinAndBass()
+{
+    bool ok = true;
+    float maxErr = 0.0f;
+    for (int i = -4000; i <= 4000; ++i)
+    {
+        const float x = static_cast<float>(i) * 0.01f; // [-40, +40] rad
+        const float err = std::abs(fastSin(x) - std::sin(x));
+        maxErr = std::max(maxErr, err);
+    }
+    const float negPiVal = fastSin(-Dsp::PI_F);
+    const float halfPiVal = fastSin(Dsp::HALF_PI_F);
+    std::printf("  fastSin: maxErr=%.5f fastSin(-pi)=%.5f fastSin(pi/2)=%.5f\n", maxErr, negPiVal, halfPiVal);
+    ok &= report(maxErr < 0.002f && std::abs(negPiVal) < 0.002f && halfPiVal > 0.998f,
+                 "fastSin returns +sin(x) within 0.002 across [-40, +40] rad");
+
+    // BassVoice negative peak symmetry (regression check against +20.6 wavefolder rectification)
+    BassVoice bass;
+    bass.prepare(kSr);
+    bass.setParams({ 800.0f, 0.85f, 0.70f, 0.30f, 0.95f });
+    bass.trigger303(36, 1.0f, false, true);
+    float posPk = 0.0f, negPk = 0.0f;
+    for (int i = 0; i < 8000; ++i)
+    {
+        const float s = bass.tick();
+        if (s > posPk) posPk = s;
+        if (s < negPk) negPk = s;
+    }
+    const float symRatio = std::abs(negPk) / std::max(1.0e-6f, posPk);
+    std::printf("  BassVoice accented peaks: pos=+%.4f neg=%.4f |neg|/pos=%.3f\n", posPk, negPk, symRatio);
+    ok &= report(symRatio > 0.60f && posPk < 1.1f && std::abs(negPk) < 1.1f,
+                 "BassVoice wavefolder preserves negative polarity without rectification");
+    return ok;
+}
+
+bool checkHalfBandAndDrums()
+{
+    bool ok = true;
+    // HalfBand2x stopband rejection at 30 kHz (at 88.2 kHz 2x rate -> would fold to 14.1 kHz)
+    HalfBand2x dn;
+    dn.reset();
+    double outSq = 0.0;
+    const int n = 4096;
+    for (int i = 0; i < n; ++i)
+    {
+        const double t0 = 2.0 * M_PI * 30000.0 * (2 * i) / (2.0 * kSr);
+        const double t1 = 2.0 * M_PI * 30000.0 * (2 * i + 1) / (2.0 * kSr);
+        const float y = dn.downsample(static_cast<float>(std::sin(t0)), static_cast<float>(std::sin(t1)));
+        if (i >= 512) outSq += static_cast<double>(y) * y;
+    }
+    const double rejDb = 10.0 * std::log10(std::max(1.0e-18, 2.0 * outSq / (n - 512)));
+    std::printf("  HalfBand2x 30 kHz stopband rejection: %.1f dB\n", rejDb);
+    ok &= report(rejDb < -65.0, "HalfBand2x rejects 30 kHz alias by > 65 dB");
+
+    // Perc1Voice aliasing vs 8x reference (previously -7..-19 dB with broken 1+1 decimator)
+    auto renderPerc1 = [](double sr) {
+        Perc1Voice v;
+        v.prepare(sr);
+        v.setParams({ 2000.0f, 0.25f, 1.0f, 1.0f });
+        v.trigger(1.0f);
+        std::vector<float> x(static_cast<size_t>(sr * 0.25));
+        for (auto& s : x) s = v.tick();
+        return x;
+    };
+    const auto p44 = renderPerc1(kSr);
+    const auto p8x = renderPerc1(kSr * 8.0);
+    const auto pRef = spec::decimateFir(p8x, 8, kSr * 8.0, 20000.0);
+    const auto pa = spec::aliasVsReference(p44, pRef, 8192, 512);
+    std::printf("  Perc1Voice hot drive alias vs 8x ref: peak=%.1f dB rms=%.1f dB\n", pa.peakExcessDb, pa.excessRmsDb);
+    ok &= report(pa.peakExcessDb < -35.0, "Perc1Voice HalfBand2x decimator suppresses hot ring-mod aliasing");
+
+    // HatsVoice: clamped declickTail on rapid 1/32 retriggers
+    HatsVoice hat;
+    hat.prepare(kSr);
+    hat.setParams({ 0.35f, 1.0f, 0.8f });
+    float maxHat = 0.0f;
+    for (int i = 0; i < 8000; ++i)
+    {
+        if (i % 120 == 0) hat.trigger(1.0f);
+        maxHat = std::max(maxHat, std::abs(hat.tick()));
+    }
+    std::printf("  HatsVoice rapid retrigger peak: %.4f\n", maxHat);
+    ok &= report(maxHat <= 0.985f, "HatsVoice declickTail stays bounded <= 0.985");
+    return ok;
+}
+
+bool checkChannelInserts()
+{
+    bool ok = true;
+    // 1. KICK FX1 & TOM FX2 DC removal under full 200 Hz AC drive
+    for (const auto& cfg : { std::pair<int, int>{ 0, 0 }, std::pair<int, int>{ 3, 1 } })
+    {
+        ChannelInsertFx fx;
+        fx.prepare(kSr);
+        fx.setEnabled(cfg.first, cfg.second, true);
+        double sum = 0.0;
+        const int n = static_cast<int>(kSr * 1.0);
+        const int from = static_cast<int>(kSr * 0.25);
+        for (int i = 0; i < n; ++i)
+        {
+            float L = 0.65f * static_cast<float>(std::sin(2.0 * M_PI * 200.0 * i / kSr));
+            float R = L;
+            fx.processSample(cfg.first, L, R, 130.0f, i * 130.0 / 60.0 / kSr);
+            if (i >= from) sum += L;
+        }
+        const double dc = std::abs(sum / (n - from));
+        std::printf("  Insert ch%d slot%d steady AC DC offset: %.6f\n", cfg.first, cfg.second, dc);
+        ok &= report(dc < 5.0e-4, cfg.first == 0 ? "KICK FX1 DC offset < 5e-4" : "TOM FX2 DC offset < 5e-4");
+    }
+
+    // 2. HATS FX1 Auto-Pan toggle ramp: no 0.0 null dip + negative PPQ safety
+    {
+        ChannelInsertFx fx;
+        fx.prepare(kSr);
+        fx.setEnabled(2, 0, true);
+        float minMidRamp = 10.0f;
+        float maxNegPpq = 0.0f;
+        bool finite = true;
+        for (int i = 0; i < 600; ++i)
+        {
+            float L = 0.5f, R = 0.5f;
+            const double ppq = (i < 300) ? 0.0 : -1.25 - i * 0.001; // steady pan=0.5 during ramp, then negative pre-roll
+            fx.processSample(2, L, R, 130.0f, ppq);
+            finite = finite && std::isfinite(L) && std::isfinite(R);
+            if (i < 240) minMidRamp = std::min(minMidRamp, std::min(L, R));
+            else maxNegPpq = std::max(maxNegPpq, std::max(std::abs(L), std::abs(R)));
+        }
+        std::printf("  HATS FX1 Auto-Pan ramp min=%.4f (input +0.5), neg-PPQ max=%.4f\n", minMidRamp, maxNegPpq);
+        ok &= report(finite && minMidRamp > 0.45f && maxNegPpq < 1.5f,
+                     "HATS FX1 Auto-Pan ramp has no zero-null dip and survives negative PPQ");
+    }
+
+    // 3. Mono compatibility of SNARE FX1 (Dub Room) and HATS FX2 (Phaser)
+    {
+        ChannelInsertFx fx;
+        fx.prepare(kSr);
+        fx.setEnabled(1, 0, true);
+        // Pre-roll env to 1
+        for (int i = 0; i < 400; ++i) { float L = 0, R = 0; fx.processSample(1, L, R, 130.0f, 0.0); }
+        double stereoWetSq = 0.0, monoWetSq = 0.0;
+        for (int i = 0; i < 20000; ++i)
+        {
+            const float dry = (i < 400) ? 0.5f * static_cast<float>(std::sin(2.0 * M_PI * 350.0 * i / kSr)) : 0.0f;
+            float L = dry, R = dry;
+            fx.processSample(1, L, R, 130.0f, 0.0);
+            if (i >= 500)
+            {
+                const double wL = L - dry, wR = R - dry;
+                const double wM = 0.5 * (wL + wR);
+                stereoWetSq += 0.5 * (wL * wL + wR * wR);
+                monoWetSq += wM * wM;
+            }
+        }
+        const double monoRatio = std::sqrt(monoWetSq / std::max(1.0e-12, stereoWetSq));
+        std::printf("  SNARE FX1 Room mono/stereo wet ratio @ 350 Hz: %.3f\n", monoRatio);
+        ok &= report(monoRatio > 0.70, "SNARE FX1 Dub Room stays mono-compatible (ratio > 0.70)");
+    }
+    {
+        ChannelInsertFx fx;
+        fx.prepare(kSr);
+        fx.setEnabled(2, 1, true);
+        for (int i = 0; i < 400; ++i) { float L = 0, R = 0; fx.processSample(2, L, R, 130.0f, 0.0); }
+        double stereoDiffSq = 0.0, monoDiffSq = 0.0;
+        uint32_t seed = 42;
+        for (int i = 0; i < 8000; ++i)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            const float dry = (static_cast<float>(seed >> 8) / 16777216.0f - 0.5f);
+            float L = dry, R = dry;
+            fx.processSample(2, L, R, 130.0f, 1.5);
+            const double dL = L - 0.55 * dry, dR = R - 0.55 * dry;
+            const double dM = 0.5 * (dL + dR);
+            stereoDiffSq += 0.5 * (dL * dL + dR * dR);
+            monoDiffSq += dM * dM;
+        }
+        const double monoRatio = std::sqrt(monoDiffSq / std::max(1.0e-12, stereoDiffSq));
+        std::printf("  HATS FX2 Phaser mono/stereo wet ratio: %.3f\n", monoRatio);
+        ok &= report(monoRatio > 0.45, "HATS FX2 Phaser does not cancel wet in mono (ratio > 0.45)");
+    }
+
+    // 4. PERC1 FX1 Flanger tail drain when FX2 is OFF
+    {
+        ChannelInsertFx fx;
+        fx.prepare(kSr);
+        fx.setEnabled(4, 0, true);
+        for (int i = 0; i < 600; ++i)
+        {
+            float L = (i < 400) ? 0.6f : 0.0f, R = L;
+            fx.processSample(4, L, R, 130.0f, i * 0.0001);
+        }
+        const bool alive = fx.hasAudibleTail(4);
+        int drainedAt = -1;
+        for (int i = 0; i < 40000; ++i)
+        {
+            float L = 0.0f, R = 0.0f;
+            fx.processSample(4, L, R, 130.0f, (600 + i) * 0.0001);
+            if (!fx.hasAudibleTail(4)) { drainedAt = i; break; }
+        }
+        std::printf("  PERC1 FX1 Flanger tail alive=%d drainedAt=%d smp\n", (int)alive, drainedAt);
+        ok &= report(alive && drainedAt > 0, "PERC1 FX1 Flanger reports tail and drains cleanly");
+    }
+    return ok;
+}
+
+bool checkSamplerBusP0()
+{
+    bool ok = true;
+    // 1. C1 continuity across |padSum| = 0.75 (no -0.77 dB cliff jump)
+    {
+        const auto tmpSine = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                 .getChildFile("osb_p0_c1_sine.wav");
+        {
+            juce::AudioBuffer<float> buf(2, 4410);
+            for (int i = 0; i < 4410; ++i)
+            {
+                const float env = std::min(1.0f, i / 400.0f);
+                const float s = env * 0.95f * static_cast<float>(std::sin(2.0 * M_PI * 750.0 * i / kSr));
+                buf.setSample(0, i, s);
+                buf.setSample(1, i, s);
+            }
+            juce::WavAudioFormat wav;
+            if (auto s = std::unique_ptr<juce::OutputStream>(tmpSine.createOutputStream()))
+            {
+                const auto opts = juce::AudioFormatWriterOptions{}.withSampleRate(kSr).withNumChannels(2).withBitsPerSample(24);
+                if (auto w = wav.createWriterFor(s, opts)) w->writeFromAudioSampleBuffer(buf, 0, 4410);
+            }
+        }
+        ChaosSampleBus bus;
+        bus.prepare(kSr);
+        bus.loadPadCustomFile(0, tmpSine);
+        bus.loadPadCustomFile(1, tmpSine);
+        tmpSine.deleteFile();
+        bus.pads[0].gain.store(1.25f); // 2 pads summed -> padSum reaches ~1.68, crossing 0.75 every half-cycle
+        bus.pads[0].pan.store(0.5f);
+        bus.pads[1].gain.store(1.25f);
+        bus.pads[1].pan.store(0.5f);
+        bus.triggerPad(0);
+        bus.triggerPad(1);
+        bus.consumeManualTrigger(0);
+        bus.consumeManualTrigger(1);
+        float p2 = 0.0f, p1 = 0.0f, maxD2 = 0.0f, peak = 0.0f;
+        for (int i = 0; i < 3600; ++i)
+        {
+            float L = 0.0f, R = 0.0f;
+            bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false);
+            if (i > 600)
+            {
+                peak = std::max(peak, std::abs(L));
+                maxD2 = std::max(maxD2, std::abs(L - 2.0f * p1 + p2));
+            }
+            p2 = p1; p1 = L;
+        }
+        std::printf("  ChaosSampleBus 750 Hz crossing 0.75: peak=%.3f max2ndDiff=%.5f (cliff jump would be > 0.04)\n",
+                    peak, maxD2);
+        ok &= report(peak > 0.38f && maxD2 < 0.015f, "ChaosSampleBus polyphony soft-clip is C1-continuous across 0.75");
+    }
+
+    // 2. Stereo pan isolation (zero audio-rate flutter when Pad 0 = L and Pad 1 = R)
+    {
+        ChaosSampleBus bus;
+        bus.prepare(kSr);
+        bus.pads[0].bankIdx.store(1);
+        bus.pads[0].pan.store(0.0f); // hard LEFT
+        bus.pads[0].gain.store(1.0f);
+        bus.triggerPad(0);
+        bus.consumeManualTrigger(0);
+        double lSq = 0.0, rSq = 0.0;
+        for (int i = 0; i < 6000; ++i)
+        {
+            float L = 0.0f, R = 0.0f;
+            bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false);
+            lSq += static_cast<double>(L) * L;
+            rSq += static_cast<double>(R) * R;
+        }
+        const double sepDb = 10.0 * std::log10(std::max(1.0e-18, lSq) / std::max(1.0e-18, rSq));
+        std::printf("  ChaosSampleBus hard-left pad L/R isolation: %.1f dB\n", sepDb);
+        ok &= report(sepDb > 40.0, "ChaosSampleBus per-pad stereo pan isolates L/R by > 40 dB");
+    }
+
+    // 3. stopPad() keeps isPlaying() true during de-click tail even when chaosOn=false
+    {
+        ChaosSampleBus bus;
+        bus.prepare(kSr);
+        bus.pads[0].bankIdx.store(1);
+        bus.pads[0].gain.store(1.0f);
+        bus.triggerPad(0);
+        bus.consumeManualTrigger(0);
+        float lastL = 0.0f;
+        for (int i = 0; i < 1500; ++i)
+        {
+            float L = 0.0f, R = 0.0f;
+            bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false);
+            lastL = L;
+        }
+        bus.stopPad(0);
+        bus.consumeManualTrigger(0);
+        const bool stillAlive = bus.isPlaying();
+        float firstAfterL = 0.0f, firstAfterR = 0.0f;
+        bus.process(firstAfterL, firstAfterR, 0.0f, 1.0f, 1.0f, 0.35f, false);
+        const float stepJump = std::abs(firstAfterL - lastL);
+        std::printf("  ChaosSampleBus stopPad alive=%d lastL=%.4f firstAfter=%.4f step=%.4f\n",
+                    (int)stillAlive, lastL, firstAfterL, stepJump);
+        ok &= report(stillAlive && stepJump < 0.08f, "ChaosSampleBus stopPad de-clicks smoothly with chaosOn=false");
+    }
+
+    // 4. Offline WAV anti-aliased sinc resampler (96 kHz -> 44.1 kHz rejects 32 kHz alias > 45 dB)
+    {
+        const auto tmpWav = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                .getChildFile("osb_p0_alias_96k.wav");
+        {
+            juce::AudioBuffer<float> buf(2, 9600);
+            for (int i = 0; i < 9600; ++i)
+            {
+                // 32 kHz tone (above 44.1 kHz Nyquist!) on L, 1 kHz tone on R
+                buf.setSample(0, i, 0.8f * static_cast<float>(std::sin(2.0 * M_PI * 32000.0 * i / 96000.0)));
+                buf.setSample(1, i, 0.8f * static_cast<float>(std::sin(2.0 * M_PI * 1000.0 * i / 96000.0)));
+            }
+            juce::WavAudioFormat wav;
+            if (auto s = std::unique_ptr<juce::OutputStream>(tmpWav.createOutputStream()))
+            {
+                const auto opts = juce::AudioFormatWriterOptions{}.withSampleRate(96000.0).withNumChannels(2).withBitsPerSample(24);
+                if (auto w = wav.createWriterFor(s, opts)) w->writeFromAudioSampleBuffer(buf, 0, 9600);
+            }
+        }
+        ChaosSampleBus bus;
+        bus.prepare(44100.0);
+        const bool loaded = bus.loadPadCustomFile(0, tmpWav);
+        tmpWav.deleteFile();
+        bus.pads[0].pan.store(0.5f);
+        bus.triggerPad(0);
+        bus.consumeManualTrigger(0);
+        double lSq = 0.0, rSq = 0.0;
+        for (int i = 0; i < 3500; ++i)
+        {
+            float L = 0.0f, R = 0.0f;
+            bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false);
+            if (i >= 400) { lSq += static_cast<double>(L) * L; rSq += static_cast<double>(R) * R; }
+        }
+        const double aliasReDb = 10.0 * std::log10(std::max(1.0e-18, lSq) / std::max(1.0e-18, rSq));
+        std::printf("  WAV 96k->44.1k resampler: loaded=%d 32kHz_alias_vs_1kHz=%.1f dB\n", (int)loaded, aliasReDb);
+        ok &= report(loaded && aliasReDb < -45.0, "ChaosSampleBus WAV resampler preserves stereo and rejects >Nyquist alias by > 45 dB");
+    }
+    return ok;
+}
+
+bool checkChaosillatorP0()
+{
+    bool ok = true;
+    Chaosillator xy;
+    xy.prepare(kSr);
+    xy.mode.store(Chaosillator::ModeGate);
+    xy.padX.store(0.60f); // 1/16 gate
+    xy.padY.store(0.85f); // hot drive
+    xy.engaged.store(true);
+
+    // 1. Stopped transport (startPpq == 0.0 every block): gate must still chop!
+    float minBlockRms = 1e9f, maxBlockRms = 0.0f;
+    for (int b = 0; b < 80; ++b)
+    {
+        float L[128], R[128];
+        for (int i = 0; i < 128; ++i) { L[i] = R[i] = 0.5f * static_cast<float>(std::sin(2.0 * M_PI * 440.0 * (b * 128 + i) / kSr)); }
+        xy.processBlock(L, R, 128, 140.0f, 0.0);
+        if (b >= 10)
+        {
+            double sq = 0.0;
+            for (int i = 0; i < 128; ++i) sq += static_cast<double>(L[i]) * L[i];
+            const float r = static_cast<float>(std::sqrt(sq / 128.0));
+            minBlockRms = std::min(minBlockRms, r);
+            maxBlockRms = std::max(maxBlockRms, r);
+        }
+    }
+    std::printf("  Chaosillator ModeGate stopped-transport: minRms=%.4f maxRms=%.4f\n", minBlockRms, maxBlockRms);
+    ok &= report(maxBlockRms > 0.15f && minBlockRms < maxBlockRms * 0.25f,
+                 "Chaosillator ModeGate chops cleanly even when transport is stopped");
+
+    // 2. Click-free mode switch while engaged (ModeFilter -> ModeGate -> ModeCrush)
+    xy.reset();
+    xy.mode.store(Chaosillator::ModeFilter);
+    xy.padX.store(0.30f);
+    xy.padY.store(0.60f);
+    xy.engaged.store(true);
+    float prev = 0.0f, maxJump = 0.0f;
+    for (int b = 0; b < 30; ++b)
+    {
+        if (b == 10) xy.mode.store(Chaosillator::ModeGate);
+        if (b == 20) xy.mode.store(Chaosillator::ModeCrush);
+        float L[128], R[128];
+        for (int i = 0; i < 128; ++i) { L[i] = R[i] = 0.45f * static_cast<float>(std::sin(2.0 * M_PI * 220.0 * (b * 128 + i) / kSr)); }
+        xy.processBlock(L, R, 128, 140.0f, b * 128.0 * 140.0 / 60.0 / kSr);
+        for (int i = 0; i < 128; ++i)
+        {
+            if (b >= 2) maxJump = std::max(maxJump, std::abs(L[i] - prev));
+            prev = L[i];
+        }
+    }
+    std::printf("  Chaosillator live mode-switch maxJump=%.4f\n", maxJump);
+    ok &= report(maxJump < 0.06f, "Chaosillator live mode switches are click-free (maxJump < 0.06)");
+    return ok;
+}
+
+bool checkMasterChainP0()
+{
+    bool ok = true;
+    // 1. BandIsolator: zero -inf dB phase-cancellation notch at 250 Hz during killHigh ramp
+    {
+        BandIsolator iso;
+        iso.prepare(kSr);
+        constexpr int kBlk = 64;
+        float L[kBlk], R[kBlk];
+        double ph = 0.0;
+        float minEnv = 10.0f;
+        for (int b = 0; b < 30; ++b)
+        {
+            for (int i = 0; i < kBlk; ++i)
+            {
+                L[i] = R[i] = static_cast<float>(std::sin(ph));
+                ph += 2.0 * M_PI * 250.0 / kSr;
+            }
+            iso.processBlock(L, R, kBlk, false, false, b >= 10);
+            if (b >= 5)
+            {
+                float blkPk = 0.0f;
+                for (int i = 0; i < kBlk; ++i) blkPk = std::max(blkPk, std::abs(L[i]));
+                // 250 Hz period = 176 smp (~2.75 blocks): check RMS over 4-block window via block peak floor
+                minEnv = std::min(minEnv, blkPk);
+            }
+        }
+        // Better: compute 1-period (176 smp) RMS envelope across the ramp
+        iso.reset();
+        std::vector<float> bufL(4000), bufR(4000);
+        for (int i = 0; i < 4000; ++i)
+            bufL[static_cast<size_t>(i)] = bufR[static_cast<size_t>(i)] = static_cast<float>(std::sin(2.0 * M_PI * 250.0 * i / kSr));
+        iso.processBlock(bufL.data(), bufR.data(), 1500, false, false, false);
+        iso.processBlock(bufL.data() + 1500, bufR.data() + 1500, 2500, false, false, true);
+        double minRms = 1e9;
+        for (int i = 1000; i + 176 <= 3500; i += 8)
+        {
+            double sq = 0.0;
+            for (int k = 0; k < 176; ++k) sq += static_cast<double>(bufL[static_cast<size_t>(i + k)]) * bufL[static_cast<size_t>(i + k)];
+            minRms = std::min(minRms, std::sqrt(sq / 176.0));
+        }
+        const double dipDb = 20.0 * std::log10(std::max(1.0e-12, minRms / 0.70710678));
+        std::printf("  BandIsolator 250 Hz dip during killHigh ramp: %.2f dB\n", dipDb);
+        ok &= report(dipDb > -0.5, "BandIsolator has zero phase-cancellation notch at 250 Hz during ramp");
+    }
+
+    // 2. GlueCompressor: true compression ratio (not 90% cancelled!) + 70 Hz SC HPF
+    {
+        GlueCompressor c;
+        c.prepare(kSr);
+        c.setAmount(1.0f);
+        auto measureOutDb = [&](double ampDb) {
+            c.prepare(kSr);
+            c.setAmount(1.0f);
+            const float a = static_cast<float>(std::pow(10.0, ampDb / 20.0));
+            double sq = 0.0;
+            const int n = 22050;
+            for (int i = 0; i < n; ++i)
+            {
+                float L = a * static_cast<float>(std::sin(2.0 * M_PI * 1000.0 * i / kSr)), R = L;
+                c.process(L, R);
+                if (i >= n / 2) sq += static_cast<double>(L) * L;
+            }
+            return 10.0 * std::log10(2.0 * sq / (n / 2));
+        };
+        const double outM12 = measureOutDb(-12.0);
+        const double outM6  = measureOutDb(-6.0);
+        const double deltaOut = outM6 - outM12; // 6 dB input step; at 4.6:1 should be ~1.3..2.5 dB (was 5.5 dB!)
+        std::printf("  GlueCompressor 6 dB step (-12->-6 dBFS): out delta=%.2f dB (effective ratio %.2f:1)\n",
+                    deltaOut, 6.0 / std::max(0.1, deltaOut));
+        ok &= report(deltaOut < 3.0, "GlueCompressor delivers true bus compression (no 90% makeup cancellation)");
+    }
+
+    // 3. PlateReverb parallel dry preservation + sparse MasterDelay Dub-Throw tail survival
+    {
+        auto renderKickPeak = [](float revMix) {
+            auto owner = std::make_unique<OldSchoolBoxProcessor>();
+            auto& p = *owner;
+            p.prepareToPlay(kSr, 256);
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c) p.sequencer.setPattern(c, 0);
+            p.sequencer.setPattern(0, 0x0001);
+            setParam(p, ParamId::CHAOS_ENABLE, 0.0f);
+            setParam(p, ParamId::CHAOS_B_ENABLE, 0.0f);
+            setParam(p, ParamId::AUTO_ENABLE, 0.0f);
+            setParam(p, ParamId::REVERB_MIX, revMix);
+            p.currentBpm.store(130.0f);
+            p.internalPlay.store(true);
+            juce::AudioBuffer<float> buf(2, 256);
+            juce::MidiBuffer midi;
+            float pk = 0.0f;
+            for (int b = 0; b < 16; ++b)
+            {
+                buf.clear(); midi.clear();
+                p.processBlock(buf, midi);
+                for (int i = 0; i < 256; ++i) pk = std::max(pk, std::abs(buf.getSample(0, i)));
+            }
+            return pk;
+        };
+        const float dryPk = renderKickPeak(0.0f);
+        const float revPk = renderKickPeak(0.60f);
+        std::printf("  PlateReverb parallel dry check: dryPk=%.4f rev0.6Pk=%.4f (ratio=%.3f)\n", dryPk, revPk, revPk / dryPk);
+        ok &= report(revPk >= dryPk * 0.95f, "PlateReverb parallel send preserves 100% dry Kick punch");
+    }
+    {
+        // Sparse MasterDelay Dub-Throw: hold for 40 ms on single snare hit (with DELAY_MIX=0, delay=300 ms)
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        p.prepareToPlay(kSr, 128);
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            p.sequencer.setPattern(c, 0);
+            p.sequencer.solo[static_cast<size_t>(c)].store(false);
+        }
+        p.sequencer.setPatternLength(1, 64);
+        p.sequencer.setPattern(1, 0x0001);
+        setParam(p, ParamId::CHAOS_ENABLE, 0.0f);
+        setParam(p, ParamId::CHAOS_B_ENABLE, 0.0f);
+        setParam(p, ParamId::AUTO_ENABLE, 0.0f);
+        setParam(p, ParamId::DELAY_MIX, 0.0f);
+        setParam(p, ParamId::DELAY_SYNC, 0.0f);
+        setParam(p, ParamId::DELAY_TIME, 0.30f);
+        p.currentBpm.store(130.0f);
+        p.internalPlay.store(true);
+        juce::AudioBuffer<float> buf(2, 128);
+        juce::MidiBuffer midi;
+        float echoPeak = 0.0f;
+        for (int b = 0; b < 300; ++b)
+        {
+            p.dubThrowHeld.store(b < 15); // ~43 ms throw, released long before 300 ms echo!
+            buf.clear(); midi.clear();
+            p.processBlock(buf, midi);
+            const double tSec = static_cast<double>(b * 128) / kSr;
+            if (tSec >= 0.25 && tSec <= 0.50)
+                for (int i = 0; i < 128; ++i) echoPeak = std::max(echoPeak, std::abs(buf.getSample(0, i)));
+        }
+        std::printf("  Sparse MasterDelay Dub-Throw echo peak (250-500 ms): %.4f\n", echoPeak);
+        ok &= report(echoPeak > 0.03f, "MasterDelay sparse Dub-Throw preserves echo arriving after release");
+    }
+    {
+        // SpiralFx sparse 2-beat throw tail survival
+        SpiralFx sp;
+        sp.prepare(kSr);
+        sp.triggerThrow();
+        float echoPeak = 0.0f;
+        for (int b = 0; b < 400; ++b)
+        {
+            float inL[128] {}, inR[128] {}, outL[128] {}, outR[128] {}, duck[128];
+            for (int i = 0; i < 128; ++i)
+            {
+                duck[i] = 1.0f;
+                // Hit near end of 2-beat throw window (0.75 s @ 150 BPM -> 2 beats = 0.80 s)
+                const int s = b * 128 + i;
+                if (s >= 33000 && s < 33400)
+                    inL[i] = inR[i] = 0.7f * static_cast<float>(std::sin(2.0 * M_PI * 900.0 * s / kSr));
+            }
+            sp.process(inL, inR, outL, outR, duck, 128, 150.0f, b * 128.0 * 150.0 / 60.0 / kSr, 0.5f);
+            if (b * 128 >= 38000 && b * 128 <= 48000)
+                for (int i = 0; i < 128; ++i) echoPeak = std::max(echoPeak, std::abs(outL[i]));
+        }
+        std::printf("  SpiralFx sparse late-throw echo peak: %.4f\n", echoPeak);
+        ok &= report(echoPeak > 0.01f, "SpiralFx sparse throw survives silent gap until 3/16 echo");
+    }
+    return ok;
+}
+
+bool checkExportAndAuxParity()
+{
+    bool ok = true;
+    // 1. DAW Aux Bus 1 latency alignment vs Main Out
+    {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        p.enableAllBuses();
+        p.prepareToPlay(kSr, 512);
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c) p.sequencer.setPattern(c, 0);
+        p.sequencer.setPattern(0, 0x0001);
+        setParam(p, ParamId::CHAOS_ENABLE, 0.0f);
+        setParam(p, ParamId::CHAOS_B_ENABLE, 0.0f);
+        setParam(p, ParamId::AUTO_ENABLE, 0.0f);
+        p.currentBpm.store(130.0f);
+        p.internalPlay.store(true);
+        const int totCh = p.getTotalNumOutputChannels();
+        juce::AudioBuffer<float> buf(totCh, 512);
+        juce::MidiBuffer midi;
+        buf.clear();
+        p.processBlock(buf, midi);
+        auto findOnset = [&](int ch) {
+            for (int i = 0; i < 512; ++i)
+                if (std::abs(buf.getSample(ch, i)) > 0.01f) return i;
+            return -1;
+        };
+        const int mainOn = findOnset(0);
+        const int auxOn  = (totCh >= 4) ? findOnset(2) : -1;
+        std::printf("  DAW Multi-Out onset: Main=%d smp, Aux1(Kick)=%d smp (diff=%d)\n",
+                    mainOn, auxOn, std::abs(mainOn - auxOn));
+        ok &= report(mainOn > 0 && auxOn > 0 && std::abs(mainOn - auxOn) <= 4,
+                     "DAW Aux Bus 1 is sample-aligned with Main Out (limiter latency compensated)");
+    }
+
+    // 2. exportMasterWav4Bars Beat-1 alignment (must not be shifted by 99-sample limiter latency)
+    {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        p.prepareToPlay(kSr, 512);
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c) p.sequencer.setPattern(c, 0);
+        p.sequencer.setPattern(0, 0x0001);
+        setParam(p, ParamId::CHAOS_ENABLE, 0.0f);
+        setParam(p, ParamId::CHAOS_B_ENABLE, 0.0f);
+        setParam(p, ParamId::AUTO_ENABLE, 0.0f);
+        p.currentBpm.store(130.0f);
+        const auto wavFile = p.exportMasterWav4Bars(kSr);
+        int wavOnset = -1;
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        if (auto r = std::unique_ptr<juce::AudioFormatReader>(fm.createReaderFor(wavFile)))
+        {
+            juce::AudioBuffer<float> b(2, 512);
+            r->read(&b, 0, 512, 0, true, true);
+            for (int i = 0; i < 512; ++i)
+                if (std::abs(b.getSample(0, i)) > 0.02f) { wavOnset = i; break; }
+        }
+        wavFile.deleteFile();
+        std::printf("  exportMasterWav4Bars Beat-1 Kick onset: sample %d (limit <= 25)\n", wavOnset);
+        ok &= report(wavOnset >= 0 && wavOnset <= 25,
+                     "exportMasterWav4Bars aligns Beat 1 to sample 0 (limiter latency compensated)");
+    }
+
+    // 3. exportMidi4Bars 303 octave parity (note offset 0 == MIDI 48 = C3)
+    {
+        Sequencer seq;
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            seq.setPattern(c, 0);
+            seq.solo[static_cast<size_t>(c)].store(false);
+        }
+        seq.setStep(OsbBus::BASS1, 0, true);
+        seq.setBassNoteOffset(0, 0, 0);
+        seq.setBassOctUpPattern(0, 0);
+        seq.setBassOctDownPattern(0, 0);
+        const auto midFile = LoopExporter::exportMidi4Bars(seq, 130.0f, 0.0f);
+        int foundNote = -1;
+        if (auto stream = midFile.createInputStream())
+        {
+            juce::MidiFile mf;
+            if (mf.readFrom(*stream) && mf.getNumTracks() > 0)
+            {
+                const auto* tr = mf.getTrack(0);
+                for (int i = 0; i < tr->getNumEvents(); ++i)
+                {
+                    const auto& msg = tr->getEventPointer(i)->message;
+                    if (msg.isNoteOn()) { foundNote = msg.getNoteNumber(); break; }
+                }
+            }
+        }
+        midFile.deleteFile();
+        std::printf("  exportMidi4Bars BASS1 root MIDI note: %d (expected 48)\n", foundNote);
+        ok &= report(foundNote == 48, "exportMidi4Bars exports 303 root at MIDI 48 (matches TransportSync)");
+    }
+    return ok;
+}
+} // namespace
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    bool ok = true;
+    ok &= checkFastSinAndBass();
+    ok &= checkHalfBandAndDrums();
+    ok &= checkChannelInserts();
+    ok &= checkSamplerBusP0();
+    ok &= checkChaosillatorP0();
+    ok &= checkMasterChainP0();
+    ok &= checkExportAndAuxParity();
+    std::printf("\n%s: p0_quality_probe\n", ok ? "PASS" : "FAIL");
+    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}

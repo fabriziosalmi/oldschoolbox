@@ -53,7 +53,14 @@ public:
         hp135Alpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 135.0 / sampleRate));
         hp280Alpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 280.0 / sampleRate));
         lp5500Alpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 5500.0 / sampleRate));
+        lpSnareDampAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 6500.0 / sampleRate));
+        lpFlangeDampAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 12000.0 / sampleRate));
         delSmoothAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.025 * sampleRate)));
+        snareTailDecay = static_cast<float>(std::exp(-1.0 / (0.015 * sampleRate)));
+        delTailDecay   = static_cast<float>(std::exp(-1.0 / (0.0227 * sampleRate)));
+        isVoicingSr    = std::abs(sampleRate - VOICING_SR) < 1.0e-6;
+        voicingPlainAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 13400.0 / sampleRate));
+        voicingAdaaAlpha  = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 17500.0 / sampleRate));
 
         // HATS phaser feedback delay: one sample at the 44.1 kHz voicing rate (22.7 us), kept constant
         // in time. 4-point Lagrange on past outputs only (taps phFbTap .. phFbTap + 3); at 44.1 kHz the
@@ -122,6 +129,8 @@ public:
             std::fill(snareCombR[static_cast<size_t>(k)].begin(), snareCombR[static_cast<size_t>(k)].end(), 0.0f);
             snareCombPosL[static_cast<size_t>(k)] = 0;
             snareCombPosR[static_cast<size_t>(k)] = 0;
+            snareDampL[static_cast<size_t>(k)] = 0.0f;
+            snareDampR[static_cast<size_t>(k)] = 0.0f;
         }
         for (auto& dl : delays)
         {
@@ -138,6 +147,8 @@ public:
             std::fill(fl.bufL.begin(), fl.bufL.end(), 0.0f);
             std::fill(fl.bufR.begin(), fl.bufR.end(), 0.0f);
             fl.writePos = 0;
+            fl.lpL = fl.lpR = 0.0f;
+            fl.contentHold = 0;
         }
         snareTailPeak = 0.0f;
         snareTailHold = 0;
@@ -151,8 +162,26 @@ public:
     // period, not on the output peak, which dips between echoes.
     bool hasAudibleTail(int ch) const noexcept
     {
+        if (ch == 0)
+        {
+            const auto& st = chState[0];
+            return st.env1 > 0.0f && (std::abs(st.dcOutL) > 5.0e-5f || std::abs(st.dcOutR) > 5.0e-5f);
+        }
         if (ch == 1) return snareContentHold > 0;
-        if (ch >= 3 && ch <= 5) return delays[static_cast<size_t>(ch - 3)].contentHold > 0;
+        if (ch == 3)
+        {
+            const auto& st = chState[3];
+            return delays[0].contentHold > 0
+                || (st.env2 > 0.0f && (std::abs(st.dcOutL) > 5.0e-5f || std::abs(st.dcOutR) > 5.0e-5f));
+        }
+        if (ch == 4 || ch == 5)
+            return delays[static_cast<size_t>(ch - 3)].contentHold > 0
+                || flangers[static_cast<size_t>(ch - 4)].contentHold > 0;
+        if (ch == 6 || ch == 7)
+        {
+            const auto& st = chState[static_cast<size_t>(ch)];
+            return st.env1 > 0.0f && (std::abs(st.dcOutL) > 5.0e-5f || std::abs(st.dcOutR) > 5.0e-5f);
+        }
         return false;
     }
 
@@ -200,13 +229,14 @@ public:
         const bool want1 = fx1On[ci].load(std::memory_order_relaxed);
         const bool want2 = fx2On[ci].load(std::memory_order_relaxed);
 
-        // Check if channel has an active delay/reverb tail that must decay naturally
+        // Check if channel has an active delay/reverb/flanger tail that must decay naturally
         bool tailAlive = false;
         if (ch == 1) tailAlive = (snareTailPeak > 0.0005f || snareTailHold > 0);
         else if (ch >= 3 && ch <= 5)
         {
             const auto& dl = delays[static_cast<size_t>(ch - 3)];
             tailAlive = (dl.tailPeak > 0.0005f || dl.tailHold > 0);
+            if (ch >= 4) tailAlive = tailAlive || (flangers[static_cast<size_t>(ch - 4)].contentHold > 0);
         }
 
         if (!want1 && !want2 && st.env1 <= 0.0f && st.env2 <= 0.0f && !tailAlive)
@@ -233,11 +263,16 @@ public:
                         const float v = x * 3.8f;
                         return fastTanh(v + 0.14f * x * x) * 0.72f;
                     };
-                    // 2x oversampled (the polynomial inside the clip has no closed-form ADAA)
-                    const float cL = st.lp1L + voicing(oversample2x(L - st.lp1L, st.upL, st.dnL, clipHi), st.toneL, kVoicingPlain);
-                    const float cR = st.lp1R + voicing(oversample2x(R - st.lp1R, st.upR, st.dnR, clipHi), st.toneR, kVoicingPlain);
-                    L += st.env1 * (cL - L);
-                    R += st.env1 * (cR - R);
+                    // 2x oversampled + 18 Hz DC blocker on the summed output (no lo/hi phase mismatch,
+                    // <= 0.14 dB @ 100 Hz, decays <-63 dBFS in 40 ms after strip stops)
+                    const float hiL = voicingPlain(oversample2x(L - st.lp1L, st.upL, st.dnL, clipHi), st.toneL);
+                    const float hiR = voicingPlain(oversample2x(R - st.lp1R, st.upR, st.dnR, clipHi), st.toneR);
+                    const float sumL = st.lp1L + hiL;
+                    const float sumR = st.lp1R + hiR;
+                    st.dcOutL = (sumL - st.dcPrevL) + dcAlpha * st.dcOutL; st.dcPrevL = sumL;
+                    st.dcOutR = (sumR - st.dcPrevR) + dcAlpha * st.dcOutR; st.dcPrevR = sumR;
+                    L += st.env1 * (st.dcOutL - L);
+                    R += st.env1 * (st.dcOutR - R);
                 }
                 if (st.env2 > 0.0f)
                 {
@@ -280,22 +315,28 @@ public:
                         int& pL = snareCombPosL[ki]; int& pR = snareCombPosR[ki];
                         const float oL = bL[static_cast<size_t>(pL)];
                         const float oR = bR[static_cast<size_t>(pR)];
-                        const float wrL = fastTanh(st.hp1L + oL * 0.60f);
-                        const float wrR = fastTanh(st.hp1L + oR * 0.60f);
+                        // 6.5 kHz damping inside comb loop tames SP-1200 Crunch HF fizz
+                        snareDampL[ki] += lpSnareDampAlpha * (oL - snareDampL[ki]);
+                        snareDampR[ki] += lpSnareDampAlpha * (oR - snareDampR[ki]);
+                        const float wrL = fastTanh(st.hp1L + snareDampL[ki] * 0.60f);
+                        const float wrR = fastTanh(st.hp1L + snareDampR[ki] * 0.60f);
                         bL[static_cast<size_t>(pL)] = wrL;
                         bR[static_cast<size_t>(pR)] = wrR;
                         written = std::max(written, std::max(std::abs(wrL), std::abs(wrR)));
                         if (++pL >= static_cast<int>(bL.size())) pL = 0;
                         if (++pR >= static_cast<int>(bR.size())) pR = 0;
-                        sumL += (k & 1) ? -oL : oL;
-                        sumR += (k & 1) ? oR : -oR;
+                        // Same-polarity alternating comb sum: decorrelated stereo via 0.25 ms R offset
+                        // without L/R phase inversion (mono-compatible across all frequencies).
+                        const float sign = (k & 1) ? -1.0f : 1.0f;
+                        sumL += sign * oL;
+                        sumR += sign * oR;
                     }
                     const float wL = sumL * 0.19f;
                     const float wR = sumR * 0.19f;
                     L += wL;
                     R += wR;
                     const float pk = std::max(std::abs(wL), std::abs(wR));
-                    snareTailPeak = std::max(pk, snareTailPeak * 0.9985f);
+                    snareTailPeak = std::max(pk, snareTailPeak * snareTailDecay);
                     if (want1) snareTailHold = static_cast<int>(sampleRate * 0.12);
                     else if (snareTailHold > 0) --snareTailHold;
                     if (written > kTailFloor) snareContentHold = snareCombMaxLen + 2;
@@ -307,11 +348,19 @@ public:
             {
                 if (st.env2 > 0.0f)
                 {
-                    const float phLfo = 0.5f - 0.5f * fastSin(static_cast<float>(std::fmod(curPpq * 0.125, 1.0)) * Dsp::TWO_PI_F);
-                    const float fc = 700.0f + phLfo * 5600.0f;
-                    const float t = std::tan(Dsp::PI_F * std::min(fc, static_cast<float>(sampleRate) * 0.42f) / static_cast<float>(sampleRate));
-                    const float c = (t - 1.0f) / (t + 1.0f);
-                    auto ap = [&](float x, float& z) noexcept {
+                    // Positive-modulo phase wrap (safe on negative DAW pre-roll PPQ) + quadrature L/R
+                    // LFO with same-sign summing so stereo sweep is wide AND mono sum keeps wet notches.
+                    const float phL = posMod1(curPpq * 0.125);
+                    const float phR = posMod1(curPpq * 0.125 + 0.25);
+                    const float phLfoL = 0.5f - 0.5f * fastSin(phL * Dsp::TWO_PI_F);
+                    const float phLfoR = 0.5f - 0.5f * fastSin(phR * Dsp::TWO_PI_F);
+                    const float fcL = 700.0f + phLfoL * 5600.0f;
+                    const float fcR = 700.0f + phLfoR * 5600.0f;
+                    const float tL = std::tan(Dsp::PI_F * std::min(fcL, static_cast<float>(sampleRate) * 0.42f) / static_cast<float>(sampleRate));
+                    const float tR = std::tan(Dsp::PI_F * std::min(fcR, static_cast<float>(sampleRate) * 0.42f) / static_cast<float>(sampleRate));
+                    const float cL = (tL - 1.0f) / (tL + 1.0f);
+                    const float cR = (tR - 1.0f) / (tR + 1.0f);
+                    auto ap = [](float x, float& z, float c) noexcept {
                         const float y = c * x + z;
                         z = x - c * y;
                         return y;
@@ -323,17 +372,17 @@ public:
                         fbL += phFbW[static_cast<size_t>(k)] * st.phHistL[static_cast<size_t>(idx)];
                         fbR += phFbW[static_cast<size_t>(k)] * st.phHistR[static_cast<size_t>(idx)];
                     }
-                    const float aL = ap(ap(L + fbL * 0.45f, st.ap1L), st.ap2L);
-                    const float aR = ap(ap(R + fbR * 0.45f, st.ap1R), st.ap2R);
+                    const float aL = ap(ap(L + fbL * 0.45f, st.ap1L, cL), st.ap2L, cL);
+                    const float aR = ap(ap(R + fbR * 0.45f, st.ap1R, cR), st.ap2R, cR);
                     st.phHistL[static_cast<size_t>(st.phPos)] = aL;
                     st.phHistR[static_cast<size_t>(st.phPos)] = aR;
                     st.phPos = (st.phPos + 1) & (kPhHist - 1);
                     L += st.env2 * (0.55f * (L + aL) - L);
-                    R += st.env2 * (0.55f * (R - aR) - R);
+                    R += st.env2 * (0.55f * (R + aR) - R);
                 }
                 if (st.env1 > 0.0f)
                 {
-                    const float pan = 0.5f + 0.42f * fastSin(static_cast<float>(std::fmod(curPpq * 0.5, 1.0)) * Dsp::TWO_PI_F);
+                    const float pan = 0.5f + 0.42f * fastSin(posMod1(curPpq * 0.5) * Dsp::TWO_PI_F);
                     const float gL = fastSin((1.0f - pan) * Dsp::HALF_PI_F) * 1.414f;
                     const float gR = fastSin(pan * Dsp::HALF_PI_F) * 1.414f;
                     L += st.env1 * (L * gL - L);
@@ -351,10 +400,12 @@ public:
                     // strip, and a resting 0.10 would step to zero there (-21.5 dBFS at the output).
                     auto tapeL = [&st](float x) noexcept { return (fastTanhAdaa(2.8 * x + kShaperBias, st.adaaU1L, st.adaaF1L) - fastTanh(0.14f)) * 0.72f; };
                     auto tapeR = [&st](float x) noexcept { return (fastTanhAdaa(2.8 * x + kShaperBias, st.adaaU1R, st.adaaF1R) - fastTanh(0.14f)) * 0.72f; };
-                    const float dL = voicing(oversample2x(L, st.upL, st.dnL, tapeL), st.toneL, kVoicingAdaa);
-                    const float dR = voicing(oversample2x(R, st.upR, st.dnR, tapeR), st.toneR, kVoicingAdaa);
-                    L += st.env2 * (dL - L);
-                    R += st.env2 * (dR - R);
+                    const float dL = voicingAdaa(oversample2x(L, st.upL, st.dnL, tapeL), st.toneL);
+                    const float dR = voicingAdaa(oversample2x(R, st.upR, st.dnR, tapeR), st.toneR);
+                    st.dcOutL = (dL - st.dcPrevL) + dcAlpha * st.dcOutL; st.dcPrevL = dL;
+                    st.dcOutR = (dR - st.dcPrevR) + dcAlpha * st.dcOutR; st.dcPrevR = dR;
+                    L += st.env2 * (st.dcOutL - L);
+                    R += st.env2 * (st.dcOutR - R);
                 }
                 processDubDelay(delays[0], L, R, want1, st.env1, beatSec * 0.375, 0.62f, 0.58f);
                 break;
@@ -364,7 +415,7 @@ public:
             {
                 const size_t fi = static_cast<size_t>(ch - 4);
                 const size_t di = static_cast<size_t>(ch - 3); // delays[1] = Perc1, delays[2] = Perc2
-                if (st.env1 > 0.0f)
+                if (st.env1 > 0.0f || flangers[fi].contentHold > 0)
                     processFlanger(flangers[fi], L, R, st.env1, curPpq);
                 processDubDelay(delays[di], L, R, want2, st.env2, beatSec * (2.0 / 3.0), 0.66f, 0.62f);
                 break;
@@ -377,8 +428,8 @@ public:
                     // (fastTanh(4.2x + 0.14) - fastTanh(0.14)) * 0.68, 2x oversampled with first-order ADAA
                     auto ratL = [&st](float x) noexcept { return (fastTanhAdaa(4.2 * x + kShaperBias, st.adaaU1L, st.adaaF1L) - fastTanh(0.14f)) * 0.68f; };
                     auto ratR = [&st](float x) noexcept { return (fastTanhAdaa(4.2 * x + kShaperBias, st.adaaU1R, st.adaaF1R) - fastTanh(0.14f)) * 0.68f; };
-                    const float rL = voicing(oversample2x(L, st.upL, st.dnL, ratL), st.toneL, kVoicingAdaa);
-                    const float rR = voicing(oversample2x(R, st.upR, st.dnR, ratR), st.toneR, kVoicingAdaa);
+                    const float rL = voicingAdaa(oversample2x(L, st.upL, st.dnL, ratL), st.toneL);
+                    const float rR = voicingAdaa(oversample2x(R, st.upR, st.dnR, ratR), st.toneR);
                     st.dcOutL = (rL - st.dcPrevL) + dcAlpha * st.dcOutL; st.dcPrevL = rL;
                     st.dcOutR = (rR - st.dcPrevR) + dcAlpha * st.dcOutR; st.dcPrevR = rR;
                     L += st.env1 * (st.dcOutL - L);
@@ -425,11 +476,35 @@ private:
         return dn.downsample(y0, y1);
     }
 
-    static inline float voicing(float y, float& prev, float a) noexcept
+    static inline float posMod1(double x) noexcept
     {
-        const float out = a * y + (1.0f - a) * prev;
-        prev = y;
-        return out;
+        double f = std::fmod(x, 1.0);
+        if (f < 0.0) f += 1.0;
+        return static_cast<float>(f);
+    }
+
+    inline float voicingPlain(float y, float& state) const noexcept
+    {
+        if (isVoicingSr)
+        {
+            const float out = kVoicingPlain * y + (1.0f - kVoicingPlain) * state;
+            state = y;
+            return out;
+        }
+        state += voicingPlainAlpha * (y - state);
+        return state;
+    }
+
+    inline float voicingAdaa(float y, float& state) const noexcept
+    {
+        if (isVoicingSr)
+        {
+            const float out = kVoicingAdaa * y + (1.0f - kVoicingAdaa) * state;
+            state = y;
+            return out;
+        }
+        state += voicingAdaaAlpha * (y - state);
+        return state;
     }
 
     static constexpr int kPhHist = 16; // HATS phaser feedback history: delay up to 12 samples + 3 taps
@@ -468,6 +543,8 @@ private:
     {
         std::vector<float> bufL, bufR;
         int size = 32, writePos = 0;
+        float lpL = 0.0f, lpR = 0.0f;
+        int contentHold = 0;
     };
 
     static inline float readHermite(const std::vector<float>& buf, int wPos, int sz, float del) noexcept
@@ -491,8 +568,8 @@ private:
 
     void processFlanger(Flanger& fl, float& L, float& R, float env, double curPpq) noexcept
     {
-        const float phL = static_cast<float>(std::fmod(curPpq * 0.125, 1.0));
-        const float phR = static_cast<float>(std::fmod(curPpq * 0.125 + 0.25, 1.0));
+        const float phL = posMod1(curPpq * 0.125);
+        const float phR = posMod1(curPpq * 0.125 + 0.25);
         const float lfoL = 0.5f - 0.5f * std::cos(phL * Dsp::TWO_PI_F);
         const float lfoR = 0.5f - 0.5f * std::cos(phR * Dsp::TWO_PI_F);
         const float delL = std::clamp((0.0007f + lfoL * 0.0048f) * static_cast<float>(sampleRate), 2.0f, static_cast<float>(fl.size - 4));
@@ -501,12 +578,22 @@ private:
         const float tapL = readHermite(fl.bufL, fl.writePos, fl.size, delL);
         const float tapR = readHermite(fl.bufR, fl.writePos, fl.size, delR);
 
-        fl.bufL[static_cast<size_t>(fl.writePos)] = fastTanh(L + tapL * 0.62f);
-        fl.bufR[static_cast<size_t>(fl.writePos)] = fastTanh(R + tapR * 0.62f);
+        // 12 kHz feedback damping prevents metallic HF buildup and controls Flanger+DubDelay headroom
+        fl.lpL += lpFlangeDampAlpha * (tapL - fl.lpL);
+        fl.lpR += lpFlangeDampAlpha * (tapR - fl.lpR);
+        const float wrL = fastTanh(L * env + fl.lpL * 0.60f);
+        const float wrR = fastTanh(R * env + fl.lpR * 0.60f);
+        fl.bufL[static_cast<size_t>(fl.writePos)] = wrL;
+        fl.bufR[static_cast<size_t>(fl.writePos)] = wrR;
         if (++fl.writePos >= fl.size) fl.writePos = 0;
 
-        L += env * (tapL * 0.68f);
-        R += env * (tapR * 0.68f);
+        if (std::max(std::abs(wrL), std::abs(wrR)) > kTailFloor)
+            fl.contentHold = fl.size + 4;
+        else if (fl.contentHold > 0)
+            --fl.contentHold;
+
+        L += env * (tapL * 0.52f);
+        R += env * (tapR * 0.52f);
     }
 
     void processDubDelay(DubDelay& dl, float& L, float& R, bool wantSend, float sendEnv,
@@ -545,7 +632,7 @@ private:
         R += dR * wetGain;
 
         const float pk = std::max(std::abs(dL), std::abs(dR));
-        dl.tailPeak = std::max(pk, dl.tailPeak * 0.9990f);
+        dl.tailPeak = std::max(pk, dl.tailPeak * delTailDecay);
         if (wantSend)
             dl.tailHold = static_cast<int>(dl.smDelay) + static_cast<int>(sampleRate * 0.15);
         else if (dl.tailHold > 0)
@@ -562,7 +649,14 @@ private:
     float  hp135Alpha    = 0.981f;
     float  hp280Alpha    = 0.961f;
     float  lp5500Alpha   = 0.54f;
+    float  lpSnareDampAlpha = 0.60f;
+    float  lpFlangeDampAlpha = 0.82f;
     float  delSmoothAlpha = 0.001f;
+    float  snareTailDecay = 0.9985f;
+    float  delTailDecay   = 0.9990f;
+    bool   isVoicingSr    = true;
+    float  voicingPlainAlpha = 0.75f;
+    float  voicingAdaaAlpha  = 0.833f;
 
     std::array<std::atomic<bool>, NUM_CHANNELS> fx1On {};
     std::array<std::atomic<bool>, NUM_CHANNELS> fx2On {};
@@ -570,6 +664,7 @@ private:
 
     std::array<std::vector<float>, 4> snareCombL {}, snareCombR {};
     std::array<int, 4>                snareCombPosL {}, snareCombPosR {};
+    std::array<float, 4>              snareDampL {}, snareDampR {};
     float snareTailPeak = 0.0f;
     int   snareTailHold = 0;
     int   snareContentHold = 0;    // samples left before the room combs hold nothing audible
