@@ -138,8 +138,9 @@ private:
     std::unique_ptr<DjKnob> swingKnob;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> swingAttachment;
 
-    // Per-channel strip controls: Vertical VOL Fader + M/S + VAR/H/LEN/SELECT + 4x 54px Knobs!
-    std::array<juce::TextButton, NUM_CH> selectButtons;
+    // Per-channel strip controls: Vertical VOL Fader + M/S + FX1/FX2/LFO/VAR/H/LEN/RND/C + 4x 54px Knobs!
+    std::array<juce::TextButton, NUM_CH> stripRndButtons;
+    std::array<juce::TextButton, NUM_CH> stripClrButtons;
     std::array<juce::TextButton, NUM_CH> muteButtons;
     std::array<juce::TextButton, NUM_CH> soloButtons;
     std::array<juce::TextButton, NUM_CH> varButtons;

@@ -254,15 +254,16 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         btn.setButtonText("EDIT");
         btn.setTooltip(tip);
         btn.onClick = [this, deckIdx] {
+            const bool sameDeck = (activeSamplerDeck == deckIdx);
             setActiveSamplerDeck(deckIdx);
             if (juce::ModifierKeys::getCurrentModifiers().isShiftDown())
             {
                 if (proHudOverlay.isVisible()) toggleProHud(false);
-                stepGrid.setCoreScreen(stepGrid.getCoreScreen() == StepGrid::CoreScreen::Sampler
+                stepGrid.setCoreScreen((sameDeck && stepGrid.getCoreScreen() == StepGrid::CoreScreen::Sampler)
                     ? StepGrid::CoreScreen::Seq : StepGrid::CoreScreen::Sampler);
                 return;
             }
-            const bool closing = proHudOverlay.isVisible() && (proHudOverlay.getActiveTab() == ProHudOverlay::Tab::Sampler);
+            const bool closing = sameDeck && proHudOverlay.isVisible() && (proHudOverlay.getActiveTab() == ProHudOverlay::Tab::Sampler);
             if (closing)
                 toggleProHud(false);
             else
@@ -292,15 +293,75 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     auto makeSamplerFader = [&](std::unique_ptr<juce::Slider>& fader,
                                 std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& att,
-                                const char* paramId, const char* tip) {
+                                const char* paramId, const char* hudName, const char* tip) {
         fader = std::make_unique<juce::Slider>(juce::Slider::LinearVertical, juce::Slider::NoTextBox);
         fader->setTooltip(tip);
         fader->setColour(juce::Slider::thumbColourId, SpaceColours::neonMagenta);
+        fader->setDoubleClickReturnValue(true, 0.65);
+        fader->onValueChange = [fPtr = fader.get(), paramId, hudName] {
+            MusicalUnits::publishHud(hudName, paramId, fPtr->getValue());
+        };
         att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, paramId, *fader);
         addAndMakeVisible(*fader);
     };
-    makeSamplerFader(chaosVolFader,  chaosVolAttachment,  ParamId::CHAOS_VOL,   "Sampler A Output Level");
-    makeSamplerFader(chaosBVolFader, chaosBVolAttachment, ParamId::CHAOS_B_VOL, "Sampler B Output Level");
+    makeSamplerFader(chaosVolFader,  chaosVolAttachment,  ParamId::CHAOS_VOL,   "SAMPLER A VOL", "Sampler A Output Level (Double-click: reset)");
+    makeSamplerFader(chaosBVolFader, chaosBVolAttachment, ParamId::CHAOS_B_VOL, "SAMPLER B VOL", "Sampler B Output Level (Double-click: reset)");
+
+    // Per-deck Sampler A & B MUTE / SOLO (36 px body lane) + Header WAV / STP / DCK / CLN pills
+    for (int d = 0; d < 2; ++d)
+    {
+        const juce::String dName = (d == 0) ? "SAMPLER A" : "SAMPLER B";
+        samplerMuteBtn[d].setButtonText("M");
+        samplerMuteBtn[d].setTooltip("Mute " + dName + " (5 ms click-free)");
+        samplerMuteBtn[d].setClickingTogglesState(true);
+        samplerMuteBtn[d].onClick = [this, d] {
+            processorRef.samplerMute[static_cast<size_t>(d)].store(samplerMuteBtn[d].getToggleState(), std::memory_order_release);
+        };
+        addAndMakeVisible(samplerMuteBtn[d]);
+
+        samplerSoloBtn[d].setButtonText("S");
+        samplerSoloBtn[d].setTooltip("Solo " + dName + " (isolates deck)");
+        samplerSoloBtn[d].setClickingTogglesState(true);
+        samplerSoloBtn[d].onClick = [this, d] {
+            processorRef.samplerSolo[static_cast<size_t>(d)].store(samplerSoloBtn[d].getToggleState(), std::memory_order_release);
+        };
+        addAndMakeVisible(samplerSoloBtn[d]);
+
+        samplerStopBtn[d].setComponentID("isoKill");
+        samplerStopBtn[d].setButtonText("STP");
+        samplerStopBtn[d].setTooltip("Stop all active/looping pads on " + dName + " immediately");
+        samplerStopBtn[d].onClick = [this, d] {
+            auto& bus = (d == 1) ? processorRef.chaosBusB : processorRef.chaosBus;
+            bus.stopAllPads();
+            repaint();
+        };
+        addAndMakeVisible(samplerStopBtn[d]);
+
+        samplerWavBtn[d].setComponentID("compactPill");
+        samplerWavBtn[d].setButtonText("WAV");
+        samplerWavBtn[d].setTooltip("Load custom WAV / AIFF into selected Pad on " + dName);
+        samplerWavBtn[d].onClick = [this, d] {
+            setActiveSamplerDeck(d);
+            chaosWavButton.triggerClick();
+        };
+        addAndMakeVisible(samplerWavBtn[d]);
+
+        samplerDuckBtn[d].setComponentID("compactPill");
+        samplerDuckBtn[d].setButtonText("DCK");
+        samplerDuckBtn[d].setTooltip(dName + " Kick Sidechain Ducking ON/OFF");
+        samplerDuckBtn[d].setClickingTogglesState(true);
+        samplerDuckAtt[d] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+            p.apvts, d == 0 ? ParamId::CHAOS_DUCK : ParamId::CHAOS_B_DUCK, samplerDuckBtn[d]);
+        addAndMakeVisible(samplerDuckBtn[d]);
+
+        samplerCleanBtn[d].setComponentID("compactPill");
+        samplerCleanBtn[d].setButtonText("CLN");
+        samplerCleanBtn[d].setTooltip(dName + " Clean Full-Range Hi-Fi mode (bypasses 400 Hz HPF + megaphone BP)");
+        samplerCleanBtn[d].setClickingTogglesState(true);
+        samplerCleanAtt[d] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+            p.apvts, d == 0 ? ParamId::CHAOS_CLEAN : ParamId::CHAOS_B_CLEAN, samplerCleanBtn[d]);
+        addAndMakeVisible(samplerCleanBtn[d]);
+    }
 
     masterFlipButton.setButtonText("FX B");
     masterFlipButton.setTooltip("Flip Master FX bay (Face A: DRIVE/COMP/WASH | Face B: REVERB/DELAY)");
@@ -1336,6 +1397,8 @@ void OldSchoolBoxView::syncAllGhosts()
     };
     for (auto& mk : masterKnobs) syncOne(mk.knob.get());
     for (auto& ck : chaosKnobs)  syncOne(ck.knob.get());
+    for (auto& ck : chaosBKnobs) syncOne(ck.knob.get());
+    syncOne(spiralDriveKnob.get());
     syncOne(autoMutKnob.get());
     syncOne(autoDriftKnob.get());
 }
@@ -1446,6 +1509,11 @@ void OldSchoolBoxView::timerCallback()
     const float nyVal = processorRef.apvts.getRawParameterValue(ParamId::MASTER_COMP_MIX)->load();
     masterCompMixButton.setButtonText("NY" + juce::String(static_cast<int>(std::lround(nyVal * 100.0f))));
     masterCompMixButton.setToggleState(nyVal < 0.99f, juce::dontSendNotification);
+    for (int d = 0; d < 2; ++d)
+    {
+        samplerMuteBtn[d].setToggleState(processorRef.samplerMute[static_cast<size_t>(d)].load(std::memory_order_relaxed), juce::dontSendNotification);
+        samplerSoloBtn[d].setToggleState(processorRef.samplerSolo[static_cast<size_t>(d)].load(std::memory_order_relaxed), juce::dontSendNotification);
+    }
     masterMeterL = (rawL > masterMeterL) ? (masterMeterL + 0.65f * (rawL - masterMeterL)) : (masterMeterL * 0.88f);
     masterMeterR = (rawR > masterMeterR) ? (masterMeterR + 0.65f * (rawR - masterMeterR)) : (masterMeterR * 0.88f);
     if (masterMeterL >= masterPeakHoldL) { masterPeakHoldL = masterMeterL; masterPeakTicksL = 30; }
@@ -1753,12 +1821,26 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
+    // Space Invader top-right easter egg: require Shift+Click so accidental clicks never wipe all 8 patterns!
     if (e.y < TITLE_H && e.x > getWidth() - 34)
     {
-        processorRef.sequencerUndo.push(processorRef.sequencer);
-        for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
-            processorRef.sequencer.smartRandomize(ch);
-        stepGrid.repaint();
+        if (e.mods.isShiftDown())
+        {
+            processorRef.sequencerUndo.push(processorRef.sequencer);
+            for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+                processorRef.sequencer.smartRandomize(ch);
+            MusicalUnits::hud().text = "RANDOMIZED ALL 8 CHANNELS (CMD+Z TO UNDO)";
+            MusicalUnits::hud().activeParamId.clear();
+            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+            stepGrid.repaint();
+        }
+        else
+        {
+            MusicalUnits::hud().text = "SHIFT+CLICK INVADER TO RANDOMIZE ALL 8 CHANNELS";
+            MusicalUnits::hud().activeParamId.clear();
+            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+        }
+        repaint(0, 0, getWidth(), TITLE_H);
         return;
     }
 
@@ -1783,7 +1865,7 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
         const int modY = TITLE_H + StepGrid::TOTAL_H + 4;
         const auto bay = UiLayout::BottomBay::compute(getWidth(), modY, 142);
         auto checkPill = [&](const juce::Rectangle<float>& bayR, ChaosSampleBus& bus, int deckIdx) -> bool {
-            const auto pillR = juce::Rectangle<int>(static_cast<int>(bayR.getRight()) - 216, modY + 6, 100, 18);
+            const auto pillR = juce::Rectangle<int>(static_cast<int>(bayR.getRight()) - 318, modY + 6, 94, 18);
             if (!pillR.contains(e.x, e.y)) return false;
             const int p = std::clamp((e.x - pillR.getX()) * 4 / std::max(1, pillR.getWidth()), 0, 3);
             bus.selectedPad.store(p, std::memory_order_release);
@@ -1859,14 +1941,16 @@ bool OldSchoolBoxView::isInterestedInFileDrag(const juce::StringArray& files)
     return false;
 }
 
-void OldSchoolBoxView::filesDropped(const juce::StringArray& files, int, int)
+void OldSchoolBoxView::filesDropped(const juce::StringArray& files, int x, int)
 {
     for (const auto& path : files)
     {
         juce::File f(path);
         if (f.existsAsFile())
         {
-            const int deck = activeSamplerDeck;
+            // Target Sampler deck by drop X coordinate (left half -> Sampler A, right half -> Sampler B)
+            const int deck = (x > getWidth() / 2) ? 1 : 0;
+            setActiveSamplerDeck(deck);
             auto& bus = (deck == 1) ? processorRef.chaosBusB : processorRef.chaosBus;
             const int padIdx = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
             const char* bankId = (deck == 1) ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK;
@@ -1999,38 +2083,6 @@ bool OldSchoolBoxView::keyPressed(const juce::KeyPress& key)
         processorRef.sequencerUndo.push(processorRef.sequencer);
         processorRef.sequencer.rotateChannel(ch, code == ']' ? 1 : -1);
         stepGrid.repaint();
-        return true;
-    }
-    if (code == 't' || code == 'T')
-    {
-        if (!processorRef.hostPlaying.load(std::memory_order_relaxed))
-        {
-            const double now = juce::Time::getMillisecondCounterHiRes();
-            if (tapCount > 0 && (now - tapTimesMs[static_cast<size_t>(tapCount - 1)]) > 2000.0)
-                tapCount = 0;
-            if (tapCount < static_cast<int>(tapTimesMs.size()))
-            {
-                tapTimesMs[static_cast<size_t>(tapCount++)] = now;
-            }
-            else
-            {
-                for (size_t i = 1; i < tapTimesMs.size(); ++i)
-                    tapTimesMs[i - 1] = tapTimesMs[i];
-                tapTimesMs.back() = now;
-            }
-            if (tapCount >= 2)
-            {
-                const double avgMs = (tapTimesMs[static_cast<size_t>(tapCount - 1)] - tapTimesMs[0])
-                                   / static_cast<double>(tapCount - 1);
-                if (avgMs > 100.0)
-                {
-                    const double rawBpm = std::clamp(60000.0 / avgMs, 40.0, 240.0);
-                    const float snapped = static_cast<float>(std::round(rawBpm * 2.0) * 0.5);
-                    processorRef.currentBpm.store(snapped, std::memory_order_relaxed);
-                    repaint();
-                }
-            }
-        }
         return true;
     }
     return false;
@@ -2234,7 +2286,7 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
 
         auto drawSamplerPadPills = [&](const juce::Rectangle<float>& bayR, const ChaosSampleBus& bus)
         {
-            const auto pillR = juce::Rectangle<float>(bayR.getRight() - 216.0f, static_cast<float>(modY + 6), 100.0f, 18.0f);
+            const auto pillR = juce::Rectangle<float>(bayR.getRight() - 318.0f, static_cast<float>(modY + 6), 94.0f, 18.0f);
             const float segW = pillR.getWidth() / 4.0f;
             const auto greenCol  = SpaceColours::themed(SpaceColours::neonGreen);
             const auto yellowCol = SpaceColours::themed(SpaceColours::neonYellow);
@@ -2275,8 +2327,8 @@ void OldSchoolBoxView::paint(juce::Graphics& g)
             }
         };
 
-        drawSamplerBay(bay.samplerABay, "A", "SAMPLER A", processorRef.analyzer.getChaosPeak(),  chaosKnobs,  chaosVolFader.get());
-        drawSamplerBay(bay.samplerBBay, "B", "SAMPLER B", processorRef.analyzer.getChaosBPeak(), chaosBKnobs, chaosBVolFader.get());
+        drawSamplerBay(bay.samplerABay, "A", "SMPL A", processorRef.analyzer.getChaosPeak(),  chaosKnobs,  chaosVolFader.get());
+        drawSamplerBay(bay.samplerBBay, "B", "SMPL B", processorRef.analyzer.getChaosBPeak(), chaosBKnobs, chaosBVolFader.get());
         drawSamplerPadPills(bay.samplerABay, processorRef.chaosBus);
         drawSamplerPadPills(bay.samplerBBay, processorRef.chaosBusB);
 
@@ -2590,17 +2642,23 @@ void OldSchoolBoxView::resized()
     const int modH = 142;
     const auto bay = UiLayout::BottomBay::compute(getWidth(), modY, modH);
 
-    auto layoutSamplerBay = [&](const juce::Rectangle<float>& bayR, juce::TextButton& enBtn, juce::TextButton& edBtn,
+    auto layoutSamplerBay = [&](int deckIdx, const juce::Rectangle<float>& bayR, juce::TextButton& enBtn, juce::TextButton& edBtn,
                                 juce::Slider* fader, std::array<MasterKnob, 4>& knobs)
     {
         const int bx = static_cast<int>(bayR.getX());
         const int bw = static_cast<int>(bayR.getWidth());
         const int right = static_cast<int>(bayR.getRight());
-        // 30px Header pills aligned right (exact match with Ch 1-8)
-        enBtn.setBounds(right - 64, modY + 6, 58, 18);
-        edBtn.setBounds(right - 110, modY + 6, 42, 18);
-        // Body: exact same [Meter + VOL Fader] + [4x 52px Knobs] formula as StepGrid::resized()
+        // 30px Header pills aligned right: [1|2|3|4] | WAV | STP | DCK | CLN | EDIT | AUTO
+        enBtn.setBounds                  (right - 46,  modY + 6, 40, 18);
+        edBtn.setBounds                  (right - 84,  modY + 6, 34, 18);
+        samplerCleanBtn[deckIdx].setBounds(right - 118, modY + 6, 30, 18);
+        samplerDuckBtn[deckIdx].setBounds (right - 152, modY + 6, 30, 18);
+        samplerStopBtn[deckIdx].setBounds (right - 186, modY + 6, 30, 18);
+        samplerWavBtn[deckIdx].setBounds  (right - 220, modY + 6, 30, 18);
+        // Body: exact same [Meter + VOL Fader + M/S] + [4x 52px Knobs] formula as Ch 1-8!
         if (fader) fader->setBounds(bx + 24, modY + 34, 26, modH - 52);
+        samplerMuteBtn[deckIdx].setBounds(bx + 57, modY + 48, 20, 20);
+        samplerSoloBtn[deckIdx].setBounds(bx + 57, modY + 76, 20, 20);
         const int knobAreaX = bx + 86;
         const float pitch = static_cast<float>(bw - 92) / 4.0f;
         for (size_t i = 0; i < knobs.size(); ++i)
@@ -2610,8 +2668,8 @@ void OldSchoolBoxView::resized()
                 knobs[i].knob->setBounds(kx, modY + 45, 52, 52);
             }
     };
-    layoutSamplerBay(bay.samplerABay, chaosEnableButton,  chaosOpenButton,  chaosVolFader.get(),  chaosKnobs);
-    layoutSamplerBay(bay.samplerBBay, chaosBEnableButton, chaosBOpenButton, chaosBVolFader.get(), chaosBKnobs);
+    layoutSamplerBay(0, bay.samplerABay, chaosEnableButton,  chaosOpenButton,  chaosVolFader.get(),  chaosKnobs);
+    layoutSamplerBay(1, bay.samplerBBay, chaosBEnableButton, chaosBOpenButton, chaosBVolFader.get(), chaosBKnobs);
 
     // Center MASTER Bay: 30px header pills [BYP|LIM|MONO|DIM|PNC|FX B] + always-visible OUT fader + Face A/B
     {

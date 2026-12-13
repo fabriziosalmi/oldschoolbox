@@ -948,6 +948,164 @@ bool checkPhase2MasterAndPumping()
 
     return ok;
 }
+
+bool checkPhase3SamplersAndChaosillator()
+{
+    bool ok = true;
+
+    // 1. ChaosSampleBus Clean Full-Range bypass preserves 120 Hz sub energy (> +15 dB vs carved)
+    {
+        const auto tmpSub = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                .getChildFile("osb_p3_sub120.wav");
+        {
+            juce::AudioBuffer<float> buf(2, 4410);
+            for (int i = 0; i < 4410; ++i)
+            {
+                const float s = 0.7f * static_cast<float>(std::sin(2.0 * M_PI * 120.0 * i / kSr));
+                buf.setSample(0, i, s);
+                buf.setSample(1, i, s);
+            }
+            juce::WavAudioFormat wav;
+            if (auto s = std::unique_ptr<juce::OutputStream>(tmpSub.createOutputStream()))
+            {
+                const auto opts = juce::AudioFormatWriterOptions{}.withSampleRate(kSr).withNumChannels(2).withBitsPerSample(24);
+                if (auto w = wav.createWriterFor(s, opts)) w->writeFromAudioSampleBuffer(buf, 0, 4410);
+            }
+        }
+        auto runSub = [&](bool clean) {
+            ChaosSampleBus bus;
+            bus.prepare(kSr);
+            bus.loadPadCustomFile(0, tmpSub);
+            bus.pads[0].gain.store(1.0f);
+            bus.triggerPad(0);
+            bus.consumeManualTrigger(0);
+            double sq = 0.0;
+            for (int i = 0; i < 3000; ++i)
+            {
+                float L = 0.0f, R = 0.0f;
+                bus.process(L, R, 0.45f, 1.0f, 1.0f, 0.35f, false, clean);
+                if (i >= 500) sq += static_cast<double>(L) * L;
+            }
+            return std::sqrt(sq / 2500.0);
+        };
+        const double rmsCarved = runSub(false);
+        const double rmsClean  = runSub(true);
+        tmpSub.deleteFile();
+        const double gainDb = 20.0 * std::log10(std::max(1.0e-9, rmsClean) / std::max(1.0e-9, rmsCarved));
+        std::printf("  Sampler Clean vs Carved @ 120 Hz: carved=%.4f clean=%.4f (+%.1f dB)\n", rmsCarved, rmsClean, gainDb);
+        ok &= report(gainDb > 12.0 && rmsClean > 0.20, "Sampler Clean full-range mode bypasses 400 Hz HPF + megaphone BP");
+    }
+
+    // 2. Choke Group + End Trim
+    {
+        ChaosSampleBus bus;
+        bus.prepare(kSr);
+        bus.pads[0].bankIdx.store(1);
+        bus.pads[1].bankIdx.store(2);
+        bus.pads[0].chokeGroup.store(1);
+        bus.pads[1].chokeGroup.store(1);
+        bus.pads[0].loopEnabled.store(true);
+        bus.triggerPad(0);
+        bus.consumeManualTrigger(0);
+        for (int i = 0; i < 400; ++i) { float L = 0.0f, R = 0.0f; bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false); }
+        const bool p0Before = bus.isPadPlaying(0);
+        bus.triggerPad(1);
+        bus.consumeManualTrigger(1);
+        for (int i = 0; i < 32; ++i) { float L = 0.0f, R = 0.0f; bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false); }
+        const bool p0After = bus.isPadPlaying(0);
+        const bool p1After = bus.isPadPlaying(1);
+        std::printf("  Sampler Choke Group A: p0Before=%d p0After=%d p1After=%d\n", (int)p0Before, (int)p0After, (int)p1After);
+        ok &= report(p0Before && !p0After && p1After, "Sampler Choke Group silences other pads in same group");
+
+        // End trim: pad finishes far earlier when sliceEnd = 0.20
+        ChaosSampleBus busTrim;
+        busTrim.prepare(kSr);
+        busTrim.pads[0].bankIdx.store(6); // TRAIN_HRN (0.55 s = ~24255 smp)
+        busTrim.pads[0].sliceEnd.store(0.20f);
+        busTrim.triggerPad(0);
+        busTrim.consumeManualTrigger(0);
+        int aliveSamples = 0;
+        for (int i = 0; i < 20000; ++i)
+        {
+            float L = 0.0f, R = 0.0f;
+            busTrim.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false);
+            if (busTrim.isPadPlaying(0)) aliveSamples = i;
+        }
+        std::printf("  Sampler End Trim (0.20 of 0.55s): finished at %d smp (expected ~4850)\n", aliveSamples);
+        ok &= report(aliveSamples > 2500 && aliveSamples < 6500, "Sampler Pad sliceEnd trims playback duration accurately");
+    }
+
+    // 3. Sampler Aux Multi-Out Bus 9 (SamplerA) latency alignment + Sampler Solo isolation
+    {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        p.enableAllBuses();
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            p.sequencer.setPattern(c, 0);
+            p.sequencer.solo[static_cast<size_t>(c)].store(false);
+        }
+        p.sequencer.setPattern(0, 0x0001); // Kick active
+        p.samplerSolo[0].store(true);      // Solo Sampler A -> must silence Kick!
+        p.prepareToPlay(kSr, 512);
+        p.chaosBus.pads[0].bankIdx.store(1);
+        p.chaosBus.triggerPad(0);
+        p.currentBpm.store(130.0f);
+        p.internalPlay.store(true);
+        const int totCh = p.getTotalNumOutputChannels(); // 2 (main) + 10*2 (aux 1..10) = 22
+        juce::AudioBuffer<float> buf(totCh, 512);
+        juce::MidiBuffer midi;
+        buf.clear();
+        p.processBlock(buf, midi);
+        auto findOnset = [&](int ch) {
+            for (int i = 0; i < 512; ++i)
+                if (std::abs(buf.getSample(ch, i)) > 0.005f) return i;
+            return -1;
+        };
+        const int mainOn = findOnset(0);
+        const int kickAuxOn = (totCh >= 4) ? findOnset(2) : -1;
+        const int smpAAuxOn = (totCh >= 20) ? findOnset(18) : -1; // bus 9 = ch 18,19
+        std::printf("  SamplerA Aux9 & Solo: totCh=%d mainOn=%d kickAuxOn=%d smpAAuxOn=%d\n",
+                    totCh, mainOn, kickAuxOn, smpAAuxOn);
+        ok &= report(totCh >= 22 && mainOn > 50 && smpAAuxOn > 50 && std::abs(mainOn - smpAAuxOn) <= 12 && kickAuxOn < 0,
+                     "SamplerA Aux Bus 9 aligns with Main Out and Sampler Solo silences drums");
+    }
+
+    // 4. Chaosillator APVTS automation + independent TargetSamplerA vs TargetSamplerB + XML round-trip
+    {
+        auto oA = std::make_unique<OldSchoolBoxProcessor>();
+        auto& pA = *oA;
+        pA.chaosBus.pads[0].sliceEnd.store(0.42f);
+        pA.chaosBus.pads[0].chokeGroup.store(2);
+        pA.chaosBus.loopMode.store(1);
+        pA.samplerMute[1].store(true);
+        juce::MemoryBlock state;
+        pA.getStateInformation(state);
+
+        auto oB = std::make_unique<OldSchoolBoxProcessor>();
+        auto& pB = *oB;
+        pB.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        const bool xmlOk = std::abs(pB.chaosBus.pads[0].sliceEnd.load() - 0.42f) < 0.01f
+                        && pB.chaosBus.pads[0].chokeGroup.load() == 2
+                        && pB.chaosBus.loopMode.load() == 1
+                        && pB.samplerMute[1].load() == true;
+
+        // Verify APVTS XY_TARGET = TargetSamplerA routes Sampler A only (not Sampler B)
+        setParam(pB, ParamId::XY_TARGET, static_cast<float>(Chaosillator::TargetSamplerA));
+        setParam(pB, ParamId::XY_HOLD, 1.0f);
+        pB.prepareToPlay(kSr, 128);
+        juce::AudioBuffer<float> bf(2, 128);
+        juce::MidiBuffer md;
+        bf.clear();
+        pB.processBlock(bf, md);
+        const bool xyOk = pB.chaosillator.matchesSamplerA() && !pB.chaosillator.matchesSamplerB()
+                       && pB.chaosillator.hold.load();
+        std::printf("  Phase 3 XML round-trip=%d, Chaosillator APVTS TargetSamplerA split=%d\n", (int)xmlOk, (int)xyOk);
+        ok &= report(xmlOk && xyOk, "Phase 3 Sampler state XML persists trim/choke/mute and Chaosillator APVTS splits SMPL A/B");
+    }
+
+    return ok;
+}
 } // namespace
 
 int main()
@@ -962,6 +1120,7 @@ int main()
     ok &= checkMasterChainP0();
     ok &= checkExportAndAuxParity();
     ok &= checkPhase2MasterAndPumping();
+    ok &= checkPhase3SamplersAndChaosillator();
     std::printf("\n%s: p0_quality_probe\n", ok ? "PASS" : "FAIL");
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

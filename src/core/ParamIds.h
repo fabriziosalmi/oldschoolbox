@@ -124,6 +124,8 @@ namespace ParamId
     constexpr const char* CHAOS_GRIT    = "chaos_grit";
     constexpr const char* CHAOS_PITCH   = "chaos_pitch";
     constexpr const char* CHAOS_VOL     = "chaos_vol";
+    constexpr const char* CHAOS_CLEAN   = "chaos_clean";  // true=bypass 400 Hz HPF + megaphone BP (full-range hi-fi)
+    constexpr const char* CHAOS_DUCK    = "chaos_duck";   // true=kick sidechain ducking active on Sampler A
 
     constexpr const char* CHAOS_B_ENABLE  = "chaos_b_enable";
     constexpr const char* CHAOS_B_BANK    = "chaos_b_bank";
@@ -132,6 +134,16 @@ namespace ParamId
     constexpr const char* CHAOS_B_GRIT    = "chaos_b_grit";
     constexpr const char* CHAOS_B_PITCH   = "chaos_b_pitch";
     constexpr const char* CHAOS_B_VOL     = "chaos_b_vol";
+    constexpr const char* CHAOS_B_CLEAN   = "chaos_b_clean";
+    constexpr const char* CHAOS_B_DUCK    = "chaos_b_duck";
+
+    // Chaosillator XY Pad (DAW-automatable & MIDI-learnable)
+    constexpr const char* XY_X            = "xy_x";
+    constexpr const char* XY_Y            = "xy_y";
+    constexpr const char* XY_MIX          = "xy_mix";
+    constexpr const char* XY_MODE         = "xy_mode";
+    constexpr const char* XY_TARGET       = "xy_target";
+    constexpr const char* XY_HOLD         = "xy_hold";
 
     // Live FX & Master Sound System controls
     constexpr const char* DUB_THROW     = "dub_throw";    // momentary delay feedback throw

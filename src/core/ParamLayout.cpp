@@ -172,6 +172,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     addF(ParamId::CHAOS_GRIT,    "Chaos Grit",    0.f, 1.f, 0.01f, 0.45f);
     addF(ParamId::CHAOS_PITCH,   "Chaos Pitch",   0.f, 1.f, 0.01f, 0.40f);
     addF(ParamId::CHAOS_VOL,     "Chaos Volume",  0.f, 1.f, 0.01f, 0.65f);
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::CHAOS_CLEAN, 1 }, "Sampler A Clean", false));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::CHAOS_DUCK, 1 }, "Sampler A Duck", true));
 
     layout.add(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamId::CHAOS_B_ENABLE, 1 }, "Sampler B Bus", false));
@@ -182,6 +186,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     addF(ParamId::CHAOS_B_GRIT,    "Sampler B Grit",    0.f, 1.f, 0.01f, 0.35f);
     addF(ParamId::CHAOS_B_PITCH,   "Sampler B Pitch",   0.f, 1.f, 0.01f, 0.45f);
     addF(ParamId::CHAOS_B_VOL,     "Sampler B Volume",  0.f, 1.f, 0.01f, 0.65f);
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::CHAOS_B_CLEAN, 1 }, "Sampler B Clean", false));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::CHAOS_B_DUCK, 1 }, "Sampler B Duck", true));
+
+    // Chaosillator XY Pad (automatable & MIDI-learnable)
+    addF(ParamId::XY_X,   "XY Pad X",   0.f, 1.f, 0.005f, 0.50f);
+    addF(ParamId::XY_Y,   "XY Pad Y",   0.f, 1.f, 0.005f, 0.50f);
+    addF(ParamId::XY_MIX, "XY Pad Mix", 0.f, 1.f, 0.01f,  1.00f);
+    layout.add(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{ ParamId::XY_MODE, 1 }, "XY Mode", 0, 3, 0));
+    layout.add(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{ ParamId::XY_TARGET, 1 }, "XY Target", 0, 12, 0));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::XY_HOLD, 1 }, "XY Hold", false));
 
     // Live Dub-Throw + Spiral FX Drive + Master Mono-Maker < 120 Hz + Bipolar DJ Isolator ("WASH")
     layout.add(std::make_unique<juce::AudioParameterBool>(

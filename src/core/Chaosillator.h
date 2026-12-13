@@ -23,12 +23,14 @@ class Chaosillator
 public:
     enum Target : int
     {
-        TargetMaster = 0,
-        TargetDrums  = 1,
-        TargetBass   = 2,
-        TargetChaos  = 3,
-        TargetKick   = 4, // 4..11 = OsbBus::KICK .. OsbBus::BASS2
-        TargetCount  = 12
+        TargetMaster   = 0,
+        TargetDrums    = 1,
+        TargetBass     = 2,
+        TargetSamplerA = 3,
+        TargetSamplerB = 4,
+        TargetKick     = 5, // 5..12 = OsbBus::KICK .. OsbBus::BASS2
+        TargetCount    = 13,
+        TargetChaos    = TargetSamplerA // legacy alias
     };
 
     enum Mode : int
@@ -43,7 +45,7 @@ public:
     static const char* targetName(int t)
     {
         static const char* kNames[TargetCount] = {
-            "MASTER", "DRUMS", "303 GRP", "CHAOS",
+            "MASTER", "DRUMS", "303 GRP", "SMPL A", "SMPL B",
             "KICK", "SNARE", "HATS", "TOM", "PERC1", "PERC2", "BASS", "ACID"
         };
         return kNames[std::clamp(t, 0, TargetCount - 1)];
@@ -72,6 +74,7 @@ public:
     std::atomic<bool>  hold    { false }; // keeps effect engaged after mouse release
     std::atomic<float> padX    { 0.5f };  // 0..1
     std::atomic<float> padY    { 0.5f };  // 0..1
+    std::atomic<float> wetScale { 1.0f }; // 0..1 overall FX wet blend (XY_MIX)
     std::atomic<int>   mode    { ModeFilter };
     std::atomic<int>   target  { TargetMaster };
 
@@ -89,9 +92,19 @@ public:
         return false;
     }
 
+    bool matchesSamplerA() const
+    {
+        return target.load(std::memory_order_relaxed) == TargetSamplerA;
+    }
+
+    bool matchesSamplerB() const
+    {
+        return target.load(std::memory_order_relaxed) == TargetSamplerB;
+    }
+
     bool matchesChaos() const
     {
-        return target.load(std::memory_order_relaxed) == TargetChaos;
+        return matchesSamplerA() || matchesSamplerB();
     }
 
     void prepare(double sr)
@@ -394,9 +407,12 @@ public:
             fxL = std::isfinite(fxL) ? (2.5f * fastTanh(fxL * 0.4f)) : 0.0f;
             fxR = std::isfinite(fxR) ? (2.5f * fastTanh(fxR * 0.4f)) : 0.0f;
 
-            const float effWet = wetMix * modeFade;
+            const float mixAmt = std::clamp(wetScale.load(std::memory_order_relaxed), 0.0f, 1.0f);
+            const float effWet = wetMix * modeFade * targetFade * mixAmt;
             L[i] = dryL + effWet * (fxL - dryL);
             R[i] = dryR + effWet * (fxR - dryR);
+            if (targetFade < 1.0f)
+                targetFade = std::min(1.0f, targetFade + modeFadeStep);
         }
 
         if (activeMode == ModeDub)
@@ -412,6 +428,13 @@ public:
             dubTailPeak = 0.0f;
             dubTailHoldSamples = 0;
         }
+    }
+
+    // Click-free 5 ms target-switch dip when routing changes live
+    void notifyTargetChanged() noexcept
+    {
+        resetFilterAndFxStates();
+        targetFade = 0.0f;
     }
 
 private:
@@ -451,6 +474,7 @@ private:
 
     float  wetMix = 0.0f;
     float  modeFade = 1.0f;
+    float  targetFade = 1.0f;
     float  sendEnv = 0.0f;
     float  dubTailPeak = 0.0f;
     int    dubTailHoldSamples = 0;

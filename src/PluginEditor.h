@@ -86,9 +86,17 @@ private:
     std::unique_ptr<juce::Slider> masterVolFader;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterVolAttachment;
 
-    // Chaos Sample Bus A & B controls (symmetric bottom-left & bottom-right 416px bays)
+    // Chaos Sample Bus A & B controls (symmetric bottom-left & bottom-right 424px bays)
     juce::TextButton chaosEnableButton, chaosBEnableButton;
     juce::TextButton chaosOpenButton, chaosBOpenButton;
+    juce::TextButton samplerMuteBtn[2];
+    juce::TextButton samplerSoloBtn[2];
+    juce::TextButton samplerStopBtn[2];
+    juce::TextButton samplerWavBtn[2];
+    juce::TextButton samplerDuckBtn[2];
+    juce::TextButton samplerCleanBtn[2];
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> samplerDuckAtt[2];
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> samplerCleanAtt[2];
     juce::TextButton chaosTrigButton;
     juce::TextButton chaosLoopButton;
     juce::TextButton chaosRevButton;
@@ -178,8 +186,6 @@ private:
     bool   bootDone    = false;
     SpaceColours::NegativeInvertEffect negativeFx;
     bool   negativeEffectAttached = false;
-    std::array<double, 4> tapTimesMs {};
-    int    tapCount    = 0;
     uint32_t lastMidiInCount = 0;
     int      midiInFlashTicks = 0;
     int      lastDisplayedQntMode = -1;

@@ -240,6 +240,24 @@ public:
     std::atomic<bool> panicRequest { false };
     void requestPanic() { panicRequest.store(true, std::memory_order_release); }
 
+    static constexpr int TOTAL_AUX_BUSES = OsbBus::COUNT + 2; // 8 voices + Sampler A (bus 9) + Sampler B (bus 10)
+
+    // Per-deck Sampler A / B Mute & Solo (anti-click 5 ms ramp in audio thread)
+    std::array<std::atomic<bool>, 2> samplerMute { { false, false } };
+    std::array<std::atomic<bool>, 2> samplerSolo { { false, false } };
+    bool anySamplerSolo() const noexcept
+    {
+        return samplerSolo[0].load(std::memory_order_relaxed)
+            || samplerSolo[1].load(std::memory_order_relaxed);
+    }
+    bool isSamplerAudible(int deck) const noexcept
+    {
+        if (deck < 0 || deck > 1) return false;
+        const bool s = samplerSolo[static_cast<size_t>(deck)].load(std::memory_order_relaxed);
+        if (anySamplerSolo()) return s;
+        return !samplerMute[static_cast<size_t>(deck)].load(std::memory_order_relaxed);
+    }
+
 private:
     static std::size_t idx(int i) { return static_cast<std::size_t>(i); }
 
@@ -305,9 +323,14 @@ private:
     // Click-free on/off: linear ~5 ms gain ramps for channel mute/solo and the
     // TIGHT / MONO<120 master switches (filters always run so their state is warm).
     std::array<float, OsbBus::COUNT> smAudible {};
+    std::array<float, 2> smSamplerAudible { 1.0f, 1.0f };
     float smTight = 0.0f, smMonoSub = 0.0f;
     float smMasterFxBypass = 0.0f, smMonoCheck = 0.0f, smDim = 0.0f;
     float toggleRampStep = 1.0f / 220.0f;
+    // Last-seen APVTS values for bidirectional DAW-automation <-> XY pad sync (0 RT allocs)
+    float lastApvtsXyX = 0.5f, lastApvtsXyY = 0.5f, lastApvtsXyMix = 1.0f;
+    int   lastApvtsXyMode = 0, lastApvtsXyTarget = 0, lastActiveXyTarget = 0;
+    bool  lastApvtsXyHold = false;
     float delaySmoothCoeff = 0.0004f, delayThrowAlpha = 0.0045f;
 
     // Master Bipolar DJ Isolator ("WASH") — 2-pole SVF per channel (LP < 0, bypass 0, HP > 0)
@@ -346,7 +369,7 @@ private:
             R = outR;
         }
     };
-    std::array<AuxDelayLine, OsbBus::COUNT> auxLatency {};
+    std::array<AuxDelayLine, TOTAL_AUX_BUSES> auxLatency {};
 
     // Master stereo delay line, allocated in prepareToPlay for 2 seconds at
     // the host sample rate (4-point Hermite cubic interpolation + authentic Dub Throw send gate).

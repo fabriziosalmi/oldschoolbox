@@ -52,7 +52,7 @@ ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
             ? (cur <= 1 ? 64 : cur - 1)
             : (cur >= 64 ? 1 : cur + 1);
         undoRef.push(sequencer);
-        sequencer.setPatternLength(selectedChannel, next);
+        sequencer.expandPatternLength(selectedChannel, next);
         refreshHeaderControls();
         if (onPatternChanged) onPatternChanged();
         repaint();
@@ -75,7 +75,7 @@ ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
     clrBtn.setTooltip("Clear pattern for selected channel");
     clrBtn.onClick = [this] {
         undoRef.push(sequencer);
-        sequencer.setPattern(selectedChannel, 0);
+        sequencer.clearChannel(selectedChannel);
         if (onPatternChanged) onPatternChanged();
         repaint();
     };
@@ -1075,7 +1075,7 @@ void ProHudOverlay::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseW
     if (lenBtn.getBounds().contains(e.getPosition()))
     {
         const int cur = sequencer.getPatternLength(selectedChannel);
-        sequencer.setPatternLength(selectedChannel, std::clamp(cur + delta, 1, 64));
+        sequencer.expandPatternLength(selectedChannel, std::clamp(cur + delta, 1, 64));
         refreshHeaderControls();
         if (onPatternChanged) onPatternChanged();
         repaint();

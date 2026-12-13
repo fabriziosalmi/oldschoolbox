@@ -47,6 +47,10 @@ public:
         std::atomic<float> pitchSemis   { 0.0f };  // -12..+12 semitones
         std::atomic<float> pan          { 0.5f };  // 0=L, 0.5=C, 1=R
         std::atomic<float> sliceStart   { 0.0f };  // 0..0.95
+        std::atomic<float> sliceEnd     { 1.0f };  // 0.05..1.0
+        std::atomic<float> attackMs     { 1.5f };  // 1.5..250 ms AD attack
+        std::atomic<float> decayNorm    { 1.0f };  // 1.0 = full sample, <1 = AD decay
+        std::atomic<int>   chokeGroup   { 0 };     // 0=OFF, 1=GRP A, 2=GRP B
         std::atomic<uint16_t> seqPattern { 0u };   // 16-step per-pad sequencer bitmask
         std::atomic<bool>  triggerReq   { false }; // UI -> Audio immediate fire
         std::atomic<bool>  stopReq      { false }; // UI -> Audio immediate stop (declicked)
@@ -72,6 +76,9 @@ public:
         double cachedPlayRate   = 1.0;
         float  peakLocal        = 0.0f;
         float  attackEnv        = 1.0f;
+        float  decayEnv         = 1.0f;
+        float  padAttackInc     = 0.015f;
+        float  padDecayCoef     = 1.0f;
         float  declickTailL     = 0.0f;
         float  declickTailR     = 0.0f;
         float  lastRawL         = 0.0f;
@@ -117,6 +124,8 @@ public:
         // One-shot end fade: 15 ms raised cosine at any rate (was 64 samples: 1.45 ms at 44.1 kHz,
         // 0.33 ms at 192 kHz), so a sample that ends above silence releases instead of clicking.
         endFadeSamples = std::max(64.0, 0.015 * sampleRate);
+        cleanRampStep  = static_cast<float>(1.0 / std::max(1.0, 0.005 * sampleRate));
+        smClean        = 0.0f;
         hpAlpha  = static_cast<float>(std::exp(-Dsp::TWO_PI * 400.0 / sampleRate));
         outLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 13500.0 / sampleRate));
         dcAlpha  = static_cast<float>(std::exp(-Dsp::TWO_PI * 20.0  / sampleRate));
@@ -760,9 +769,9 @@ public:
         }
     }
 
-    // Audio thread: render one stereo sample (pre-ducking; caller passes kick duck gain + live deck pitch)
+    // Audio thread: render one stereo sample (pre-ducking; caller passes kick duck gain + live deck pitch + clean full-range bypass)
     void process(float& outL, float& outR, float grit, float vol, float kickDuckGain,
-                 float deckPitchNorm = 0.35f, bool autoChaosOn = false)
+                 float deckPitchNorm = 0.35f, bool autoChaosOn = false, bool cleanBypass = false)
     {
         outL = outR = 0.0f;
         // When AUTO is OFF, the PTCH knob acts as real-time deck pitch transpose (0.35 default = 0 st)
@@ -804,7 +813,7 @@ public:
                     sR *= mainAttackEnv;
                 }
                 const double srComp = activeBufSr / sampleRate;
-                const double effMainRate = playRate * srComp;
+                const double effMainRate = playRate * deckPitchMul * srComp;
                 if (loopMode.load(std::memory_order_relaxed) == 0)
                 {
                     const double distToEnd = reversePlay ? playPos : (static_cast<double>(len - 1) - playPos);
@@ -852,16 +861,19 @@ public:
             if (pad.active && pad.activeBuf != nullptr && !pad.activeBuf->empty())
             {
                 const int len = static_cast<int>(pad.activeBuf->size());
-                const int idx0 = static_cast<int>(pad.playPos);
-                if (idx0 < 0 || idx0 >= len)
+                const double sStartF = static_cast<double>(std::clamp(pad.sliceStart.load(std::memory_order_relaxed), 0.0f, 0.94f));
+                const double sEndF   = std::max(sStartF + 0.02, static_cast<double>(std::clamp(pad.sliceEnd.load(std::memory_order_relaxed), 0.05f, 1.0f)));
+                const double minPos  = sStartF * static_cast<double>(len - 1);
+                const double maxPos  = sEndF   * static_cast<double>(len - 1);
+                if (pad.playPos < minPos || pad.playPos > maxPos)
                 {
                     if (pad.loopEnabled.load(std::memory_order_relaxed))
                     {
-                        const double sStart = static_cast<double>(pad.sliceStart.load(std::memory_order_relaxed)) * static_cast<double>(len - 1);
-                        pad.playPos = pad.revPlay ? static_cast<double>(len - 1) : sStart;
+                        pad.playPos = pad.revPlay ? maxPos : minPos;
                         pad.declickTailL = pad.lastRawL;
                         pad.declickTailR = pad.lastRawR;
                         pad.attackEnv = 0.0f;
+                        pad.decayEnv  = 1.0f;
                     }
                     else
                     {
@@ -877,9 +889,21 @@ public:
                         ? readHermiteSample(*pad.activeBufR, pad.playPos) : psL;
                     if (pad.attackEnv < 1.0f)
                     {
-                        pad.attackEnv = std::min(1.0f, pad.attackEnv + attackInc);
+                        pad.attackEnv = std::min(1.0f, pad.attackEnv + pad.padAttackInc);
                         psL *= pad.attackEnv;
                         psR *= pad.attackEnv;
+                    }
+                    if (pad.padDecayCoef < 0.999999f)
+                    {
+                        psL *= pad.decayEnv;
+                        psR *= pad.decayEnv;
+                        pad.decayEnv *= pad.padDecayCoef;
+                        if (pad.decayEnv < 1.0e-4f && !pad.loopEnabled.load(std::memory_order_relaxed))
+                        {
+                            pad.active = false;
+                            pad.playing.store(false, std::memory_order_relaxed);
+                            pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+                        }
                     }
                     const float pSemis = pad.pitchSemis.load(std::memory_order_relaxed);
                     if (std::abs(pSemis - pad.cachedPitchSemis) > 1.0e-4f)
@@ -890,7 +914,7 @@ public:
                     const double effRate = pad.cachedPlayRate * deckPitchMul * (pad.activeBufSr / sampleRate);
                     if (!pad.loopEnabled.load(std::memory_order_relaxed))
                     {
-                        const double distToEnd = pad.revPlay ? pad.playPos : (static_cast<double>(len - 1) - pad.playPos);
+                        const double distToEnd = pad.revPlay ? (pad.playPos - minPos) : (maxPos - pad.playPos);
                         const double fadeLen = std::max(16.0, endFadeSamples * effRate);
                         if (distToEnd < fadeLen)
                         {
@@ -971,7 +995,12 @@ public:
         const float drv = 1.0f + grit * 4.5f;
         const float drvComp = 1.0f / (1.0f + grit * 0.55f);
 
+        const float cleanTarget = cleanBypass ? 1.0f : 0.0f;
+        smClean = (cleanTarget > smClean) ? std::min(cleanTarget, smClean + cleanRampStep)
+                                          : std::max(cleanTarget, smClean - cleanRampStep);
+
         auto processBusChan = [&](float s, BusFxCh& fx) -> float {
+            const float dryIn = s;
             s = s * (1.0f - gritMix) + fx.srHold * gritMix;
 
             // 2. Mid-Range Auto-Carver: 12 dB/oct (2x 1-pole) HPF @ 400 Hz
@@ -985,10 +1014,14 @@ public:
             fx.bpLp += cachedBpG * fx.bpBp;
             s = mid * (1.0f - grit * 0.55f) + fx.bpBp * (0.45f + grit * 0.65f);
 
-            // 4. Console overdrive with 1st-order ADAA + 13.5 kHz LP + 20 Hz DC blocker
+            // 4. Console overdrive with 1st-order ADAA + 13.5 kHz LP
             s = fastTanhAdaa(static_cast<double>(s) * static_cast<double>(drv), fx.adaaU1, fx.adaaF1) * drvComp;
             fx.outLpState += outLpAlpha * (s - fx.outLpState);
             s = fx.outLpState;
+
+            // Clean / Full-Range bypass crossfade (5 ms click-free; keeps 20 Hz DC blocker active)
+            s = s + smClean * (dryIn - s);
+
             fx.dcOut = (s - fx.dcPrev) + dcAlpha * fx.dcOut;
             fx.dcPrev = s;
             return fx.dcOut;
@@ -1087,14 +1120,43 @@ private:
             pad.declickTailL = pad.lastRawL;
             pad.declickTailR = pad.lastRawR;
         }
+        // Choke Group: silence any other active pad in the same non-zero choke group (click-free)
+        const int cg = pad.chokeGroup.load(std::memory_order_relaxed);
+        if (cg > 0)
+        {
+            for (auto& other : pads)
+            {
+                if (&other != &pad && other.active && other.chokeGroup.load(std::memory_order_relaxed) == cg)
+                {
+                    other.declickTailL = other.lastRawL;
+                    other.declickTailR = other.lastRawR;
+                    other.active = false;
+                    other.playing.store(false, std::memory_order_relaxed);
+                    other.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+                }
+            }
+        }
         pad.activeBuf   = nextBuf;
         pad.activeBufR  = nextBufR;
         pad.activeBufSr = nextSr;
         pad.revPlay     = pad.reverse.load(std::memory_order_relaxed);
         const double len = static_cast<double>(nextBuf->size());
-        const double sOff = static_cast<double>(std::clamp(pad.sliceStart.load(std::memory_order_relaxed), 0.0f, 0.95f)) * (len - 1.0);
-        pad.playPos = pad.revPlay ? std::max(0.0, (len - 1.0) - sOff) : sOff;
+        const double sStartF = static_cast<double>(std::clamp(pad.sliceStart.load(std::memory_order_relaxed), 0.0f, 0.94f));
+        const double sEndF   = std::max(sStartF + 0.02, static_cast<double>(std::clamp(pad.sliceEnd.load(std::memory_order_relaxed), 0.05f, 1.0f)));
+        pad.playPos = pad.revPlay ? (sEndF * (len - 1.0)) : (sStartF * (len - 1.0));
+        const double atkSec = std::clamp(static_cast<double>(pad.attackMs.load(std::memory_order_relaxed)) * 0.001, 0.0015, 0.250);
+        pad.padAttackInc = static_cast<float>(1.0 / std::max(1.0, atkSec * sampleRate));
+        const float decN = std::clamp(pad.decayNorm.load(std::memory_order_relaxed), 0.02f, 1.0f);
+        if (decN >= 0.995f)
+            pad.padDecayCoef = 1.0f;
+        else
+        {
+            // Exponential AD decay: 0.02 -> ~25 ms, 0.99 -> ~1.5 s
+            const double decSec = 0.025 * std::pow(60.0, static_cast<double>(decN));
+            pad.padDecayCoef = static_cast<float>(std::exp(-6.9 / std::max(1.0, decSec * sampleRate)));
+        }
         pad.attackEnv = 0.0f;
+        pad.decayEnv  = 1.0f;
         pad.active  = true;
         pad.playing.store(true, std::memory_order_relaxed);
     }
@@ -1316,6 +1378,7 @@ private:
     float hpAlpha = 0.94f;
     float outLpAlpha = 0.7f;
     float dcAlpha = 0.997f;
+    float cleanRampStep = 1.0f / 220.0f, smClean = 0.0f;
     BusFxCh busFxL {}, busFxR {};
     float srPhase = 0.0f;
     float gritRateRatio = 1.0f;

@@ -343,8 +343,15 @@ struct TransportSync
                 ++firesThisBlock;
 
                 if (ch == 0 && deferredEvents != nullptr)
-                    deferredEvents->push({ sampleOffset, 0, ScheduledEvent::Type::ChaosStep,
+                {
+                    // Decouple Sampler A/B master clock from Kick micro-timing offset (use nominalPpq)
+                    const int chaosOffset = (ppqPerSample > 0.0 && numSamples > 1)
+                        ? std::clamp(static_cast<int>(std::llround((nominalPpq - ppqStart) / ppqPerSample)),
+                                     0, numSamples - 1)
+                        : 0;
+                    deferredEvents->push({ chaosOffset, 0, ScheduledEvent::Type::ChaosStep,
                                            0.0f, static_cast<int>(G & 15), false, false });
+                }
 
                 const bool fillHoldActive = seq.fillHeld.load(std::memory_order_relaxed);
                 const int  rollMode       = seq.fillRollMode.load(std::memory_order_relaxed);
