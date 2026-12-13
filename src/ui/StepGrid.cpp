@@ -82,13 +82,14 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
                    QuickSlotBank& quickSlotsRef,
                    std::array<int, Sequencer::NUM_CHANNELS>& activeQuickSlotRef,
                    MidiLearnManager* midiLearn,
-                   ChannelInsertFx* channelFx)
+                   ChannelInsertFx* channelFx,
+                   SlotOneShotFx* slotFx)
     : sequencer(seq), voiceBank(voices), apvtsRef(apvts), bpmRef(bpm),
       internalPlayRef(internalPlay), hostPlayingRef(hostPlaying),
       visualState(visState), analyzerRef(analyzer), undoRef(undo),
       chaosBusRef(chaosBus), chaosBusBRef(chaosBusB), chaosillatorRef(xy), lfoBankRef(lfoBank), midiLearnRef(midiLearn),
       quickSlots(quickSlotsRef), activeQuickSlot(activeQuickSlotRef),
-      channelFxPtr(channelFx)
+      channelFxPtr(channelFx), slotFxPtr(slotFx)
 {
     noiseTile = SpaceArt::makeNoiseTile(128);
 
@@ -197,6 +198,34 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
         };
         wireChFx(fx1Buttons[idx(ch)], 0);
         wireChFx(fx2Buttons[idx(ch)], 1);
+
+        // Per-slot Assignable & One-Shot FX button [1S] (Left-Click: trigger/toggle | Right-Click: pick FX & mode)
+        oneShotButtons[idx(ch)].setComponentID("compactPill");
+        oneShotButtons[idx(ch)].setButtonText("1S");
+        oneShotButtons[idx(ch)].setTooltip("One-Shot / Assignable FX for " + juce::String(kChannelTitles[ch])
+                                           + " (Click: fire/toggle | Right-Click: assign 8 FX & Step-Lock)");
+        oneShotButtons[idx(ch)].onClick = [this, ch] {
+            if (slotFxPtr == nullptr) return;
+            auto& cfg = slotFxPtr->config[static_cast<size_t>(ch)];
+            if (cfg.type.load(std::memory_order_relaxed) == SlotOneShotFx::Off)
+                cfg.type.store(SlotOneShotFx::DubThrow, std::memory_order_release);
+            if (cfg.mode.load(std::memory_order_relaxed) == SlotOneShotFx::Latch)
+            {
+                const int cur = cfg.type.load(std::memory_order_relaxed);
+                cfg.type.store(cur == SlotOneShotFx::Off ? SlotOneShotFx::DubThrow : SlotOneShotFx::Off, std::memory_order_release);
+            }
+            else
+            {
+                slotFxPtr->requestManualOneShot(ch, 2);
+            }
+            const int t = cfg.type.load(std::memory_order_relaxed);
+            MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  1S FX: " + SlotOneShotFx::typeName(t);
+            MusicalUnits::hud().activeParamId.clear();
+            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+            repaint();
+        };
+        oneShotButtons[idx(ch)].addMouseListener(this, false);
+        addAndMakeVisible(oneShotButtons[idx(ch)]);
 
         // Quick 1-click LFO toggle in taller 30px channel header
         lfoButtons[idx(ch)].setButtonText("LFO");
@@ -866,6 +895,15 @@ void StepGrid::syncFromSequencer()
             if (ch == selectedChannel) updateCoreButtons();
             changed = true;
         }
+        if (slotFxPtr != nullptr)
+        {
+            const bool cfgOn = slotFxPtr->isSlotConfigured(ch) || (sequencer.getFxLockPattern(ch) != 0ULL);
+            if (oneShotButtons[idx(ch)].getToggleState() != cfgOn)
+            {
+                oneShotButtons[idx(ch)].setToggleState(cfgOn, juce::dontSendNotification);
+                changed = true;
+            }
+        }
     }
 
     const bool selVar = sequencer.autoVar[idx(selectedChannel)].load(std::memory_order_acquire);
@@ -962,13 +1000,14 @@ void StepGrid::resized()
         const int hdrY = sr.getY() + 6;
 
         stripClrButtons[idx(ch)].setBounds(sr.getRight() - 24,  hdrY, 18, 18);
-        stripRndButtons[idx(ch)].setBounds(sr.getRight() - 52,  hdrY, 26, 18);
-        lenButtons[idx(ch)].setBounds     (sr.getRight() - 80,  hdrY, 25, 18);
-        humButtons[idx(ch)].setBounds   (sr.getRight() - 99,  hdrY, 17, 18);
-        varButtons[idx(ch)].setBounds   (sr.getRight() - 128, hdrY, 27, 18);
-        lfoButtons[idx(ch)].setBounds   (sr.getRight() - 158, hdrY, 28, 18);
-        fx2Buttons[idx(ch)].setBounds   (sr.getRight() - 179, hdrY, 18, 18);
-        fx1Buttons[idx(ch)].setBounds   (sr.getRight() - 200, hdrY, 18, 18);
+        stripRndButtons[idx(ch)].setBounds(sr.getRight() - 50,  hdrY, 24, 18);
+        lenButtons[idx(ch)].setBounds     (sr.getRight() - 77,  hdrY, 25, 18);
+        humButtons[idx(ch)].setBounds     (sr.getRight() - 96,  hdrY, 17, 18);
+        varButtons[idx(ch)].setBounds     (sr.getRight() - 122, hdrY, 24, 18);
+        lfoButtons[idx(ch)].setBounds     (sr.getRight() - 148, hdrY, 24, 18);
+        fx2Buttons[idx(ch)].setBounds     (sr.getRight() - 168, hdrY, 18, 18);
+        fx1Buttons[idx(ch)].setBounds     (sr.getRight() - 188, hdrY, 18, 18);
+        oneShotButtons[idx(ch)].setBounds (sr.getRight() - 212, hdrY, 22, 18);
 
         // Uniform Meter + Vertical VOL Fader + M/S on left, Knobs + FLIP on right
         const int bodyY = sr.getY() + 34;
@@ -2269,6 +2308,12 @@ void StepGrid::paintSeqScreen(juce::Graphics& g, juce::Rectangle<float> oled)
                 g.fillRoundedRectangle(segR, 1.0f);
             }
         }
+        // Elektron-style One-Shot FX Step-Lock indicator bar above locked steps
+        if (inLen && sequencer.getFxLock(ch, absStep))
+        {
+            g.setColour(SpaceColours::themed(SpaceColours::neonMagenta));
+            g.fillRoundedRectangle(colR.getX() + 1.0f, velY - 6.0f, colR.getWidth() - 2.0f, 3.5f, 1.2f);
+        }
     }
 
     const float midY = velY + velH + 10.0f;
@@ -3183,6 +3228,16 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
     }
 
     // 1b. Tap rest of top CRT status bar to cycle Core Screen (SEQ -> MATRIX -> MIX -> LFO -> CHAOS -> SCOPE)
+    // Right-click on any channel's [1S] button -> Assignable FX & Step-Lock menu
+    for (int ch = 0; ch < NUM_CH; ++ch)
+    {
+        if (e.eventComponent == &oneShotButtons[idx(ch)] && e.mods.isPopupMenu())
+        {
+            showSlotFxMenu(ch);
+            return;
+        }
+    }
+
     // Top CRT cycle reaches all 7 screens (Seq, Matrix, Mix, Lfo, Sampler, ChaosXy, Scope)
     if (statusCrtRect().contains(e.x, e.y))
     {
@@ -3337,6 +3392,17 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
         undoRef.push(sequencer);
         if (ey >= velY && ey <= velY + velH)
         {
+            if (e.mods.isRightButtonDown() || e.mods.isAltDown())
+            {
+                sequencer.toggleFxLock(ch, absStep);
+                const bool locked = sequencer.getFxLock(ch, absStep);
+                MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  STEP "
+                    + juce::String(absStep + 1) + (locked ? "  1S FX LOCK ON" : "  1S FX LOCK OFF");
+                MusicalUnits::hud().activeParamId.clear();
+                MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+                repaint();
+                return;
+            }
             const bool newState = !sequencer.getStep(ch, absStep);
             sequencer.setStep(ch, absStep, newState);
             dragMode = DragMode::Velocity;
@@ -3839,4 +3905,50 @@ void StepGrid::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelD
             }
         }
     }
+}
+
+void StepGrid::showSlotFxMenu(int ch)
+{
+    if (slotFxPtr == nullptr || ch < 0 || ch >= NUM_CH) return;
+    auto& cfg = slotFxPtr->config[static_cast<size_t>(ch)];
+    const int curType = cfg.type.load(std::memory_order_relaxed);
+    const int curMode = cfg.mode.load(std::memory_order_relaxed);
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader(juce::String(kChannelTitles[ch]) + " // ASSIGNABLE 1S FX");
+    for (int t = 0; t < SlotOneShotFx::TypeCount; ++t)
+        menu.addItem(100 + t, SlotOneShotFx::typeName(t), true, curType == t);
+    menu.addSeparator();
+    menu.addSectionHeader("TRIGGER MODE");
+    for (int m = 0; m < SlotOneShotFx::ModeCount; ++m)
+        menu.addItem(200 + m, SlotOneShotFx::modeName(m), true, curMode == m);
+    menu.addSeparator();
+    menu.addSectionHeader("STEP-LOCK QUICK PRESETS");
+    menu.addItem(301, "Lock Beat 4 (Step 13)");
+    menu.addItem(302, "Lock Turnaround (Step 16)");
+    menu.addItem(303, "Lock Offbeats (Steps 3,7,11,15)");
+    menu.addItem(304, "Clear All FX Step-Locks");
+
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&oneShotButtons[idx(ch)]),
+        [this, ch](int r) {
+            if (r <= 0 || slotFxPtr == nullptr) return;
+            auto& c = slotFxPtr->config[static_cast<size_t>(ch)];
+            if (r >= 100 && r < 100 + SlotOneShotFx::TypeCount)
+            {
+                c.type.store(r - 100, std::memory_order_release);
+                MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  1S FX: " + SlotOneShotFx::typeName(r - 100);
+            }
+            else if (r >= 200 && r < 200 + SlotOneShotFx::ModeCount)
+            {
+                c.mode.store(r - 200, std::memory_order_release);
+                MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  1S MODE: " + SlotOneShotFx::modeName(r - 200);
+            }
+            else if (r == 301) sequencer.setFxLockPattern(ch, 1ULL << 12);
+            else if (r == 302) sequencer.setFxLockPattern(ch, 1ULL << 15);
+            else if (r == 303) sequencer.setFxLockPattern(ch, 0x4444ULL);
+            else if (r == 304) sequencer.setFxLockPattern(ch, 0ULL);
+            MusicalUnits::hud().activeParamId.clear();
+            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+            repaint();
+        });
 }

@@ -155,7 +155,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     : processorRef(p),
       stepGrid(p.sequencer, p.voiceBank, p.apvts, p.currentBpm, p.internalPlay, p.hostPlaying,
                p.visualState, p.analyzer, p.sequencerUndo, p.chaosBus, p.chaosBusB, p.chaosillator, p.beatLfo,
-               p.quickSlots, p.activeQuickSlot, &p.midiLearn, &p.channelFx),
+               p.quickSlots, p.activeQuickSlot, &p.midiLearn, &p.channelFx, &p.slotFx),
       proHudOverlay(p.sequencer, p.sequencerUndo, p.chaosBus, p.chaosBusB, p.chaosillator, p.apvts)
 {
     uiCtx.palette = SpaceColours::builtinTheme(p.instanceThemeIdx.load(std::memory_order_acquire));
@@ -326,6 +326,35 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
             processorRef.samplerSolo[static_cast<size_t>(d)].store(samplerSoloBtn[d].getToggleState(), std::memory_order_release);
         };
         addAndMakeVisible(samplerSoloBtn[d]);
+
+        samplerFxBtn[d].setComponentID("compactPill");
+        samplerFxBtn[d].setButtonText("FX");
+        samplerFxBtn[d].setTooltip(dName + " Assignable / One-Shot FX (Click: trigger/toggle | Right-Click: pick 8 FX & Mode)");
+        samplerFxBtn[d].onClick = [this, d] {
+            const int slot = OsbBus::COUNT + d;
+            auto& cfg = processorRef.slotFx.config[static_cast<size_t>(slot)];
+            if (cfg.type.load(std::memory_order_relaxed) == SlotOneShotFx::Off)
+            {
+                cfg.type.store(SlotOneShotFx::DubThrow, std::memory_order_release);
+                cfg.mode.store(SlotOneShotFx::StepLock, std::memory_order_release);
+            }
+            if (cfg.mode.load(std::memory_order_relaxed) == SlotOneShotFx::Latch)
+            {
+                const int cur = cfg.type.load(std::memory_order_relaxed);
+                cfg.type.store(cur == SlotOneShotFx::Off ? SlotOneShotFx::DubThrow : SlotOneShotFx::Off, std::memory_order_release);
+            }
+            else
+            {
+                processorRef.slotFx.requestManualOneShot(slot, 4);
+            }
+            MusicalUnits::hud().text = juce::String(d == 0 ? "SAMPLER A" : "SAMPLER B")
+                + "  FX: " + SlotOneShotFx::typeName(cfg.type.load(std::memory_order_relaxed));
+            MusicalUnits::hud().activeParamId.clear();
+            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+            repaint();
+        };
+        samplerFxBtn[d].addMouseListener(this, false);
+        addAndMakeVisible(samplerFxBtn[d]);
 
         samplerStopBtn[d].setComponentID("isoKill");
         samplerStopBtn[d].setButtonText("STP");
@@ -1513,6 +1542,7 @@ void OldSchoolBoxView::timerCallback()
     {
         samplerMuteBtn[d].setToggleState(processorRef.samplerMute[static_cast<size_t>(d)].load(std::memory_order_relaxed), juce::dontSendNotification);
         samplerSoloBtn[d].setToggleState(processorRef.samplerSolo[static_cast<size_t>(d)].load(std::memory_order_relaxed), juce::dontSendNotification);
+        samplerFxBtn[d].setToggleState(processorRef.slotFx.isSlotConfigured(OsbBus::COUNT + d), juce::dontSendNotification);
     }
     masterMeterL = (rawL > masterMeterL) ? (masterMeterL + 0.65f * (rawL - masterMeterL)) : (masterMeterL * 0.88f);
     masterMeterR = (rawR > masterMeterR) ? (masterMeterR + 0.65f * (rawR - masterMeterR)) : (masterMeterR * 0.88f);
@@ -1672,6 +1702,14 @@ void OldSchoolBoxView::timerCallback()
 
 void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
 {
+    for (int d = 0; d < 2; ++d)
+    {
+        if (e.eventComponent == &samplerFxBtn[d] && e.mods.isPopupMenu())
+        {
+            showSamplerFxMenu(d);
+            return;
+        }
+    }
     if (e.eventComponent == &dragWavButton && e.mods.isPopupMenu())
     {
         juce::PopupMenu menu;
@@ -2657,8 +2695,9 @@ void OldSchoolBoxView::resized()
         samplerWavBtn[deckIdx].setBounds  (right - 220, modY + 6, 30, 18);
         // Body: exact same [Meter + VOL Fader + M/S] + [4x 52px Knobs] formula as Ch 1-8!
         if (fader) fader->setBounds(bx + 24, modY + 34, 26, modH - 52);
-        samplerMuteBtn[deckIdx].setBounds(bx + 57, modY + 48, 20, 20);
-        samplerSoloBtn[deckIdx].setBounds(bx + 57, modY + 76, 20, 20);
+        samplerMuteBtn[deckIdx].setBounds(bx + 57, modY + 42, 20, 20);
+        samplerSoloBtn[deckIdx].setBounds(bx + 57, modY + 68, 20, 20);
+        samplerFxBtn[deckIdx].setBounds  (bx + 55, modY + 96, 24, 18);
         const int knobAreaX = bx + 86;
         const float pitch = static_cast<float>(bw - 92) / 4.0f;
         for (size_t i = 0; i < knobs.size(); ++i)
@@ -2831,4 +2870,42 @@ void OldSchoolBoxEditor::resized()
 bool OldSchoolBoxEditor::keyPressed(const juce::KeyPress& key)
 {
     return view.keyPressed(key);
+}
+
+void OldSchoolBoxView::showSamplerFxMenu(int deckIdx)
+{
+    if (deckIdx < 0 || deckIdx > 1) return;
+    const int slot = OsbBus::COUNT + deckIdx;
+    auto& cfg = processorRef.slotFx.config[static_cast<size_t>(slot)];
+    const int curType = cfg.type.load(std::memory_order_relaxed);
+    const int curMode = cfg.mode.load(std::memory_order_relaxed);
+    const juce::String dName = (deckIdx == 0) ? "SAMPLER A" : "SAMPLER B";
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader(dName + " // ASSIGNABLE FX");
+    for (int t = 0; t < SlotOneShotFx::TypeCount; ++t)
+        menu.addItem(100 + t, SlotOneShotFx::typeName(t), true, curType == t);
+    menu.addSeparator();
+    menu.addSectionHeader("TRIGGER MODE");
+    for (int m = 0; m < SlotOneShotFx::ModeCount; ++m)
+        menu.addItem(200 + m, SlotOneShotFx::modeName(m), true, curMode == m);
+
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&samplerFxBtn[deckIdx]),
+        [this, slot, dName](int r) {
+            if (r <= 0) return;
+            auto& c = processorRef.slotFx.config[static_cast<size_t>(slot)];
+            if (r >= 100 && r < 100 + SlotOneShotFx::TypeCount)
+            {
+                c.type.store(r - 100, std::memory_order_release);
+                MusicalUnits::hud().text = dName + "  FX: " + SlotOneShotFx::typeName(r - 100);
+            }
+            else if (r >= 200 && r < 200 + SlotOneShotFx::ModeCount)
+            {
+                c.mode.store(r - 200, std::memory_order_release);
+                MusicalUnits::hud().text = dName + "  MODE: " + SlotOneShotFx::modeName(r - 200);
+            }
+            MusicalUnits::hud().activeParamId.clear();
+            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+            repaint();
+        });
 }

@@ -91,6 +91,8 @@ private:
     juce::TextButton chaosOpenButton, chaosBOpenButton;
     juce::TextButton samplerMuteBtn[2];
     juce::TextButton samplerSoloBtn[2];
+    juce::TextButton samplerFxBtn[2];
+    void showSamplerFxMenu(int deckIdx);
     juce::TextButton samplerStopBtn[2];
     juce::TextButton samplerWavBtn[2];
     juce::TextButton samplerDuckBtn[2];

@@ -21,6 +21,7 @@
 #include "core/BandIsolator.h"
 #include "core/Chaosillator.h"
 #include "core/ChannelInsertFx.h"
+#include "core/SlotOneShotFx.h"
 #include "core/MidiLearn.h"
 #include "core/ChannelPatternPresets.h"
 #include "Sequencer.h"
@@ -78,6 +79,8 @@ public:
 
     // Per-channel 8x2 toggleable insert FX (header icon buttons before LFO)
     ChannelInsertFx  channelFx;
+    // 10-channel Assignable & One-Shot Per-Slot FX (Ch 0..7 + Sampler A/B, Step-Lock / Momentary / Latch)
+    SlotOneShotFx    slotFx;
 
     // Live Standalone DJ BPM pitch-bend nudge (-6.0% .. +6.0%, momentary spring-back to 0)
     std::atomic<float> bpmNudgePercent { 0.0f };

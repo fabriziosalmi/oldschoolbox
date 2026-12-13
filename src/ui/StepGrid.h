@@ -13,6 +13,7 @@
 #include "SpaceLookAndFeel.h"
 #include "../core/BeatLfo.h"
 #include "../core/ChannelInsertFx.h"
+#include "../core/SlotOneShotFx.h"
 #include "../core/ChannelPatternPresets.h"
 #include "ParamPanel.h"
 #include "DjKnob.h"
@@ -37,7 +38,8 @@ public:
              QuickSlotBank& quickSlotsRef,
              std::array<int, Sequencer::NUM_CHANNELS>& activeQuickSlotRef,
              MidiLearnManager* midiLearn = nullptr,
-             ChannelInsertFx* channelFx = nullptr);
+             ChannelInsertFx* channelFx = nullptr,
+             SlotOneShotFx* slotFx = nullptr);
     ~StepGrid() override;
 
     void triggerMuteToggle(int ch);
@@ -195,8 +197,11 @@ private:
     int      dragStartVal = 0;
     float    dragStartBpm = 155.0f;
     ChannelInsertFx* channelFxPtr = nullptr;
+    SlotOneShotFx*   slotFxPtr    = nullptr;
     std::array<juce::TextButton, NUM_CH> fx1Buttons;
     std::array<juce::TextButton, NUM_CH> fx2Buttons;
+    std::array<juce::TextButton, NUM_CH> oneShotButtons;
+    void showSlotFxMenu(int ch);
 
     // Standalone Tap Tempo + momentary BPM Nudge (±1.5%)
     std::atomic<float>* bpmNudgePtr = nullptr;

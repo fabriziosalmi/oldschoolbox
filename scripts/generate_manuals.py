@@ -189,10 +189,10 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("rev_decay", "src/core/PlateReverb.h", r"decay\s*=\s*" + NUM + r"f \+ lastSize \* " + NUM + r"f", 2),
     ("rev_damp", "src/core/PlateReverb.h", r"dampHz = " + NUM + r"f \* std::pow\(" + NUM + r"f / " + NUM + r"f, lastDamp\)", 3),
     # Sidechain and FX ducking (VoiceBank)
-    ("sc_attack_s", "src/core/VoiceBank.h", r"attackCoeff = 1\.0f - .*?\(" + NUM + r" \* sr\)", 1),
+    ("sc_attack_s", "src/core/VoiceBank.h", r"attackCoeff = 1\.0f - .*?\(" + NUM + r" \* safeSr\)", 1),
     ("sc_cap", "src/core/VoiceBank.h", r"std::clamp\(amount, 0\.0f, " + NUM + r"f\)", 1),
     ("duck_shelf_hz", "src/core/VoiceBank.h", r"kDuckShelfHz = " + NUM + r";", 1),
-    ("fxduck_amt", "src/core/VoiceBank.cpp", r"fxDuck\.trigger\(" + NUM + r"f \* vel\)", 1),
+    ("fxduck_amt", "src/core/ParamLayout.cpp", r"SC_FX_DEPTH.*?0\.01f,\s*" + NUM + r"f\)", 1),
     ("fxduck_rel", "src/core/VoiceBank.cpp", r"fxDuck\.prepare\(sr, " + NUM + r"f\)", 1),
     ("tight_decay", "src/core/VoiceBank.cpp", r"\? " + NUM + r"f : 1\.0f;", 1),
     ("bass1_sub", "src/core/VoiceBank.cpp", r"bass\[0\]\.setSubMix\(" + NUM + r"f\)", 1),
@@ -312,7 +312,7 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("smp_bp", "src/core/ChaosSampleBus.h", r"bpFreq = " + NUM + r"f \+ grit \* " + NUM + r"f", 2),
     ("smp_drv", "src/core/ChaosSampleBus.h", r"const float drv = 1\.0f \+ grit \* " + NUM + r"f", 1),
     ("smp_lp_hz", "src/core/ChaosSampleBus.h", r"outLpAlpha = .*?TWO_PI \* " + NUM, 1),
-    ("smp_duck", "src/core/ChaosSampleBus.h", r"duck = " + NUM + r"f \+ " + NUM + r"f \* kickDuckGain", 2),
+    ("smp_duck", "src/core/ParamLayout.cpp", r"SC_SAMPLER_DEPTH.*?0\.01f,\s*" + NUM + r"f\)", 1),
     ("smp_gain", "src/core/ChaosSampleBus.h", r"gateEnv \* duck \* vol \* " + NUM + r"f", 1),
     ("smp_fade_s", "src/core/ChaosSampleBus.h", r"attackInc = .*?\(" + NUM + r" \* sampleRate", 1),
     ("smp_ptch", "src/core/ChaosSampleBus.h", r"deckPitchNorm, 0\.0f, 1\.0f\) - " + NUM + r"f\) \* " + NUM + r" / 12\.0", 2),
@@ -407,16 +407,16 @@ def run_guards() -> None:
           "const double freq = static_cast<double>(std::clamp(params.tune + extraPitch * pitchSweep, 25.0f, 1300.0f)) * (1.0 + 0.08 * static_cast<double>(bodyEnv));",
           "const double subFreq = std::max(34.0, freq * 0.5);")
     guard("src/core/VoiceBank.h",
-          "targetEnv = std::clamp(amount, 0.0f, 0.98f);",
+          "const float clamped = std::clamp(amount, 0.0f, 0.98f);",
           "return 1.0f - env;")
     guard("src/core/VoiceBank.cpp",
           "if (lowBand) s = duckShelf[sc].process(s, sidechain[sc].tick());",
           "else if (isBass) s *= sidechain[sc].tick();")
     guard("src/core/VoiceBank.h", "std::array<bool, 2> lowBandDuck { true, false };")
     guard("src/core/DuckShelf.h",
-          "alpha = static_cast<float>(std::sin(w0) / 2.0 * std::sqrt(2.0));",
-          "const float A = std::sqrt(gain), sA = std::sqrt(A);",
-          "const float b0 = A * (ap - am * cosW + k) * inv;")
+          "alpha = std::sin(w0) / 2.0 * std::sqrt(2.0);",
+          "const double A = std::sqrt(std::max(1.0e-6, static_cast<double>(gain)));",
+          "const double b0 = A * (ap - am * cosW + k) * inv;")
     guard("src/core/GlueCompressor.h",
           "reductionDb = (kneePos * kneePos / (2.0f * kneeDb)) * ratioFactor;",
           "ratioFactor = 1.0f - 1.0f / ratio;",
@@ -463,8 +463,8 @@ def run_guards() -> None:
     # processing order of the main bus (documented as the signal-flow diagram)
     guard_order(PP, [
         "channelFx.processSample(",
-        "chaosBus.process(cL, cR",
-        "chaosBusB.process(cL, cR",
+        "slotFx.processSample(",
+        "bus.process(cL, cR",
         "chaosillator.processBlock(xyBusL",
         "masterDrive.process(",
         "spiralFx.process(",
@@ -479,6 +479,7 @@ def run_guards() -> None:
         "cachedDjMix = std::min(",
         "const float hpL = runKillHp2(",
         "sL *= smMasterVol;",
+        "masterClipper.process(",
         "masterLimiter.process(sL, sR);",
         "analyzer.process(sL, sR);",
     ])
@@ -589,7 +590,7 @@ def extract_params(id_map: dict[str, str], buses: list[str]) -> list[Param]:
         ("KICK_", "Kick"), ("SNARE_", "Snare"), ("HATS_", "Hats"), ("TOM_", "Tom"),
         ("PERC1_", "Perc 1"), ("PERC2_", "Perc 2"), ("BASS1_", "Bass"), ("BASS2_", "Acid"),
         ("SC_", "Sidechain"), ("SWING", "Global"), ("MIDI_OUT", "Global"),
-        ("AUTO_", "AUTO"), ("CHAOS_B_", "Sampler B"), ("CHAOS_", "Sampler A"),
+        ("AUTO_", "AUTO"), ("CHAOS_B_", "Sampler B"), ("CHAOS_", "Sampler A"), ("XY_", "Chaosillator"),
         ("MASTER_", "Master"), ("DELAY_", "Master"), ("REVERB_", "Master"), ("COMP_", "Master"),
         ("TIGHT", "Master"), ("DUB_THROW", "Master"), ("SPIRAL_", "Master"), ("MONO_SUB", "Master"),
         ("DJ_FILTER", "Master"), ("ISO_KILL_", "Master"),
@@ -863,11 +864,13 @@ class HostText:
             if v < self.drive_off:
                 return "Off"
             return self.db_text(20.0 * math.log10(1.0 + slope * v), 1)
+        if kind == "Db":
+            return self.db_text(v, 1)
         return f"{lround(v * 100.0)}%"
 
 
 UNIT_LABEL = {
-    "Hz": "Hz (note)", "Cutoff": "Hz (log)", "Seconds": "s", "Gain": "dB", "Pan": "L/C/R",
+    "Hz": "Hz (note)", "Cutoff": "Hz (log)", "Seconds": "s", "Gain": "dB", "Db": "dBTP", "Pan": "L/C/R",
     "DjFilter": "LP/HP Hz", "Drive": "dB", "Percent": "%", "int": "index", "bool": "Off/On",
 }
 

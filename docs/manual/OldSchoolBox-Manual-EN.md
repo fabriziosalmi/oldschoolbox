@@ -7,7 +7,7 @@ date: "2026-12-08"
 lang: en
 toc_title: "Table of Contents"
 cover_image: "screenshot.png"
-spec_strip: "8 voices | Dual sampler A/B | 91 automatable parameters | VST3 / AU (Osb0/Fblb) / Standalone | MIT"
+spec_strip: "8 voices | Dual sampler A/B | 119 automatable parameters | VST3 / AU (Osb0/Fblb) / Standalone | MIT"
 ---
 
 # 1. Overview and Signal Flow
@@ -28,7 +28,7 @@ The manual follows the order in which you meet the instrument: signal flow (this
 | Plugin formats | VST3, Audio Unit (`aumu Osb0 Fblb` on macOS), Standalone app |
 | Architectures | macOS universal (`arm64` + `x86_64`), Windows (`x64` and `ARM64`, static MSVC runtime), Linux (`x86_64` and `arm64`) |
 | Output buses | 1 stereo main bus (`Main`) + 8 optional stereo aux buses (Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2) |
-| Parameters | 91 automatable APVTS parameters, smoothed with a 10 ms time constant |
+| Parameters | 119 automatable APVTS parameters, smoothed with a 10 ms time constant |
 | Sequencer | 1 to 64 steps per channel (independent polyrhythms); events are split at their exact sample offset |
 | Anti-click | 5 ms linear ramps on mute, solo, `TIGHT` and `MONO <120`; 10 ms ramps on the isolator kills and the X-Y pad; 12 ms time constant on `KILL SUB` |
 | Latency | the limiter lookahead of 1.5 ms plus the 33-sample delay of its true-peak detector is reported to the host (99 samples at 44.1 kHz, 105 at 48 kHz) |
@@ -191,7 +191,7 @@ The ladder feedback gain $k$ reaches self-oscillation at high resonance. The acc
 Two envelopes follow every kick hit. The bass sidechain ducks `BASS` and `ACID` by the amount set in `sc_bass1` and `sc_bass2`; the effect ducking lowers the wet signal of the delay, the reverb and the samplers. On `BASS` the duck acts on the low end only, where the kick sits: a low shelf at 150 Hz whose gain follows the envelope, so the upper harmonics of the bass keep their level. With `sc_bass1` at 0.5 the shelf takes -5.9 dB at 60 Hz, -4.2 dB at 120 Hz, -1.5 dB at 200 Hz and -0.4 dB at 300 Hz; at rest it passes the bass untouched. `ACID` is ducked over its whole band: its 135 Hz high-pass leaves almost nothing below 120 Hz.
 
 $$
-\begin{aligned} g_{bass} = 1 - e(t)\ (\texttt{BASS}:\ \text{low-shelf gain at}\ 150\ \mathrm{Hz},\ S = 1),\quad e \to \min(A,\,0.98)\ \text{in}\ 1\ \mathrm{ms},\quad \tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to 0.45\,v\ \text{with release}\ 0.12\ \mathrm{s} \end{aligned}
+\begin{aligned} g_{bass} = 1 - e(t)\ (\texttt{BASS}:\ \text{low-shelf gain at}\ 150\ \mathrm{Hz},\ S = 1),\quad e \to \min(A,\,0.98)\ \text{in}\ 0.3\ \mathrm{ms},\quad \tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to 0.45\,v\ \text{with release}\ 0.12\ \mathrm{s} \end{aligned}
 $$
 
 $A$ is `sc_bass1` or `sc_bass2` and $v$ the kick velocity. At full velocity the effect wet signal drops by 5.2 dB at the peak of the duck.
@@ -495,7 +495,7 @@ The pad has four modes. X and Y mean different things in each mode. The pad work
 | `CRUSH` | `CRUSH` | `LPF` |
 | `GATE` | `RATE` | `DRIVE` |
 
-Exclusive targets: `MASTER`, `DRUMS`, `303 GRP`, `CHAOS`, `KICK`, `SNARE`, `HATS`, `TOM`, `PERC1`, `PERC2`, `BASS`, `ACID`.
+Exclusive targets: `MASTER`, `DRUMS`, `303 GRP`, `SMPL A`, `SMPL B`, `KICK`, `SNARE`, `HATS`, `TOM`, `PERC1`, `PERC2`, `BASS`, `ACID`.
 
 $$
 \text{FILT: } f_{LP} = 60\cdot 300^{\,\min(1,\,2x)},\ \ f_{HP} = 35\cdot 300^{\,\mathrm{clamp}(2x - 1)},\ \ \text{damping } k = \max(0.22,\ 1.38 - 1.12\,y)
@@ -650,15 +650,15 @@ Built-in themes (18): `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIA
 
 # 10. Host Automation and Parameter Units
 
-All 91 parameters are exposed to the host as normalised automation lanes. The text the host shows next to a lane comes from `ParamText.h` and depends on the kind of the parameter. The stored (raw) value is the one in the reference tables: Hz for tunes and cutoffs, seconds for decays, and 0 to 1 (or -1 to +1 for `dj_filter`) for gains, pans, drives and amounts.
+All 119 parameters are exposed to the host as normalised automation lanes. The text the host shows next to a lane comes from `ParamText.h` and depends on the kind of the parameter. The stored (raw) value is the one in the reference tables: Hz for tunes and cutoffs, seconds for decays, and 0 to 1 (or -1 to +1 for `dj_filter`) for gains, pans, drives and amounts.
 
 ## 10.1 Display kinds
 
 | Kind | Shows | Example | Parameters |
 |--------|----------------|------------|--------------------|
-| `Hz` | frequency with the nearest note name | 60.0 Hz (B1) | `kick_tune`, `snare_tune`, `tom_tune`, `perc1_tune`, `perc2_tune` |
+| `Hz` | frequency with the nearest note name | 60.0 Hz (B1) | `kick_tune`, `snare_tune`, `tom_tune`, `perc1_tune`, `perc2_tune`, `sc_shelf_hz` |
 | `Cutoff` | frequency, Hz below 1 kHz and kHz above | 450 Hz, 8.00 kHz | `bass1_cutoff`, `bass2_cutoff` |
-| `Seconds` | time, ms below 1 s and s above | 450 ms, 2.00 s | `kick_decay`, `snare_decay`, `hats_decay`, `tom_decay`, `perc1_decay`, `perc2_decay`, `bass1_decay`, `bass2_decay`, `sc_release`, `delay_time` |
+| `Seconds` | time, ms below 1 s and s above | 450 ms, 2.00 s | `kick_decay`, `snare_decay`, `hats_decay`, `tom_decay`, `perc1_decay`, `perc2_decay`, `bass1_decay`, `bass2_decay`, `sc_release`, `sc_hold`, `delay_time` |
 | `Gain` | linear gain as dB, `-inf dB` at or below 0.0001 | -1.9 dB, +1.9 dB | `chaos_vol`, `chaos_b_vol`, `master_vol`, `vol_0..7` |
 | `Pan` | left, centre, right in percent | L 60%, C | `pan_0..7` |
 | `DjFilter` | `BYPASS`, or LP / HP with the cutoff | BYPASS, LP 160 Hz, HP 513 Hz | `dj_filter` |
@@ -790,6 +790,16 @@ Range and default are shown the way the host displays them (section 10.1); the r
 | SC Bass1 Amt | `sc_bass1` | Float | 0% .. 100% | `50%` | % |
 | SC Bass2 Amt | `sc_bass2` | Float | 0% .. 100% | `30%` | % |
 | SC Release | `sc_release` | Float | 10 ms .. 500 ms | `150 ms` | s / ms |
+| SC Hold | `sc_hold` | Float | 0 ms .. 80 ms | `0 ms` | s / ms |
+| SC Curve | `sc_curve` | Int | 0 .. 3 | `0` | index |
+| SC Sync | `sc_sync` | Int | 0 .. 5 | `0` | index |
+| SC Ghost Kick | `sc_ghost` | Bool | Off / On | `On` | Off / On |
+| SC Bass1 Low-Band | `sc_bass1_lowband` | Bool | Off / On | `On` | Off / On |
+| SC Bass2 Low-Band | `sc_bass2_lowband` | Bool | Off / On | `Off` | Off / On |
+| SC Shelf Hz | `sc_shelf_hz` | Float | 80 Hz (D#2) .. 320 Hz (D#4) | `150 Hz (D3)` | Hz (note) |
+| SC FX Depth | `sc_fx_depth` | Float | 0% .. 100% | `45%` | % |
+| SC Sampler Depth | `sc_sampler_depth` | Float | 0% .. 100% | `45%` | % |
+| SC Tom/Perc Depth | `sc_tom_depth` | Float | 0% .. 100% | `0%` | % |
 
 ### Global and timing
 
@@ -819,6 +829,14 @@ Range and default are shown the way the host displays them (section 10.1); the r
 | Kill Mid | `iso_kill_mid` | Bool | Off / On | `Off` | Off / On |
 | Kill High | `iso_kill_high` | Bool | Off / On | `Off` | Off / On |
 | Master Volume | `master_vol` | Float | -inf dB .. +1.9 dB | `0.0 dB` | dB |
+| Master Pre-Clip | `master_clip` | Float | 0% .. 100% | `0%` | % |
+| Master Limiter | `master_lim_on` | Bool | Off / On | `On` | Off / On |
+| Master Ceiling | `master_lim_ceil` | Float | -3.0 dB .. -0.3 dB | `-0.3 dB` | dBTP |
+| Glue NY Mix | `master_comp_mix` | Float | 0% .. 100% | `100%` | % |
+| Drive Post-FX | `master_drive_post` | Bool | Off / On | `Off` | Off / On |
+| Master FX Bypass | `master_fx_bypass` | Bool | Off / On | `Off` | Off / On |
+| Master Mono Check | `master_mono_check` | Bool | Off / On | `Off` | Off / On |
+| Master Dim -18dB | `master_dim` | Bool | Off / On | `Off` | Off / On |
 
 `delay_sync` is an index into the divisions of section 7.3: `0` = free, `1` = `1/4`, `2` = `1/8`, `3` = `1/8d`, `4` = `1/16`, `5` = `1/16d`, `6` = `1/32`.
 
@@ -841,6 +859,8 @@ Range and default are shown the way the host displays them (section 10.1); the r
 | Chaos Grit | `chaos_grit` | Float | 0% .. 100% | `45%` | % |
 | Chaos Pitch | `chaos_pitch` | Float | 0% .. 100% | `40%` | % |
 | Chaos Volume | `chaos_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
+| Sampler A Clean | `chaos_clean` | Bool | Off / On | `Off` | Off / On |
+| Sampler A Duck | `chaos_duck` | Bool | Off / On | `On` | Off / On |
 
 Bank index: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` = `ACID_GLITCH`, `4` = `IND_CLANG`, `5` = `LASER_8B`, `6` = `TRAIN_HRN`, `7` = `METAL_SCRP`, `8` = `CUSTOM_WAV`.
 
@@ -855,8 +875,21 @@ Bank index: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` = `ACID
 | Sampler B Grit | `chaos_b_grit` | Float | 0% .. 100% | `35%` | % |
 | Sampler B Pitch | `chaos_b_pitch` | Float | 0% .. 100% | `45%` | % |
 | Sampler B Volume | `chaos_b_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
+| Sampler B Clean | `chaos_b_clean` | Bool | Off / On | `Off` | Off / On |
+| Sampler B Duck | `chaos_b_duck` | Bool | Off / On | `On` | Off / On |
 
 Bank index: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` = `ACID_GLITCH`, `4` = `IND_CLANG`, `5` = `LASER_8B`, `6` = `TRAIN_HRN`, `7` = `METAL_SCRP`, `8` = `CUSTOM_WAV`.
+
+### Chaosillator XY pad
+
+| Parameter | ID | Type | Range | Default | Unit |
+|------------|------------|--------|--------------------|------------|--------|
+| XY Pad X | `xy_x` | Float | 0% .. 100% | `50%` | % |
+| XY Pad Y | `xy_y` | Float | 0% .. 100% | `50%` | % |
+| XY Pad Mix | `xy_mix` | Float | 0% .. 100% | `100%` | % |
+| XY Mode | `xy_mode` | Int | 0 .. 3 | `0` | index |
+| XY Target | `xy_target` | Int | 0 .. 12 | `0` | index |
+| XY Hold | `xy_hold` | Bool | Off / On | `Off` | Off / On |
 
 ## 11.2 MIDI controller CC presets
 

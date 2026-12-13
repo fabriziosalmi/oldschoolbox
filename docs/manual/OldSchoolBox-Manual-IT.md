@@ -7,7 +7,7 @@ date: "2026-12-08"
 lang: it
 toc_title: "Indice"
 cover_image: "screenshot.png"
-spec_strip: "8 voci | Doppio sampler A/B | 91 parametri automatizzabili | VST3 / AU (Osb0/Fblb) / Standalone | MIT"
+spec_strip: "8 voci | Doppio sampler A/B | 119 parametri automatizzabili | VST3 / AU (Osb0/Fblb) / Standalone | MIT"
 ---
 
 # 1. Panoramica e flusso del segnale
@@ -28,7 +28,7 @@ Il manuale segue l'ordine in cui si incontra lo strumento: flusso del segnale (q
 | Formati plugin | VST3, Audio Unit (`aumu Osb0 Fblb` su macOS), app Standalone |
 | Architetture | macOS universal (`arm64` + `x86_64`), Windows (`x64` e `ARM64`, runtime MSVC statico), Linux (`x86_64` e `arm64`) |
 | Bus di uscita | 1 bus stereo principale (`Main`) + 8 bus aux stereo opzionali (Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2) |
-| Parametri | 91 parametri APVTS automatizzabili, smussati con costante di tempo di 10 ms |
+| Parametri | 119 parametri APVTS automatizzabili, smussati con costante di tempo di 10 ms |
 | Sequencer | da 1 a 64 step per canale (poliritmi indipendenti); gli eventi sono divisi al campione esatto |
 | Anti-click | rampe lineari di 5 ms su mute, solo, `TIGHT` e `MONO <120`; rampe di 10 ms sui kill dell'isolator e sul pad X-Y; costante di tempo di 12 ms su `KILL SUB` |
 | Latenza | il lookahead del limiter di 1.5 ms più il ritardo di 33 campioni del suo rilevatore di true peak è comunicato all'host (99 campioni a 44.1 kHz, 105 a 48 kHz) |
@@ -191,7 +191,7 @@ Il guadagno di feedback $k$ del ladder arriva all'auto-oscillazione con risonanz
 Due inviluppi seguono ogni colpo di kick. Il sidechain dei bassi abbassa `BASS` e `ACID` della quantità impostata in `sc_bass1` e `sc_bass2`; il ducking degli effetti abbassa il segnale wet di delay, riverbero e sampler. Su `BASS` il duck agisce solo sul basso, dove sta il kick: un low shelf a 150 Hz il cui guadagno segue l'inviluppo, così le armoniche alte del basso mantengono il loro livello. Con `sc_bass1` a 0.5 lo shelf toglie -5.9 dB a 60 Hz, -4.2 dB a 120 Hz, -1.5 dB a 200 Hz e -0.4 dB a 300 Hz; a riposo lascia passare il basso intatto. `ACID` è abbassato su tutta la banda: il suo passa-alto a 135 Hz lascia quasi nulla sotto 120 Hz.
 
 $$
-\begin{aligned} g_{bass} = 1 - e(t)\ (\texttt{BASS}:\ \text{low-shelf gain at}\ 150\ \mathrm{Hz},\ S = 1),\quad e \to \min(A,\,0.98)\ \text{in}\ 1\ \mathrm{ms},\quad \tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to 0.45\,v\ \text{with release}\ 0.12\ \mathrm{s} \end{aligned}
+\begin{aligned} g_{bass} = 1 - e(t)\ (\texttt{BASS}:\ \text{low-shelf gain at}\ 150\ \mathrm{Hz},\ S = 1),\quad e \to \min(A,\,0.98)\ \text{in}\ 0.3\ \mathrm{ms},\quad \tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to 0.45\,v\ \text{with release}\ 0.12\ \mathrm{s} \end{aligned}
 $$
 
 $A$ è `sc_bass1` o `sc_bass2` e $v$ la velocity del kick. A velocity massima il segnale wet degli effetti scende di 5.2 dB al picco del duck.
@@ -495,7 +495,7 @@ Il pad ha quattro modalità. X e Y hanno significati diversi in ciascuna. Il pad
 | `CRUSH` | `CRUSH` | `LPF` |
 | `GATE` | `RATE` | `DRIVE` |
 
-Target esclusivi: `MASTER`, `DRUMS`, `303 GRP`, `CHAOS`, `KICK`, `SNARE`, `HATS`, `TOM`, `PERC1`, `PERC2`, `BASS`, `ACID`.
+Target esclusivi: `MASTER`, `DRUMS`, `303 GRP`, `SMPL A`, `SMPL B`, `KICK`, `SNARE`, `HATS`, `TOM`, `PERC1`, `PERC2`, `BASS`, `ACID`.
 
 $$
 \text{FILT: } f_{LP} = 60\cdot 300^{\,\min(1,\,2x)},\ \ f_{HP} = 35\cdot 300^{\,\mathrm{clamp}(2x - 1)},\ \ \text{damping } k = \max(0.22,\ 1.38 - 1.12\,y)
@@ -650,15 +650,15 @@ Temi integrati (18): `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIAN
 
 # 10. Automazione host e unità dei parametri
 
-Tutti i 91 parametri sono esposti all'host come lane di automazione normalizzate. Il testo che l'host mostra accanto a una lane viene da `ParamText.h` e dipende dal tipo di parametro. Il valore memorizzato (raw) è quello delle tabelle di riferimento: Hz per intonazioni e cutoff, secondi per i decadimenti, e da 0 a 1 (o da -1 a +1 per `dj_filter`) per guadagni, pan, drive e quantità.
+Tutti i 119 parametri sono esposti all'host come lane di automazione normalizzate. Il testo che l'host mostra accanto a una lane viene da `ParamText.h` e dipende dal tipo di parametro. Il valore memorizzato (raw) è quello delle tabelle di riferimento: Hz per intonazioni e cutoff, secondi per i decadimenti, e da 0 a 1 (o da -1 a +1 per `dj_filter`) per guadagni, pan, drive e quantità.
 
 ## 10.1 Tipi di visualizzazione
 
 | Tipo | Mostra | Esempio | Parametri |
 |--------|----------------|------------|--------------------|
-| `Hz` | frequenza con il nome della nota più vicina | 60.0 Hz (B1) | `kick_tune`, `snare_tune`, `tom_tune`, `perc1_tune`, `perc2_tune` |
+| `Hz` | frequenza con il nome della nota più vicina | 60.0 Hz (B1) | `kick_tune`, `snare_tune`, `tom_tune`, `perc1_tune`, `perc2_tune`, `sc_shelf_hz` |
 | `Cutoff` | frequenza, Hz sotto 1 kHz e kHz sopra | 450 Hz, 8.00 kHz | `bass1_cutoff`, `bass2_cutoff` |
-| `Seconds` | tempo, ms sotto 1 s e s sopra | 450 ms, 2.00 s | `kick_decay`, `snare_decay`, `hats_decay`, `tom_decay`, `perc1_decay`, `perc2_decay`, `bass1_decay`, `bass2_decay`, `sc_release`, `delay_time` |
+| `Seconds` | tempo, ms sotto 1 s e s sopra | 450 ms, 2.00 s | `kick_decay`, `snare_decay`, `hats_decay`, `tom_decay`, `perc1_decay`, `perc2_decay`, `bass1_decay`, `bass2_decay`, `sc_release`, `sc_hold`, `delay_time` |
 | `Gain` | guadagno lineare in dB, `-inf dB` a 0.0001 o meno | -1.9 dB, +1.9 dB | `chaos_vol`, `chaos_b_vol`, `master_vol`, `vol_0..7` |
 | `Pan` | sinistra, centro, destra in percentuale | L 60%, C | `pan_0..7` |
 | `DjFilter` | `BYPASS`, oppure LP / HP con il taglio | BYPASS, LP 160 Hz, HP 513 Hz | `dj_filter` |
@@ -790,6 +790,16 @@ Intervallo e valore predefinito sono mostrati come li visualizza l'host (sezione
 | SC Bass1 Amt | `sc_bass1` | Float | 0% .. 100% | `50%` | % |
 | SC Bass2 Amt | `sc_bass2` | Float | 0% .. 100% | `30%` | % |
 | SC Release | `sc_release` | Float | 10 ms .. 500 ms | `150 ms` | s / ms |
+| SC Hold | `sc_hold` | Float | 0 ms .. 80 ms | `0 ms` | s / ms |
+| SC Curve | `sc_curve` | Int | 0 .. 3 | `0` | indice |
+| SC Sync | `sc_sync` | Int | 0 .. 5 | `0` | indice |
+| SC Ghost Kick | `sc_ghost` | Bool | Off / On | `On` | Off / On |
+| SC Bass1 Low-Band | `sc_bass1_lowband` | Bool | Off / On | `On` | Off / On |
+| SC Bass2 Low-Band | `sc_bass2_lowband` | Bool | Off / On | `Off` | Off / On |
+| SC Shelf Hz | `sc_shelf_hz` | Float | 80 Hz (D#2) .. 320 Hz (D#4) | `150 Hz (D3)` | Hz (nota) |
+| SC FX Depth | `sc_fx_depth` | Float | 0% .. 100% | `45%` | % |
+| SC Sampler Depth | `sc_sampler_depth` | Float | 0% .. 100% | `45%` | % |
+| SC Tom/Perc Depth | `sc_tom_depth` | Float | 0% .. 100% | `0%` | % |
 
 ### Globali e timing
 
@@ -819,6 +829,14 @@ Intervallo e valore predefinito sono mostrati come li visualizza l'host (sezione
 | Kill Mid | `iso_kill_mid` | Bool | Off / On | `Off` | Off / On |
 | Kill High | `iso_kill_high` | Bool | Off / On | `Off` | Off / On |
 | Master Volume | `master_vol` | Float | -inf dB .. +1.9 dB | `0.0 dB` | dB |
+| Master Pre-Clip | `master_clip` | Float | 0% .. 100% | `0%` | % |
+| Master Limiter | `master_lim_on` | Bool | Off / On | `On` | Off / On |
+| Master Ceiling | `master_lim_ceil` | Float | -3.0 dB .. -0.3 dB | `-0.3 dB` | dBTP |
+| Glue NY Mix | `master_comp_mix` | Float | 0% .. 100% | `100%` | % |
+| Drive Post-FX | `master_drive_post` | Bool | Off / On | `Off` | Off / On |
+| Master FX Bypass | `master_fx_bypass` | Bool | Off / On | `Off` | Off / On |
+| Master Mono Check | `master_mono_check` | Bool | Off / On | `Off` | Off / On |
+| Master Dim -18dB | `master_dim` | Bool | Off / On | `Off` | Off / On |
 
 `delay_sync` è un indice nelle suddivisioni della sezione 7.3: `0` = libero, `1` = `1/4`, `2` = `1/8`, `3` = `1/8d`, `4` = `1/16`, `5` = `1/16d`, `6` = `1/32`.
 
@@ -841,6 +859,8 @@ Intervallo e valore predefinito sono mostrati come li visualizza l'host (sezione
 | Chaos Grit | `chaos_grit` | Float | 0% .. 100% | `45%` | % |
 | Chaos Pitch | `chaos_pitch` | Float | 0% .. 100% | `40%` | % |
 | Chaos Volume | `chaos_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
+| Sampler A Clean | `chaos_clean` | Bool | Off / On | `Off` | Off / On |
+| Sampler A Duck | `chaos_duck` | Bool | Off / On | `On` | Off / On |
 
 Indice del banco: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` = `ACID_GLITCH`, `4` = `IND_CLANG`, `5` = `LASER_8B`, `6` = `TRAIN_HRN`, `7` = `METAL_SCRP`, `8` = `CUSTOM_WAV`.
 
@@ -855,8 +875,21 @@ Indice del banco: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` =
 | Sampler B Grit | `chaos_b_grit` | Float | 0% .. 100% | `35%` | % |
 | Sampler B Pitch | `chaos_b_pitch` | Float | 0% .. 100% | `45%` | % |
 | Sampler B Volume | `chaos_b_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
+| Sampler B Clean | `chaos_b_clean` | Bool | Off / On | `Off` | Off / On |
+| Sampler B Duck | `chaos_b_duck` | Bool | Off / On | `On` | Off / On |
 
 Indice del banco: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` = `ACID_GLITCH`, `4` = `IND_CLANG`, `5` = `LASER_8B`, `6` = `TRAIN_HRN`, `7` = `METAL_SCRP`, `8` = `CUSTOM_WAV`.
+
+### Pad XY Chaosillator
+
+| Parametro | ID | Tipo | Intervallo | Predefinito | Unità |
+|------------|------------|--------|--------------------|------------|--------|
+| XY Pad X | `xy_x` | Float | 0% .. 100% | `50%` | % |
+| XY Pad Y | `xy_y` | Float | 0% .. 100% | `50%` | % |
+| XY Pad Mix | `xy_mix` | Float | 0% .. 100% | `100%` | % |
+| XY Mode | `xy_mode` | Int | 0 .. 3 | `0` | indice |
+| XY Target | `xy_target` | Int | 0 .. 12 | `0` | indice |
+| XY Hold | `xy_hold` | Bool | Off / On | `Off` | Off / On |
 
 ## 11.2 Preset CC dei controller MIDI
 

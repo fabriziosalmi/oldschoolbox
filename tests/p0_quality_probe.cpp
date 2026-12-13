@@ -1106,6 +1106,145 @@ bool checkPhase3SamplersAndChaosillator()
 
     return ok;
 }
+
+bool checkPhase4SlotOneShotFx()
+{
+    bool ok = true;
+
+    // 1. Click-free 5 ms live hot-swap between FX algorithms on active audio
+    {
+        SlotOneShotFx sfx;
+        sfx.prepare(kSr);
+        sfx.config[0].type.store(SlotOneShotFx::AcidChorus);
+        sfx.config[0].mode.store(SlotOneShotFx::Latch);
+        float prev = 0.0f, maxJump = 0.0f;
+        for (int i = 0; i < 6000; ++i)
+        {
+            if (i == 2000) sfx.config[0].type.store(SlotOneShotFx::FormantCarve);
+            if (i == 4000) sfx.config[0].type.store(SlotOneShotFx::TransientPunch);
+            float L = 0.45f * static_cast<float>(std::sin(2.0 * M_PI * 220.0 * i / kSr));
+            float R = L;
+            sfx.processSample(0, L, R, 140.0f, 0);
+            if (i > 400) maxJump = std::max(maxJump, std::abs(L - prev));
+            prev = L;
+        }
+        std::printf("  SlotOneShotFx live hot-swap maxJump=%.4f (limit < 0.08)\n", maxJump);
+        ok &= report(maxJump < 0.08f, "SlotOneShotFx hot-swaps algorithms live without clicks");
+    }
+
+    // 2. Elektron-style Step-Lock DubThrow fires ONLY on locked steps & rings tail past voice end
+    {
+        auto renderSnareWithLock = [](bool locked) {
+            auto owner = std::make_unique<OldSchoolBoxProcessor>();
+            auto& p = *owner;
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+            {
+                p.sequencer.setPattern(c, 0);
+                p.sequencer.solo[static_cast<size_t>(c)].store(false);
+            }
+            p.sequencer.setPatternLength(OsbBus::SNARE, 64);
+            p.sequencer.setPattern(OsbBus::SNARE, 0x0001);
+            p.sequencer.setFxLock(OsbBus::SNARE, 0, locked);
+            p.slotFx.config[OsbBus::SNARE].type.store(SlotOneShotFx::DubThrow);
+            p.slotFx.config[OsbBus::SNARE].mode.store(SlotOneShotFx::StepLock);
+            p.prepareToPlay(kSr, 128);
+            p.currentBpm.store(130.0f); // 3/16 delay = 346 ms
+            p.internalPlay.store(true);
+            juce::AudioBuffer<float> buf(2, 128);
+            juce::MidiBuffer midi;
+            float echoPeak = 0.0f;
+            for (int b = 0; b < 220; ++b)
+            {
+                buf.clear(); midi.clear();
+                p.processBlock(buf, midi);
+                const double tSec = static_cast<double>(b * 128) / kSr;
+                if (tSec >= 0.32 && tSec <= 0.45) // 3/16 echo window after snare has ended (~170 ms)
+                    for (int i = 0; i < 128; ++i) echoPeak = std::max(echoPeak, std::abs(buf.getSample(0, i)));
+            }
+            return echoPeak;
+        };
+        const float pkUnlocked = renderSnareWithLock(false);
+        const float pkLocked   = renderSnareWithLock(true);
+        std::printf("  Step-Lock DubThrow 3/16 echo: unlocked=%.5f locked=%.4f\n", pkUnlocked, pkLocked);
+        ok &= report(pkLocked > 0.03f && pkUnlocked < 0.005f,
+                     "Step-Lock DubThrow fires only on locked step and preserves echo tail");
+    }
+
+    // 3. Sampler A (slot 8) assignable DubThrow FX rings past pad end + XML round-trip for 10 slots
+    {
+        auto oA = std::make_unique<OldSchoolBoxProcessor>();
+        auto& pA = *oA;
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            pA.sequencer.setPattern(c, 0);
+            pA.sequencer.solo[static_cast<size_t>(c)].store(false);
+        }
+        pA.slotFx.config[8].type.store(SlotOneShotFx::DubThrow);
+        pA.slotFx.config[8].mode.store(SlotOneShotFx::Latch);
+        pA.sequencer.setFxLockPattern(OsbBus::SNARE, 0x00001001ULL);
+        pA.prepareToPlay(kSr, 256);
+        pA.chaosBus.pads[0].bankIdx.store(5); // LASER_8B (0.24 s)
+        pA.chaosBus.pads[0].sliceEnd.store(0.35f); // ~85 ms short hit
+        pA.chaosBus.triggerPad(0);
+        pA.currentBpm.store(140.0f); // 3/16 = 321 ms
+        juce::AudioBuffer<float> buf(2, 256);
+        juce::MidiBuffer midi;
+        float smpEchoPk = 0.0f;
+        for (int b = 0; b < 90; ++b)
+        {
+            buf.clear(); midi.clear();
+            pA.processBlock(buf, midi);
+            const double tSec = static_cast<double>(b * 256) / kSr;
+            if (tSec >= 0.30 && tSec <= 0.42)
+                for (int i = 0; i < 256; ++i) smpEchoPk = std::max(smpEchoPk, std::abs(buf.getSample(0, i)));
+        }
+        // XML round-trip of 10-slot SlotOneShotFx + 64-bit fxLockMask
+        juce::MemoryBlock state;
+        pA.getStateInformation(state);
+        auto oB = std::make_unique<OldSchoolBoxProcessor>();
+        auto& pB = *oB;
+        pB.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        const bool xmlOk = (pB.slotFx.config[8].type.load() == SlotOneShotFx::DubThrow)
+                        && (pB.slotFx.config[8].mode.load() == SlotOneShotFx::Latch)
+                        && (pB.sequencer.getFxLockPattern(OsbBus::SNARE) == 0x00001001ULL);
+        std::printf("  Sampler A (slot 8) DubThrow echo=%.4f, XML round-trip=%d\n", smpEchoPk, (int)xmlOk);
+        ok &= report(smpEchoPk > 0.015f && xmlOk,
+                     "Sampler A slot-8 assignable FX rings echoes past pad end and persists in XML");
+    }
+
+    // 4. BeatRepeat + TapeStop + CombResonator finite & active transform
+    {
+        SlotOneShotFx sfx;
+        sfx.prepare(kSr);
+        sfx.config[1].type.store(SlotOneShotFx::BeatRepeat);
+        sfx.config[1].mode.store(SlotOneShotFx::StepLock);
+        sfx.triggerOneShot(1, 12000);
+        sfx.config[2].type.store(SlotOneShotFx::TapeStop);
+        sfx.config[2].mode.store(SlotOneShotFx::StepLock);
+        sfx.triggerOneShot(2, 12000);
+        sfx.config[3].type.store(SlotOneShotFx::CombResonator);
+        sfx.config[3].mode.store(SlotOneShotFx::Latch);
+        bool allFinite = true;
+        float diffRep = 0.0f, tapeEndPk = 0.0f, combPk = 0.0f;
+        for (int i = 0; i < 11500; ++i)
+        {
+            const float raw = 0.5f * static_cast<float>(std::sin(2.0 * M_PI * (300.0 + i * 0.05) * i / kSr));
+            float l1 = raw, r1 = raw; sfx.processSample(1, l1, r1, 140.0f, 0);
+            float l2 = raw, r2 = raw; sfx.processSample(2, l2, r2, 140.0f, 0);
+            float l3 = (i < 500) ? raw : 0.0f, r3 = l3; sfx.processSample(3, l3, r3, 140.0f, 0);
+            if (!std::isfinite(l1) || !std::isfinite(l2) || !std::isfinite(l3)) allFinite = false;
+            if (i > 5000 && i < 8000) diffRep = std::max(diffRep, std::abs(l1 - raw));
+            if (i > 9500) tapeEndPk = std::max(tapeEndPk, std::abs(l2));
+            if (i > 1200 && i < 3000) combPk = std::max(combPk, std::abs(l3));
+        }
+        std::printf("  BeatRepeat diff=%.3f TapeStop endPk=%.4f CombResonator tailPk=%.4f finite=%d\n",
+                    diffRep, tapeEndPk, combPk, (int)allFinite);
+        ok &= report(allFinite && diffRep > 0.1f && tapeEndPk < 0.02f && combPk > 0.02f,
+                     "BeatRepeat, TapeStop and CombResonator process cleanly with zero NaN/Inf");
+    }
+
+    return ok;
+}
 } // namespace
 
 int main()
@@ -1121,6 +1260,7 @@ int main()
     ok &= checkExportAndAuxParity();
     ok &= checkPhase2MasterAndPumping();
     ok &= checkPhase3SamplersAndChaosillator();
+    ok &= checkPhase4SlotOneShotFx();
     std::printf("\n%s: p0_quality_probe\n", ok ? "PASS" : "FAIL");
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

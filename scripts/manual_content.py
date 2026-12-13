@@ -54,12 +54,13 @@ PARAM_GROUPS = [
     ("AUTO", "AUTO mode", "Modalità AUTO"),
     ("Sampler A", "Sampler A", "Sampler A"),
     ("Sampler B", "Sampler B", "Sampler B"),
+    ("Chaosillator", "Chaosillator XY pad", "Pad XY Chaosillator"),
 ]
 
 # Hz of the shown unit per ParamText kind
 UNIT = {
     "Hz": ("Hz (note)", "Hz (nota)"), "Cutoff": ("Hz, log", "Hz, log"), "Seconds": ("s / ms", "s / ms"),
-    "Gain": ("dB", "dB"), "Pan": ("L / C / R", "L / C / R"), "DjFilter": ("LP / HP, Hz", "LP / HP, Hz"),
+    "Gain": ("dB", "dB"), "Db": ("dBTP", "dBTP"), "Pan": ("L / C / R", "L / C / R"), "DjFilter": ("LP / HP, Hz", "LP / HP, Hz"),
     "Drive": ("dB", "dB"), "Percent": ("%", "%"), "int": ("index", "indice"), "bool": ("Off / On", "Off / On"),
 }
 

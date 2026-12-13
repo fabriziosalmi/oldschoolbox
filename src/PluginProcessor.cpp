@@ -146,6 +146,7 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
     chaosBus.prepare(sampleRate);
     chaosBusB.prepare(sampleRate);
     channelFx.prepare(sampleRate);
+    slotFx.prepare(sampleRate);
     spiralFx.prepare(sampleRate);
     plateReverb.prepare(sampleRate);
     bandIsolator.prepare(sampleRate);
@@ -201,6 +202,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         reverbContentHold = 0;
         spiralFx.resetStates();
         channelFx.resetStates();
+        slotFx.resetStates();
         chaosillator.reset();
         chaosBus.stopAllPads();
         chaosBusB.stopAllPads();
@@ -385,6 +387,9 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     analyzer.beginBlock(numSamples);
     chaosBus.consumeManualTrigger(chaosBank);
     chaosBusB.consumeManualTrigger(chaosBBank);
+    slotFx.consumeUiTriggers(activeBpm);
+    const int activeAcidScale = sequencer.acidScale.load(std::memory_order_relaxed);
+    const int oneShotStepSamples = std::max(64, static_cast<int>(std::lround((15.0 / static_cast<double>(std::max(40.0f, activeBpm))) * currentSampleRate)));
 
     constexpr int STACK_MAX = 2048;
     float tmpL[STACK_MAX], tmpR[STACK_MAX];
@@ -454,6 +459,10 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                 chaosBusB.onStep(ev.note, chaosBar, chaosInFill, chaosBBank, chaosBDens, chaosBGate, chaosBPitch, audioRng, dubB);
             if (dubA || dubB) autoDubThrow = true;
         }
+        else if (ev.type == TransportSync::ScheduledEvent::Type::FxOneShot)
+        {
+            slotFx.triggerOneShot(ev.ch, oneShotStepSamples);
+        }
         else
         {
             TransportSync::dispatchEvent(voiceBank, ev);
@@ -483,7 +492,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         const bool audible = sequencer.isChannelAudible(voice) && !anySmpSolo;
         // A finished voice whose insert room / dub delay still holds echoes keeps running its
         // channel strip on silence, so the tail rings out instead of freezing until the next hit.
-        const bool insertTail = channelFx.hasAudibleTail(voice);
+        const bool insertTail = channelFx.hasAudibleTail(voice) || slotFx.hasAudibleTail(voice);
 
         // Inactive voices only tick the bass sidechain. Muted voices keep rendering
         // (so their envelopes advance in real time) and fade through a ~5 ms ramp,
@@ -549,11 +558,14 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
         // ── Write to individual aux stereo bus if enabled by DAW ──
         const int auxIdx = voice + 1;
-        // ── Per-Channel Insert FX (8x2 header icon toggles: Over-Clip, HPF, Room, Crunch, Pan, Phaser, Flanger, 2/3 Delay, RAT) ──
+        // ── Per-Channel Insert FX (8x2 fixed) + Assignable / One-Shot Per-Slot FX (Step-Lock / Hold / Latch) ──
         {
             const double ppqPerSmp = static_cast<double>(activeBpm) / (60.0 * std::max(8000.0, currentSampleRate));
             for (int i = 0; i < blockSize; ++i)
+            {
                 channelFx.processSample(voice, tmpL[i], tmpR[i], activeBpm, chunkPpq + static_cast<double>(i) * ppqPerSmp);
+                slotFx.processSample(voice, tmpL[i], tmpR[i], activeBpm, activeAcidScale);
+            }
         }
 
         if (auxIdx < getBusCount(false))
@@ -609,7 +621,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         const bool aud = isSamplerAudible(deckIdx);
         const float targetG = aud ? 1.0f : 0.0f;
         float& gSm = smSamplerAudible[static_cast<size_t>(deckIdx)];
-        if ((busOn || bus.isPlaying()) && vol > 0.001f)
+        const int slotIdx = OsbBus::COUNT + deckIdx; // 8 = Sampler A, 9 = Sampler B
+        if (((busOn || bus.isPlaying()) && vol > 0.001f) || slotFx.hasAudibleTail(slotIdx))
         {
             float* dstL = toXy ? xyBusL : (mainL + offset);
             float* dstR = toXy ? xyBusR : (mainR + offset);
@@ -633,7 +646,9 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                 gSm = (targetG > gSm) ? std::min(targetG, gSm + toggleRampStep)
                                       : std::max(targetG, gSm - toggleRampStep);
                 float cL = 0.0f, cR = 0.0f;
-                bus.process(cL, cR, grit, vol, duckOn ? samplerDuckBuf[i] : 1.0f, pitch, busOn, cleanOn);
+                if ((busOn || bus.isPlaying()) && vol > 0.001f)
+                    bus.process(cL, cR, grit, vol, duckOn ? samplerDuckBuf[i] : 1.0f, pitch, busOn, cleanOn);
+                slotFx.processSample(slotIdx, cL, cR, activeBpm, activeAcidScale);
                 cL *= gSm;
                 cR *= gSm;
                 if (deckIdx == 0) analyzer.feedChaosSample(cL, cR);
@@ -1113,6 +1128,10 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
         // Solo
         seqNode.setProperty("sl" + juce::String(ch),
                             sequencer.solo[idx(ch)].load(std::memory_order_relaxed) ? 1 : 0, nullptr);
+
+        // One-Shot FX Step-Lock 64-step mask
+        seqNode.setProperty("fxl" + juce::String(ch),
+                            static_cast<juce::int64>(sequencer.getFxLockPattern(ch)), nullptr);
     }
 
     // 303 per-step attributes
@@ -1227,6 +1246,21 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
     };
     savePadBank(chaosBus,  "PADS_A", 0);
     savePadBank(chaosBusB, "PADS_B", 1);
+
+    // Per-slot Assignable & One-Shot FX (10 channels: Ch 0..7 + Sampler A/B)
+    {
+        juce::ValueTree sfxNode("SLOTFX");
+        for (int s = 0; s < SlotOneShotFx::NUM_SLOTS; ++s)
+        {
+            const auto& cfg = slotFx.config[static_cast<size_t>(s)];
+            const juce::String ss(s);
+            sfxNode.setProperty("t" + ss, cfg.type.load(std::memory_order_relaxed), nullptr);
+            sfxNode.setProperty("m" + ss, cfg.mode.load(std::memory_order_relaxed), nullptr);
+            sfxNode.setProperty("w" + ss, static_cast<double>(cfg.mix.load(std::memory_order_relaxed)), nullptr);
+            sfxNode.setProperty("p" + ss, static_cast<double>(cfg.param.load(std::memory_order_relaxed)), nullptr);
+        }
+        seqNode.addChild(sfxNode, -1, nullptr);
+    }
 
     // Per-channel Beat-Synced LFO Bank
     {
@@ -1502,6 +1536,25 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
         chaosillator.hold.store(static_cast<int>(seq.getProperty("xyHold", 0)) != 0, std::memory_order_relaxed);
         chaosillator.padX.store(std::clamp(static_cast<float>(static_cast<double>(seq.getProperty("xyX", 0.5))), 0.0f, 1.0f), std::memory_order_relaxed);
         chaosillator.padY.store(std::clamp(static_cast<float>(static_cast<double>(seq.getProperty("xyY", 0.5))), 0.0f, 1.0f), std::memory_order_relaxed);
+
+        // Restore 10-channel Assignable & One-Shot Per-Slot FX
+        if (auto sfxNode = seq.getChildWithName("SLOTFX"); sfxNode.isValid())
+        {
+            for (int s = 0; s < SlotOneShotFx::NUM_SLOTS; ++s)
+            {
+                auto& cfg = slotFx.config[static_cast<size_t>(s)];
+                const juce::String ss(s);
+                cfg.type.store(std::clamp(static_cast<int>(sfxNode.getProperty("t" + ss, 0)), 0, SlotOneShotFx::TypeCount - 1), std::memory_order_relaxed);
+                cfg.mode.store(std::clamp(static_cast<int>(sfxNode.getProperty("m" + ss, 0)), 0, SlotOneShotFx::ModeCount - 1), std::memory_order_relaxed);
+                cfg.mix.store(std::clamp(static_cast<float>(static_cast<double>(sfxNode.getProperty("w" + ss, 0.85))), 0.0f, 1.0f), std::memory_order_relaxed);
+                cfg.param.store(std::clamp(static_cast<float>(static_cast<double>(sfxNode.getProperty("p" + ss, 0.50))), 0.0f, 1.0f), std::memory_order_relaxed);
+            }
+        }
+        for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+        {
+            if (seq.hasProperty("fxl" + juce::String(ch)))
+                sequencer.setFxLockPattern(ch, static_cast<uint64_t>(static_cast<juce::int64>(seq.getProperty("fxl" + juce::String(ch), 0))));
+        }
 
         // Restore Beat-Synced LFO Bank
         if (auto lfoNode = seq.getChildWithName("LFO"); lfoNode.isValid())

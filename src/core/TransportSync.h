@@ -26,7 +26,7 @@ struct TransportSync
     // Sample-accurate scheduled voice event for zero-allocation sub-block splitting
     struct ScheduledEvent
     {
-        enum class Type : uint8_t { DrumTrigger, BassTrigger, MidiBassNoteOn, BassNoteOff, ChaosStep };
+        enum class Type : uint8_t { DrumTrigger, BassTrigger, MidiBassNoteOn, BassNoteOff, ChaosStep, FxOneShot };
         int   sampleOffset = 0;
         int   ch           = 0;
         Type  type         = Type::DrumTrigger;
@@ -82,7 +82,8 @@ struct TransportSync
                 voices.noteOffBass(ev.ch - OsbBus::BASS1);
                 break;
             case ScheduledEvent::Type::ChaosStep:
-                break; // Handled in PluginProcessor sub-block loop where ChaosSampleBus lives
+            case ScheduledEvent::Type::FxOneShot:
+                break; // Handled in PluginProcessor sub-block loop where ChaosSampleBus & SlotOneShotFx live
         }
     }
 
@@ -352,6 +353,11 @@ struct TransportSync
                     deferredEvents->push({ chaosOffset, 0, ScheduledEvent::Type::ChaosStep,
                                            0.0f, static_cast<int>(G & 15), false, false });
                 }
+
+                // Sample-accurate Elektron-style One-Shot FX Step-Lock trigger
+                if (deferredEvents != nullptr && seq.getFxLock(ch, localStep))
+                    deferredEvents->push({ sampleOffset, ch, ScheduledEvent::Type::FxOneShot,
+                                           1.0f, localStep, false, false });
 
                 const bool fillHoldActive = seq.fillHeld.load(std::memory_order_relaxed);
                 const int  rollMode       = seq.fillRollMode.load(std::memory_order_relaxed);
