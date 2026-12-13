@@ -376,7 +376,7 @@ def run_guards() -> None:
           "const float wetGain = 0.85f * fxDuckBuf[i];",
           "const float loMono = (cs.lpL + cs.lpR) * 0.5f;",
           "tmpL[i] = loMono + hiL;",
-          "const float s = tmpL[i] * vSm * gSm;",
+          "const float s = mono * vSm * gSm;",
           "const float wrL = fastTanh(delLpL * 0.72f) * 1.38f;",
           "const float sideOut     = sideAligned + smMonoSub * (sideLr4 - sideAligned);",
           "mainL[offset + i] = mainL[offset + i] * (1.0f - mix) + wetL * mix;",
@@ -485,7 +485,8 @@ def run_guards() -> None:
     ])
     guard_order(PP, [
         "voiceBank.renderBus(voice, tmpL, tmpR",
-        "const float s = tmpL[i] * vSm * gSm;",
+        "channelFx.processPreFaderMono(voice, mono);",
+        "const float s = mono * vSm * gSm;",
         "const float loMono",
         "channelFx.processSample(",
         "auto auxBuf = getBusBuffer(buffer, false, auxIdx);",

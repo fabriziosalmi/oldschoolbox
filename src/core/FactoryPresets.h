@@ -447,7 +447,7 @@ namespace FactoryPresets
                     { ParamId::DELAY_MIX,     0.34f }, { ParamId::REVERB_SIZE,   0.78f },
                     { ParamId::REVERB_MIX,    0.28f }, { ParamId::TIGHT,         1.0f  },
                 },
-                1.2f  // loudness trim (dB) to kLoudnessTargetLufs
+                0.2f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Detroit Techno",

@@ -7,7 +7,7 @@ date: "2026-12-08"
 lang: it
 toc_title: "Indice"
 cover_image: "screenshot.png"
-spec_strip: "8 voci | Doppio sampler A/B | 119 parametri automatizzabili | VST3 / AU (Osb0/Fblb) / Standalone | MIT"
+spec_strip: "8 voci | Doppio sampler A/B | 120 parametri automatizzabili | VST3 / AU (Osb0/Fblb) / Standalone | MIT"
 ---
 
 # 1. Panoramica e flusso del segnale
@@ -28,7 +28,7 @@ Il manuale segue l'ordine in cui si incontra lo strumento: flusso del segnale (q
 | Formati plugin | VST3, Audio Unit (`aumu Osb0 Fblb` su macOS), app Standalone |
 | Architetture | macOS universal (`arm64` + `x86_64`), Windows (`x64` e `ARM64`, runtime MSVC statico), Linux (`x86_64` e `arm64`) |
 | Bus di uscita | 1 bus stereo principale (`Main`) + 8 bus aux stereo opzionali (Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2) |
-| Parametri | 119 parametri APVTS automatizzabili, smussati con costante di tempo di 10 ms |
+| Parametri | 120 parametri APVTS automatizzabili, smussati con costante di tempo di 10 ms |
 | Sequencer | da 1 a 64 step per canale (poliritmi indipendenti); gli eventi sono divisi al campione esatto |
 | Anti-click | rampe lineari di 5 ms su mute, solo, `TIGHT` e `MONO <120`; rampe di 10 ms sui kill dell'isolator e sul pad X-Y; costante di tempo di 12 ms su `KILL SUB` |
 | Latenza | il lookahead del limiter di 1.5 ms più il ritardo di 33 campioni del suo rilevatore di true peak è comunicato all'host (99 campioni a 44.1 kHz, 105 a 48 kHz) |
@@ -602,7 +602,7 @@ I 12 preset di fabbrica sono livellati alla stessa loudness, -14 LUFS (misurata 
 | `Hardtek 185` | -1.6 | 0.832 |
 | `Tribecore 190` | -2.0 | 0.794 |
 | `Jungletek / Raggatek` | -0.3 | 0.966 |
-| `Teknival Dub Wall` | +1.2 | 1.148 |
+| `Teknival Dub Wall` | +0.2 | 1.023 |
 | `Detroit Techno` | +4.7 | 1.718 |
 | `Acid House` | +0.6 | 1.072 |
 | `UK Garage` | +5.5 | 1.884 |
@@ -650,7 +650,7 @@ Temi integrati (18): `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIAN
 
 # 10. Automazione host e unità dei parametri
 
-Tutti i 119 parametri sono esposti all'host come lane di automazione normalizzate. Il testo che l'host mostra accanto a una lane viene da `ParamText.h` e dipende dal tipo di parametro. Il valore memorizzato (raw) è quello delle tabelle di riferimento: Hz per intonazioni e cutoff, secondi per i decadimenti, e da 0 a 1 (o da -1 a +1 per `dj_filter`) per guadagni, pan, drive e quantità.
+Tutti i 120 parametri sono esposti all'host come lane di automazione normalizzate. Il testo che l'host mostra accanto a una lane viene da `ParamText.h` e dipende dal tipo di parametro. Il valore memorizzato (raw) è quello delle tabelle di riferimento: Hz per intonazioni e cutoff, secondi per i decadimenti, e da 0 a 1 (o da -1 a +1 per `dj_filter`) per guadagni, pan, drive e quantità.
 
 ## 10.1 Tipi di visualizzazione
 
@@ -832,6 +832,7 @@ Intervallo e valore predefinito sono mostrati come li visualizza l'host (sezione
 | Master Pre-Clip | `master_clip` | Float | 0% .. 100% | `0%` | % |
 | Master Limiter | `master_lim_on` | Bool | Off / On | `On` | Off / On |
 | Master Ceiling | `master_lim_ceil` | Float | -3.0 dB .. -0.3 dB | `-0.3 dB` | dBTP |
+| Master Lim Trim | `master_lim_trim` | Float | -6.0 dB .. +6.0 dB | `0.0 dB` | dBTP |
 | Glue NY Mix | `master_comp_mix` | Float | 0% .. 100% | `100%` | % |
 | Drive Post-FX | `master_drive_post` | Bool | Off / On | `Off` | Off / On |
 | Master FX Bypass | `master_fx_bypass` | Bool | Off / On | `Off` | Off / On |
@@ -857,7 +858,7 @@ Intervallo e valore predefinito sono mostrati come li visualizza l'host (sezione
 | Chaos Density | `chaos_density` | Float | 0% .. 100% | `45%` | % |
 | Chaos Gate | `chaos_gate` | Float | 0% .. 100% | `50%` | % |
 | Chaos Grit | `chaos_grit` | Float | 0% .. 100% | `45%` | % |
-| Chaos Pitch | `chaos_pitch` | Float | 0% .. 100% | `40%` | % |
+| Chaos Pitch | `chaos_pitch` | Float | 0% .. 100% | `35%` | % |
 | Chaos Volume | `chaos_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
 | Sampler A Clean | `chaos_clean` | Bool | Off / On | `Off` | Off / On |
 | Sampler A Duck | `chaos_duck` | Bool | Off / On | `On` | Off / On |
@@ -873,7 +874,7 @@ Indice del banco: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` =
 | Sampler B Density | `chaos_b_density` | Float | 0% .. 100% | `40%` | % |
 | Sampler B Gate | `chaos_b_gate` | Float | 0% .. 100% | `50%` | % |
 | Sampler B Grit | `chaos_b_grit` | Float | 0% .. 100% | `35%` | % |
-| Sampler B Pitch | `chaos_b_pitch` | Float | 0% .. 100% | `45%` | % |
+| Sampler B Pitch | `chaos_b_pitch` | Float | 0% .. 100% | `35%` | % |
 | Sampler B Volume | `chaos_b_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
 | Sampler B Clean | `chaos_b_clean` | Bool | Off / On | `Off` | Off / On |
 | Sampler B Duck | `chaos_b_duck` | Bool | Off / On | `On` | Off / On |

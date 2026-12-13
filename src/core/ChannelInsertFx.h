@@ -219,15 +219,112 @@ public:
             setEnabled(c, slot, ((mask >> c) & 1u) != 0);
     }
 
-    // Audio-thread per-sample stereo insert processing
-    void processSample(int ch, float& L, float& R, float bpm, double curPpq) noexcept
+    // Pre-fader mono saturation / EQ insert stage (runs before channel VOL/PAN so drive
+    // threshold is 100% independent of fader level and 2x OS runs once on mono instead of L+R).
+    // Covers: CH0 FX1/FX2, CH1 FX2 (Crunch), CH3 FX2 (Tape), CH6/7 FX1/FX2 (RAT/HPF135).
+    void processPreFaderMono(int ch, float& s) noexcept
     {
         if (ch < 0 || ch >= NUM_CHANNELS) return;
+        if (ch == 2 || ch == 4 || ch == 5) return;
+        const size_t ci = static_cast<size_t>(ch);
+        auto& st = chState[ci];
+
+        if (!std::isfinite(s)) s = 0.0f;
+
+        if (ch == 0)
+        {
+            const bool want1 = fx1On[ci].load(std::memory_order_relaxed);
+            const bool want2 = fx2On[ci].load(std::memory_order_relaxed);
+            if (!want1 && !want2 && st.env1 <= 0.0f && st.env2 <= 0.0f) return;
+            st.env1 = want1 ? std::min(1.0f, st.env1 + rampStep) : std::max(0.0f, st.env1 - rampStep);
+            st.env2 = want2 ? std::min(1.0f, st.env2 + rampStep) : std::max(0.0f, st.env2 - rampStep);
+
+            if (st.env1 > 0.0f)
+            {
+                st.lp1L += split85Alpha * (s - st.lp1L);
+                auto clipHi = [](float x) noexcept {
+                    const float v = x * 3.8f;
+                    return fastTanh(v + 0.14f * x * x) * 0.72f;
+                };
+                const float hi = voicingPlain(oversample2x(s - st.lp1L, st.upL, st.dnL, clipHi), st.toneL);
+                const float sum = st.lp1L + hi;
+                st.dcOutL = (sum - st.dcPrevL) + dcAlpha * st.dcOutL; st.dcPrevL = sum;
+                s += st.env1 * (st.dcOutL - s);
+            }
+            if (st.env2 > 0.0f)
+            {
+                st.hp1L = hp180Alpha * (st.hp1L + s - st.hp1PrevL); st.hp1PrevL = s;
+                st.hp2L = hp180Alpha * (st.hp2L + st.hp1L - st.hp2PrevL); st.hp2PrevL = st.hp1L;
+                s += st.env2 * (st.hp2L - s);
+            }
+        }
+        else if (ch == 1)
+        {
+            const bool want2 = fx2On[ci].load(std::memory_order_relaxed);
+            if (!want2 && st.env2 <= 0.0f) return;
+            st.env2 = want2 ? std::min(1.0f, st.env2 + rampStep) : std::max(0.0f, st.env2 - rampStep);
+            if (st.env2 > 0.0f)
+            {
+                st.phase += static_cast<float>(14000.0 / sampleRate);
+                if (st.phase >= 1.0f)
+                {
+                    st.phase -= std::floor(st.phase);
+                    st.holdL = std::round(s * 24.0f) / 24.0f;
+                }
+                const float cr = fastTanh(st.holdL * 1.65f) * 0.85f;
+                s += st.env2 * (cr - s);
+            }
+        }
+        else if (ch == 3)
+        {
+            const bool want2 = fx2On[ci].load(std::memory_order_relaxed);
+            if (!want2 && st.env2 <= 0.0f) return;
+            st.env2 = want2 ? std::min(1.0f, st.env2 + rampStep) : std::max(0.0f, st.env2 - rampStep);
+            if (st.env2 > 0.0f)
+            {
+                auto tape = [&st](float x) noexcept { return (fastTanhAdaa(2.8 * x + kShaperBias, st.adaaU1L, st.adaaF1L) - fastTanh(0.14f)) * 0.72f; };
+                const float d = voicingAdaa(oversample2x(s, st.upL, st.dnL, tape), st.toneL);
+                st.dcOutL = (d - st.dcPrevL) + dcAlpha * st.dcOutL; st.dcPrevL = d;
+                s += st.env2 * (st.dcOutL - s);
+            }
+        }
+        else if (ch == 6 || ch == 7)
+        {
+            const bool want1 = fx1On[ci].load(std::memory_order_relaxed);
+            const bool want2 = fx2On[ci].load(std::memory_order_relaxed);
+            if (!want1 && !want2 && st.env1 <= 0.0f && st.env2 <= 0.0f) return;
+            st.env1 = want1 ? std::min(1.0f, st.env1 + rampStep) : std::max(0.0f, st.env1 - rampStep);
+            st.env2 = want2 ? std::min(1.0f, st.env2 + rampStep) : std::max(0.0f, st.env2 - rampStep);
+            if (st.env1 > 0.0f)
+            {
+                auto rat = [&st](float x) noexcept { return (fastTanhAdaa(4.2 * x + kShaperBias, st.adaaU1L, st.adaaF1L) - fastTanh(0.14f)) * 0.68f; };
+                const float r = voicingAdaa(oversample2x(s, st.upL, st.dnL, rat), st.toneL);
+                st.dcOutL = (r - st.dcPrevL) + dcAlpha * st.dcOutL; st.dcPrevL = r;
+                s += st.env1 * (st.dcOutL - s);
+            }
+            if (st.env2 > 0.0f)
+            {
+                st.hp1L = hp135Alpha * (st.hp1L + s - st.hp1PrevL); st.hp1PrevL = s;
+                st.hp2L = hp135Alpha * (st.hp2L + st.hp1L - st.hp2PrevL); st.hp2PrevL = st.hp1L;
+                s += st.env2 * (st.hp2L - s);
+            }
+        }
+
+        if (!std::isfinite(s)) s = 0.0f;
+    }
+
+    // Audio-thread per-sample stereo insert processing.
+    // Pass postFaderOnly = true when processPreFaderMono() already ran before VOL/PAN.
+    void processSample(int ch, float& L, float& R, float bpm, double curPpq, bool postFaderOnly = false) noexcept
+    {
+        if (ch < 0 || ch >= NUM_CHANNELS) return;
+        if (postFaderOnly && (ch == 0 || ch == 6 || ch == 7)) return;
         const size_t ci = static_cast<size_t>(ch);
         auto& st = chState[ci];
 
         const bool want1 = fx1On[ci].load(std::memory_order_relaxed);
         const bool want2 = fx2On[ci].load(std::memory_order_relaxed);
+        const bool runSlot2 = !(postFaderOnly && (ch == 1 || ch == 3));
 
         // Check if channel has an active delay/reverb/flanger tail that must decay naturally
         bool tailAlive = false;
@@ -239,11 +336,12 @@ public:
             if (ch >= 4) tailAlive = tailAlive || (flangers[static_cast<size_t>(ch - 4)].contentHold > 0);
         }
 
-        if (!want1 && !want2 && st.env1 <= 0.0f && st.env2 <= 0.0f && !tailAlive)
+        if (!want1 && (!runSlot2 || !want2) && st.env1 <= 0.0f && (!runSlot2 || st.env2 <= 0.0f) && !tailAlive)
             return;
 
         st.env1 = want1 ? std::min(1.0f, st.env1 + rampStep) : std::max(0.0f, st.env1 - rampStep);
-        st.env2 = want2 ? std::min(1.0f, st.env2 + rampStep) : std::max(0.0f, st.env2 - rampStep);
+        if (runSlot2)
+            st.env2 = want2 ? std::min(1.0f, st.env2 + rampStep) : std::max(0.0f, st.env2 - rampStep);
 
         const float safeBpm = std::clamp(bpm, 40.0f, 240.0f);
         const double beatSec = 60.0 / static_cast<double>(safeBpm);
@@ -287,7 +385,7 @@ public:
             }
             case 1: // SNARE: FX1 = Short Dub Room/Plate | FX2 = SP-1200 Crunch
             {
-                if (st.env2 > 0.0f)
+                if (runSlot2 && st.env2 > 0.0f)
                 {
                     // Continuous fractional ~14 kHz SR decimation + crunch to steps of 1/24
                     // (49 levels over +-1, about 6 bits)
@@ -392,7 +490,7 @@ public:
             }
             case 3: // TOM: FX1 = Tribal Dub Delay 3/16 | FX2 = Analog Tape Drive
             {
-                if (st.env2 > 0.0f)
+                if (runSlot2 && st.env2 > 0.0f)
                 {
                     // fastTanh((x + 0.05) * 2.8), 2x oversampled with first-order ADAA. The bias makes the
                     // curve asymmetric (even harmonics); its resting value fastTanh(0.14) is subtracted,

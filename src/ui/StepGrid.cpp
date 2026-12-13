@@ -252,7 +252,7 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
         // Vertical Hardware Volume Fader (mixi-style recessed slot + 3D metallic cap!)
         const juce::String volId = "vol_" + juce::String(ch);
         auto fader = std::make_unique<juce::Slider>(juce::Slider::LinearVertical, juce::Slider::NoTextBox);
-        fader->setTooltip(juce::String(kChannelTitles[ch]) + " Volume Fader (double-click: reset)");
+        fader->setTooltip(juce::String(kChannelTitles[ch]) + " Volume Fader (Double-click: reset | Right-click: MIDI Learn)");
         fader->setColour(juce::Slider::trackColourId, chCol);
         fader->setPopupDisplayEnabled(false, false, nullptr);
         if (auto* p = apvts.getParameter(volId))
@@ -261,6 +261,7 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
             if (fPtr->isMouseOverOrDragging())
                 MusicalUnits::publishHud(juce::String(kChannelShort[ch]) + " VOL", volId, fPtr->getValue());
         };
+        fader->addMouseListener(this, false);
         volAttachments[idx(ch)] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, volId, *fader);
         addAndMakeVisible(*fader);
         volFaders[idx(ch)] = std::move(fader);
@@ -440,6 +441,13 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     xyTargetBtn.setWantsKeyboardFocus(false);
     xyTargetBtn.setTooltip("Chaosillator routing target (Click: Next | Shift+Click: Pick)");
     xyTargetBtn.onClick = [this] {
+        auto applyTarget = [this](int tgt) {
+            chaosillatorRef.target.store(tgt, std::memory_order_relaxed);
+            if (auto* param = apvtsRef.getParameter(ParamId::XY_TARGET))
+                param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(tgt)));
+            xyTargetBtn.setButtonText("TGT: " + juce::String(Chaosillator::targetName(tgt)));
+            repaint();
+        };
         if (juce::ModifierKeys::getCurrentModifiers().isShiftDown())
         {
             juce::PopupMenu m;
@@ -447,20 +455,13 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
                 m.addItem(t + 1, Chaosillator::targetName(t), true,
                           chaosillatorRef.target.load(std::memory_order_relaxed) == t);
             m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&xyTargetBtn),
-                [this](int r) {
-                    if (r > 0)
-                    {
-                        chaosillatorRef.target.store(r - 1, std::memory_order_relaxed);
-                        xyTargetBtn.setButtonText("TGT: " + juce::String(Chaosillator::targetName(r - 1)));
-                        repaint();
-                    }
+                [applyTarget](int r) {
+                    if (r > 0) applyTarget(r - 1);
                 });
             return;
         }
         const int next = (chaosillatorRef.target.load(std::memory_order_relaxed) + 1) % Chaosillator::TargetCount;
-        chaosillatorRef.target.store(next, std::memory_order_relaxed);
-        xyTargetBtn.setButtonText("TGT: " + juce::String(Chaosillator::targetName(next)));
-        repaint();
+        applyTarget(next);
     };
     addChildComponent(xyTargetBtn);
 
@@ -469,6 +470,8 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     xyModeBtn.onClick = [this] {
         const int next = (chaosillatorRef.mode.load(std::memory_order_relaxed) + 1) % Chaosillator::ModeCount;
         chaosillatorRef.mode.store(next, std::memory_order_relaxed);
+        if (auto* param = apvtsRef.getParameter(ParamId::XY_MODE))
+            param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(next)));
         xyModeBtn.setButtonText(Chaosillator::modeName(next));
         repaint();
     };
@@ -480,10 +483,43 @@ StepGrid::StepGrid(Sequencer& seq, VoiceBank& voices, juce::AudioProcessorValueT
     xyHoldBtn.onClick = [this] {
         const bool next = !chaosillatorRef.hold.load(std::memory_order_relaxed);
         chaosillatorRef.hold.store(next, std::memory_order_relaxed);
+        if (auto* param = apvtsRef.getParameter(ParamId::XY_HOLD))
+            param->setValueNotifyingHost(next ? 1.0f : 0.0f);
         xyHoldBtn.setToggleState(next, juce::dontSendNotification);
         repaint();
     };
     addChildComponent(xyHoldBtn);
+
+    xyMixBtn.setButtonText("100%");
+    xyMixBtn.setWantsKeyboardFocus(false);
+    xyMixBtn.setTooltip("Chaosillator Wet Mix (Click: 100% / 75% / 50% / 25%)");
+    xyMixBtn.onClick = [this] {
+        const float cur = chaosillatorRef.wetScale.load(std::memory_order_relaxed);
+        const float next = (cur > 0.85f) ? 0.75f : (cur > 0.60f) ? 0.50f : (cur > 0.35f) ? 0.25f : 1.0f;
+        chaosillatorRef.wetScale.store(next, std::memory_order_relaxed);
+        if (auto* param = apvtsRef.getParameter(ParamId::XY_MIX))
+            param->setValueNotifyingHost(next);
+        xyMixBtn.setButtonText(juce::String(static_cast<int>(std::lround(next * 100.0f))) + "%");
+        MusicalUnits::publishHud("XY MIX", ParamId::XY_MIX, next);
+        repaint();
+    };
+    addChildComponent(xyMixBtn);
+
+    xyResetBtn.setButtonText("CTR");
+    xyResetBtn.setWantsKeyboardFocus(false);
+    xyResetBtn.setTooltip("Center Chaosillator X-Y pad (50%/50%) and release Hold");
+    xyResetBtn.onClick = [this] {
+        chaosillatorRef.padX.store(0.5f, std::memory_order_relaxed);
+        chaosillatorRef.padY.store(0.5f, std::memory_order_relaxed);
+        chaosillatorRef.hold.store(false, std::memory_order_relaxed);
+        chaosillatorRef.engaged.store(false, std::memory_order_relaxed);
+        if (auto* px = apvtsRef.getParameter(ParamId::XY_X)) px->setValueNotifyingHost(0.5f);
+        if (auto* py = apvtsRef.getParameter(ParamId::XY_Y)) py->setValueNotifyingHost(0.5f);
+        if (auto* ph = apvtsRef.getParameter(ParamId::XY_HOLD)) ph->setValueNotifyingHost(0.0f);
+        xyHoldBtn.setToggleState(false, juce::dontSendNotification);
+        repaint();
+    };
+    addChildComponent(xyResetBtn);
 
     smplDeckBtn.setButtonText("DECK A");
     smplDeckBtn.setWantsKeyboardFocus(false);
@@ -1087,6 +1123,8 @@ void StepGrid::resized()
     xyTargetBtn.setVisible(showXy);
     xyModeBtn.setVisible(showXy);
     xyHoldBtn.setVisible(showXy);
+    xyMixBtn.setVisible(showXy);
+    xyResetBtn.setVisible(showXy);
     smplDeckBtn.setVisible(coreScreen == CoreScreen::Sampler);
     if (coreScreen == CoreScreen::Sampler)
     {
@@ -1100,9 +1138,13 @@ void StepGrid::resized()
         xyTargetBtn.setButtonText("TGT: " + juce::String(Chaosillator::targetName(chaosillatorRef.target.load(std::memory_order_relaxed))));
         xyModeBtn.setButtonText(Chaosillator::modeName(chaosillatorRef.mode.load(std::memory_order_relaxed)));
         xyHoldBtn.setToggleState(chaosillatorRef.hold.load(std::memory_order_relaxed), juce::dontSendNotification);
-        xyTargetBtn.setBounds(scr.getX() + 14,  scr.getY() + 28, 138, 22);
-        xyModeBtn.setBounds  (scr.getX() + 158, scr.getY() + 28, 86,  22);
-        xyHoldBtn.setBounds  (scr.getRight() - 80, scr.getY() + 28, 66, 22);
+        const int mixPct = static_cast<int>(std::lround(chaosillatorRef.wetScale.load(std::memory_order_relaxed) * 100.0f));
+        xyMixBtn.setButtonText(juce::String(mixPct) + "%");
+        xyTargetBtn.setBounds(scr.getX() + 14,      scr.getY() + 28, 120, 22);
+        xyModeBtn.setBounds  (scr.getX() + 138,     scr.getY() + 28, 66,  22);
+        xyMixBtn.setBounds   (scr.getX() + 208,     scr.getY() + 28, 44,  22);
+        xyResetBtn.setBounds (scr.getX() + 256,     scr.getY() + 28, 42,  22);
+        xyHoldBtn.setBounds  (scr.getRight() - 78,  scr.getY() + 28, 64,  22);
     }
 
     // ── Screen-Specific Interactive Controls inside mainScreenRect ──
@@ -1246,6 +1288,9 @@ void StepGrid::timerCallback()
         const bool hOn = chaosillatorRef.hold.load(std::memory_order_relaxed);
         if (xyHoldBtn.getToggleState() != hOn)
             xyHoldBtn.setToggleState(hOn, juce::dontSendNotification);
+        const auto mixText = juce::String(static_cast<int>(std::lround(chaosillatorRef.wetScale.load(std::memory_order_relaxed) * 100.0f))) + "%";
+        if (xyMixBtn.getButtonText() != mixText)
+            xyMixBtn.setButtonText(mixText);
     }
 
     repaint();
@@ -1336,12 +1381,9 @@ void StepGrid::paintChannelStrips(juce::Graphics& g)
         g.fillRoundedRectangle(hdr, 3.0f);
         g.setColour(juce::Colours::black.withAlpha(0.35f));
         g.drawHorizontalLine(static_cast<int>(hdr.getBottom()), hdr.getX() + 1.0f, hdr.getRight() - 1.0f);
-        if (ch < 4)
-        {
-            // Subtle Roland 909 silkscreen accent line under header
-            g.setColour(chCol.withAlpha(muted ? 0.12f : 0.32f));
-            g.drawHorizontalLine(static_cast<int>(hdr.getBottom()) - 1, hdr.getX() + 8.0f, hdr.getRight() - 8.0f);
-        }
+        // Subtle silkscreen accent line under header (uniform across all 8 channels)
+        g.setColour(chCol.withAlpha(muted ? 0.12f : 0.32f));
+        g.drawHorizontalLine(static_cast<int>(hdr.getBottom()) - 1, hdr.getX() + 8.0f, hdr.getRight() - 8.0f);
 
         // Minimal numbered channel indicator + geometric engine glyph (+ optional Trigger Halo!)
         const int vizM = SpaceColours::vizMode();
@@ -3228,12 +3270,38 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
     }
 
     // 1b. Tap rest of top CRT status bar to cycle Core Screen (SEQ -> MATRIX -> MIX -> LFO -> CHAOS -> SCOPE)
-    // Right-click on any channel's [1S] button -> Assignable FX & Step-Lock menu
+    // Right-click on any channel's [1S] button -> Assignable FX & Step-Lock menu;
+    // Right-click on any channel's vertical VOL fader -> MIDI CC Learn menu
     for (int ch = 0; ch < NUM_CH; ++ch)
     {
         if (e.eventComponent == &oneShotButtons[idx(ch)] && e.mods.isPopupMenu())
         {
             showSlotFxMenu(ch);
+            return;
+        }
+        if (e.eventComponent == volFaders[idx(ch)].get() && e.mods.isPopupMenu() && midiLearnRef != nullptr)
+        {
+            const juce::String volId = ParamId::vol(ch);
+            const int mappedCc = midiLearnRef->getMappedCc(volId);
+            juce::PopupMenu menu;
+            menu.addSectionHeader(juce::String(kChannelTitles[ch]) + " VOL FADER");
+            menu.addItem(1, mappedCc >= 0 ? ("MIDI Learn (CC " + juce::String(mappedCc) + ")...") : "MIDI Learn...");
+            if (mappedCc >= 0) menu.addItem(2, "Clear MIDI CC " + juce::String(mappedCc));
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(volFaders[idx(ch)].get()),
+                [this, volId, ch](int r) {
+                    if (r == 1)
+                    {
+                        midiLearnRef->toggleLearn(volId);
+                        MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + " VOL  MIDI LEARN — MOVE CC";
+                        MusicalUnits::hud().activeParamId = volId;
+                        MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+                    }
+                    else if (r == 2)
+                    {
+                        midiLearnRef->clearMapping(volId);
+                    }
+                    repaint();
+                });
             return;
         }
     }
@@ -3547,6 +3615,7 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
                     juce::PopupMenu menu;
                     menu.addSectionHeader("SAMPLER " + juce::String(activeSamplerIdx == 1 ? "B" : "A") + " // PAD " + juce::String(p + 1));
                     menu.addItem(100, "Load WAV / AIFF...");
+                    menu.addItem(101, "Clear Custom WAV", pad.hasCustom.load(std::memory_order_acquire));
                     menu.addItem(104, "Toggle Loop",    true, pad.loopEnabled.load(std::memory_order_relaxed));
                     menu.addItem(105, "Toggle Reverse", true, pad.reverse.load(std::memory_order_relaxed));
                     menu.addItem(106, "Mute Pad",       true, pad.muted.load(std::memory_order_relaxed));
@@ -3575,6 +3644,7 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
                         [this, p](int r) {
                             auto& bRef = activeChaosBus();
                             if (r == 100 && onRequestPadLoadWav) onRequestPadLoadWav(p);
+                            else if (r == 101) bRef.clearPadCustomFile(p, p % ChaosSampleBus::NUM_FACTORY_BANKS);
                             else if (r == 104) bRef.togglePadLoop(p);
                             else if (r == 105) bRef.togglePadReverse(p);
                             else if (r == 106) bRef.pads[static_cast<size_t>(p)].muted.store(
@@ -3636,6 +3706,8 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
             chaosillatorRef.padX.store(nx, std::memory_order_relaxed);
             chaosillatorRef.padY.store(ny, std::memory_order_relaxed);
             chaosillatorRef.engaged.store(true, std::memory_order_relaxed);
+            if (auto* px = apvtsRef.getParameter(ParamId::XY_X)) px->setValueNotifyingHost(nx);
+            if (auto* py = apvtsRef.getParameter(ParamId::XY_Y)) py->setValueNotifyingHost(ny);
             repaint();
         }
     }
@@ -3654,6 +3726,8 @@ void StepGrid::mouseDrag(const juce::MouseEvent& e)
         const float ny = std::clamp(1.0f - (static_cast<float>(e.y) - (padR.getY() + 8.0f)) / std::max(1.0f, padR.getHeight() - 16.0f), 0.0f, 1.0f);
         chaosillatorRef.padX.store(nx, std::memory_order_relaxed);
         chaosillatorRef.padY.store(ny, std::memory_order_relaxed);
+        if (auto* px = apvtsRef.getParameter(ParamId::XY_X)) px->setValueNotifyingHost(nx);
+        if (auto* py = apvtsRef.getParameter(ParamId::XY_Y)) py->setValueNotifyingHost(ny);
         repaint();
         return;
     }
@@ -3913,6 +3987,8 @@ void StepGrid::showSlotFxMenu(int ch)
     auto& cfg = slotFxPtr->config[static_cast<size_t>(ch)];
     const int curType = cfg.type.load(std::memory_order_relaxed);
     const int curMode = cfg.mode.load(std::memory_order_relaxed);
+    const float curMix = cfg.mix.load(std::memory_order_relaxed);
+    const float curPar = cfg.param.load(std::memory_order_relaxed);
 
     juce::PopupMenu menu;
     menu.addSectionHeader(juce::String(kChannelTitles[ch]) + " // ASSIGNABLE 1S FX");
@@ -3922,6 +3998,22 @@ void StepGrid::showSlotFxMenu(int ch)
     menu.addSectionHeader("TRIGGER MODE");
     for (int m = 0; m < SlotOneShotFx::ModeCount; ++m)
         menu.addItem(200 + m, SlotOneShotFx::modeName(m), true, curMode == m);
+    menu.addSeparator();
+    {
+        static constexpr int kMixVals[5] = { 25, 50, 75, 85, 100 };
+        juce::PopupMenu mixSub;
+        for (int i = 0; i < 5; ++i)
+            mixSub.addItem(400 + i, juce::String(kMixVals[i]) + "%", true,
+                           std::abs(curMix * 100.0f - static_cast<float>(kMixVals[i])) < 6.0f);
+        menu.addSubMenu("Wet Mix (" + juce::String(static_cast<int>(std::lround(curMix * 100.0f))) + "%)", mixSub);
+
+        static constexpr int kParVals[5] = { 0, 25, 50, 75, 100 };
+        juce::PopupMenu parSub;
+        for (int i = 0; i < 5; ++i)
+            parSub.addItem(500 + i, juce::String(kParVals[i]) + "%", true,
+                           std::abs(curPar * 100.0f - static_cast<float>(kParVals[i])) < 10.0f);
+        menu.addSubMenu("FX Intensity (" + juce::String(static_cast<int>(std::lround(curPar * 100.0f))) + "%)", parSub);
+    }
     menu.addSeparator();
     menu.addSectionHeader("STEP-LOCK QUICK PRESETS");
     menu.addItem(301, "Lock Beat 4 (Step 13)");
@@ -3933,6 +4025,8 @@ void StepGrid::showSlotFxMenu(int ch)
         [this, ch](int r) {
             if (r <= 0 || slotFxPtr == nullptr) return;
             auto& c = slotFxPtr->config[static_cast<size_t>(ch)];
+            static constexpr float kMixF[5] = { 0.25f, 0.50f, 0.75f, 0.85f, 1.00f };
+            static constexpr float kParF[5] = { 0.00f, 0.25f, 0.50f, 0.75f, 1.00f };
             if (r >= 100 && r < 100 + SlotOneShotFx::TypeCount)
             {
                 c.type.store(r - 100, std::memory_order_release);
@@ -3942,6 +4036,16 @@ void StepGrid::showSlotFxMenu(int ch)
             {
                 c.mode.store(r - 200, std::memory_order_release);
                 MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  1S MODE: " + SlotOneShotFx::modeName(r - 200);
+            }
+            else if (r >= 400 && r < 405)
+            {
+                c.mix.store(kMixF[r - 400], std::memory_order_release);
+                MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  1S MIX: " + juce::String(static_cast<int>(kMixF[r - 400] * 100.0f)) + "%";
+            }
+            else if (r >= 500 && r < 505)
+            {
+                c.param.store(kParF[r - 500], std::memory_order_release);
+                MusicalUnits::hud().text = juce::String(kChannelTitles[ch]) + "  1S PARAM: " + juce::String(static_cast<int>(kParF[r - 500] * 100.0f)) + "%";
             }
             else if (r == 301) sequencer.setFxLockPattern(ch, 1ULL << 12);
             else if (r == 302) sequencer.setFxLockPattern(ch, 1ULL << 15);

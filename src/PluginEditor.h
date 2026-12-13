@@ -122,6 +122,9 @@ private:
     juce::TextButton masterDrivePostButton;
     juce::TextButton masterClipButton;
     juce::TextButton masterCompMixButton;
+    juce::TextButton masterScButton;
+    void showSidechainMenu(juce::Component* target);
+    void showLimiterMenu();
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterFxBypassAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterLimAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterMonoCheckAtt;

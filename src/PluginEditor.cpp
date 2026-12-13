@@ -239,12 +239,13 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
     // Master Output Volume Fader (SSL vertical fader right next to OUT L/R meter!)
     masterVolFader = std::make_unique<juce::Slider>(juce::Slider::LinearVertical, juce::Slider::NoTextBox);
-    masterVolFader->setTooltip("Master Output Level (Double-click: 0.0 dB unity)");
+    masterVolFader->setTooltip("Master Output Level (Double-click: 0.0 dB unity | Right-click: MIDI Learn)");
     masterVolFader->setColour(juce::Slider::trackColourId, masterGold);
     masterVolFader->setDoubleClickReturnValue(true, 1.0);
     masterVolFader->onValueChange = [this] {
         MusicalUnits::publishHud("MASTER OUT", ParamId::MASTER_VOL, masterVolFader->getValue());
     };
+    masterVolFader->addMouseListener(this, false);
     masterVolAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         p.apvts, ParamId::MASTER_VOL, *masterVolFader);
     addAndMakeVisible(*masterVolFader);
@@ -301,11 +302,12 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         fader->onValueChange = [fPtr = fader.get(), paramId, hudName] {
             MusicalUnits::publishHud(hudName, paramId, fPtr->getValue());
         };
+        fader->addMouseListener(this, false);
         att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, paramId, *fader);
         addAndMakeVisible(*fader);
     };
-    makeSamplerFader(chaosVolFader,  chaosVolAttachment,  ParamId::CHAOS_VOL,   "SAMPLER A VOL", "Sampler A Output Level (Double-click: reset)");
-    makeSamplerFader(chaosBVolFader, chaosBVolAttachment, ParamId::CHAOS_B_VOL, "SAMPLER B VOL", "Sampler B Output Level (Double-click: reset)");
+    makeSamplerFader(chaosVolFader,  chaosVolAttachment,  ParamId::CHAOS_VOL,   "SAMPLER A VOL", "Sampler A Output Level (Double-click: reset | Right-click: MIDI Learn)");
+    makeSamplerFader(chaosBVolFader, chaosBVolAttachment, ParamId::CHAOS_B_VOL, "SAMPLER B VOL", "Sampler B Output Level (Double-click: reset | Right-click: MIDI Learn)");
 
     // Per-deck Sampler A & B MUTE / SOLO (36 px body lane) + Header WAV / STP / DCK / CLN pills
     for (int d = 0; d < 2; ++d)
@@ -377,10 +379,11 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
 
         samplerDuckBtn[d].setComponentID("compactPill");
         samplerDuckBtn[d].setButtonText("DCK");
-        samplerDuckBtn[d].setTooltip(dName + " Kick Sidechain Ducking ON/OFF");
+        samplerDuckBtn[d].setTooltip(dName + " Kick Sidechain Ducking ON/OFF (Right-Click: Sidechain Pro Menu)");
         samplerDuckBtn[d].setClickingTogglesState(true);
         samplerDuckAtt[d] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             p.apvts, d == 0 ? ParamId::CHAOS_DUCK : ParamId::CHAOS_B_DUCK, samplerDuckBtn[d]);
+        samplerDuckBtn[d].addMouseListener(this, false);
         addAndMakeVisible(samplerDuckBtn[d]);
 
         samplerCleanBtn[d].setComponentID("compactPill");
@@ -580,8 +583,9 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
     };
     wireMasterHeaderToggle(masterFxBypassButton,  "BYP",  "Master FX A/B Bypass (latency-compensated, click-free)",
                            ParamId::MASTER_FX_BYPASS, masterFxBypassAtt, "isoKill");
-    wireMasterHeaderToggle(masterLimButton,       "LIM",  "Master True-Peak Limiter ON/OFF (preserves DAW lookahead latency)",
+    wireMasterHeaderToggle(masterLimButton,       "LIM",  "Master True-Peak Limiter ON/OFF (Right-Click: Ceiling & Input Trim)",
                            ParamId::MASTER_LIM_ON, masterLimAtt);
+    masterLimButton.addMouseListener(this, false);
     wireMasterHeaderToggle(masterMonoCheckButton, "MONO", "Full-Band Mono Monitor Check (verify club PA mono compatibility)",
                            ParamId::MASTER_MONO_CHECK, masterMonoCheckAtt);
     wireMasterHeaderToggle(masterDimButton,       "DIM",  "Monitor Dim -18 dB (click-free)",
@@ -632,6 +636,12 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         repaint(0, getHeight() - MASTER_H, getWidth(), MASTER_H);
     };
     addAndMakeVisible(masterCompMixButton);
+
+    masterScButton.setComponentID("compactPill");
+    masterScButton.setButtonText("SC");
+    masterScButton.setTooltip("Sidechain Pro Engine (Hold, Curve, BPM Sync, Ghost Kick, Shelf Hz, FX/Sampler/Tom Ducking)");
+    masterScButton.onClick = [this] { showSidechainMenu(&masterScButton); };
+    addAndMakeVisible(masterScButton);
 
     themeButton.setComponentID("themeBtn");
     themeButton.setButtonText(uiCtx.palette.name);
@@ -1709,7 +1719,46 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
             showSamplerFxMenu(d);
             return;
         }
+        if (e.eventComponent == &samplerDuckBtn[d] && e.mods.isPopupMenu())
+        {
+            showSidechainMenu(&samplerDuckBtn[d]);
+            return;
+        }
     }
+    if (e.eventComponent == &masterLimButton && e.mods.isPopupMenu())
+    {
+        showLimiterMenu();
+        return;
+    }
+    // Right-click MIDI Learn on Master / Sampler A / Sampler B vertical VOL faders
+    auto checkFaderMidiLearn = [&](juce::Slider* fader, const char* paramId, const char* title) -> bool {
+        if (e.eventComponent != fader || !e.mods.isPopupMenu()) return false;
+        const juce::String pId(paramId);
+        const int mappedCc = processorRef.midiLearn.getMappedCc(pId);
+        juce::PopupMenu menu;
+        menu.addSectionHeader(juce::String(title) + " FADER");
+        menu.addItem(1, mappedCc >= 0 ? ("MIDI Learn (CC " + juce::String(mappedCc) + ")...") : "MIDI Learn...");
+        if (mappedCc >= 0) menu.addItem(2, "Clear MIDI CC " + juce::String(mappedCc));
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(fader),
+            [this, pId, title](int r) {
+                if (r == 1)
+                {
+                    processorRef.midiLearn.toggleLearn(pId);
+                    MusicalUnits::hud().text = juce::String(title) + "  MIDI LEARN — MOVE CC";
+                    MusicalUnits::hud().activeParamId = pId;
+                    MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+                }
+                else if (r == 2)
+                {
+                    processorRef.midiLearn.clearMapping(pId);
+                }
+                repaint();
+            });
+        return true;
+    };
+    if (checkFaderMidiLearn(masterVolFader.get(), ParamId::MASTER_VOL,  "MASTER OUT"))    return;
+    if (checkFaderMidiLearn(chaosVolFader.get(),  ParamId::CHAOS_VOL,   "SAMPLER A VOL")) return;
+    if (checkFaderMidiLearn(chaosBVolFader.get(), ParamId::CHAOS_B_VOL, "SAMPLER B VOL")) return;
     if (e.eventComponent == &dragWavButton && e.mods.isPopupMenu())
     {
         juce::PopupMenu menu;
@@ -2733,6 +2782,7 @@ void OldSchoolBoxView::resized()
     isoMidButton.setBounds (591, modY + 69, 42, 16);
     isoLowButton.setBounds (591, modY + 88, 42, 16);
     if (masterKnobs[7].knob) masterKnobs[7].knob->setBounds(650, fxKy, 46, 46); // WASH
+    masterScButton.setBounds(704, modY + 50, 36, 18);
     monoSubButton.setBounds(594, modY + 114, 66, 18);
     killSubButton.setBounds(664, modY + 114, 60, 18);
 
@@ -2760,6 +2810,7 @@ void OldSchoolBoxView::updateMasterFaceVisibility()
     masterDrivePostButton.setVisible(faceA);
     masterClipButton.setVisible(faceA);
     masterCompMixButton.setVisible(faceA);
+    masterScButton.setVisible(faceA);
     isoHighButton.setVisible(faceA);
     isoMidButton.setVisible(faceA);
     isoLowButton.setVisible(faceA);
@@ -2879,6 +2930,8 @@ void OldSchoolBoxView::showSamplerFxMenu(int deckIdx)
     auto& cfg = processorRef.slotFx.config[static_cast<size_t>(slot)];
     const int curType = cfg.type.load(std::memory_order_relaxed);
     const int curMode = cfg.mode.load(std::memory_order_relaxed);
+    const float curMix = cfg.mix.load(std::memory_order_relaxed);
+    const float curPar = cfg.param.load(std::memory_order_relaxed);
     const juce::String dName = (deckIdx == 0) ? "SAMPLER A" : "SAMPLER B";
 
     juce::PopupMenu menu;
@@ -2889,11 +2942,29 @@ void OldSchoolBoxView::showSamplerFxMenu(int deckIdx)
     menu.addSectionHeader("TRIGGER MODE");
     for (int m = 0; m < SlotOneShotFx::ModeCount; ++m)
         menu.addItem(200 + m, SlotOneShotFx::modeName(m), true, curMode == m);
+    menu.addSeparator();
+    {
+        static constexpr int kMixVals[5] = { 25, 50, 75, 85, 100 };
+        juce::PopupMenu mixSub;
+        for (int i = 0; i < 5; ++i)
+            mixSub.addItem(400 + i, juce::String(kMixVals[i]) + "%", true,
+                           std::abs(curMix * 100.0f - static_cast<float>(kMixVals[i])) < 6.0f);
+        menu.addSubMenu("Wet Mix (" + juce::String(static_cast<int>(std::lround(curMix * 100.0f))) + "%)", mixSub);
+
+        static constexpr int kParVals[5] = { 0, 25, 50, 75, 100 };
+        juce::PopupMenu parSub;
+        for (int i = 0; i < 5; ++i)
+            parSub.addItem(500 + i, juce::String(kParVals[i]) + "%", true,
+                           std::abs(curPar * 100.0f - static_cast<float>(kParVals[i])) < 10.0f);
+        menu.addSubMenu("FX Intensity (" + juce::String(static_cast<int>(std::lround(curPar * 100.0f))) + "%)", parSub);
+    }
 
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&samplerFxBtn[deckIdx]),
         [this, slot, dName](int r) {
             if (r <= 0) return;
             auto& c = processorRef.slotFx.config[static_cast<size_t>(slot)];
+            static constexpr float kMixF[5] = { 0.25f, 0.50f, 0.75f, 0.85f, 1.00f };
+            static constexpr float kParF[5] = { 0.00f, 0.25f, 0.50f, 0.75f, 1.00f };
             if (r >= 100 && r < 100 + SlotOneShotFx::TypeCount)
             {
                 c.type.store(r - 100, std::memory_order_release);
@@ -2904,8 +2975,160 @@ void OldSchoolBoxView::showSamplerFxMenu(int deckIdx)
                 c.mode.store(r - 200, std::memory_order_release);
                 MusicalUnits::hud().text = dName + "  MODE: " + SlotOneShotFx::modeName(r - 200);
             }
+            else if (r >= 400 && r < 405)
+            {
+                c.mix.store(kMixF[r - 400], std::memory_order_release);
+                MusicalUnits::hud().text = dName + "  FX MIX: " + juce::String(static_cast<int>(kMixF[r - 400] * 100.0f)) + "%";
+            }
+            else if (r >= 500 && r < 505)
+            {
+                c.param.store(kParF[r - 500], std::memory_order_release);
+                MusicalUnits::hud().text = dName + "  FX PARAM: " + juce::String(static_cast<int>(kParF[r - 500] * 100.0f)) + "%";
+            }
             MusicalUnits::hud().activeParamId.clear();
             MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+            repaint();
+        });
+}
+
+void OldSchoolBoxView::showLimiterMenu()
+{
+    const float curCeil = processorRef.apvts.getRawParameterValue(ParamId::MASTER_LIM_CEIL)->load();
+    const float curTrim = processorRef.apvts.getRawParameterValue(ParamId::MASTER_LIM_TRIM)->load();
+
+    static constexpr float kCeils[6] = { -0.3f, -0.5f, -1.0f, -1.5f, -2.0f, -3.0f };
+    static constexpr float kTrims[8] = { -6.0f, -3.0f, -1.5f, 0.0f, 1.5f, 3.0f, 4.5f, 6.0f };
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader("MASTER TRUE-PEAK LIMITER");
+    {
+        juce::PopupMenu ceilSub;
+        for (int i = 0; i < 6; ++i)
+            ceilSub.addItem(100 + i, juce::String(kCeils[i], 1) + " dBTP" + (i == 0 ? " (Club)" : (i == 2 ? " (Streaming)" : "")),
+                            true, std::abs(curCeil - kCeils[i]) < 0.06f);
+        menu.addSubMenu("Ceiling (" + juce::String(curCeil, 1) + " dBTP)", ceilSub);
+    }
+    {
+        juce::PopupMenu trimSub;
+        for (int i = 0; i < 8; ++i)
+        {
+            const juce::String lbl = (kTrims[i] > 0.0f ? "+" : "") + juce::String(kTrims[i], 1) + " dB"
+                                   + (std::abs(kTrims[i]) < 0.05f ? " (Nominal)" : "");
+            trimSub.addItem(200 + i, lbl, true, std::abs(curTrim - kTrims[i]) < 0.06f);
+        }
+        menu.addSubMenu("Input Trim (" + juce::String(curTrim >= 0.0f ? "+" : "") + juce::String(curTrim, 1) + " dB)", trimSub);
+    }
+
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&masterLimButton),
+        [this](int r) {
+            if (r >= 100 && r < 106)
+            {
+                const float v = kCeils[r - 100];
+                if (auto* p = processorRef.apvts.getParameter(ParamId::MASTER_LIM_CEIL))
+                    p->setValueNotifyingHost(p->convertTo0to1(v));
+                MusicalUnits::publishHud("LIM CEILING", ParamId::MASTER_LIM_CEIL, v);
+            }
+            else if (r >= 200 && r < 208)
+            {
+                const float v = kTrims[r - 200];
+                if (auto* p = processorRef.apvts.getParameter(ParamId::MASTER_LIM_TRIM))
+                    p->setValueNotifyingHost(p->convertTo0to1(v));
+                MusicalUnits::publishHud("LIM TRIM", ParamId::MASTER_LIM_TRIM, v);
+            }
+            repaint();
+        });
+}
+
+void OldSchoolBoxView::showSidechainMenu(juce::Component* target)
+{
+    auto rawVal = [&](const char* id) { return processorRef.apvts.getRawParameterValue(id)->load(); };
+    const float curHold    = rawVal(ParamId::SC_HOLD);
+    const int   curCurve   = static_cast<int>(std::lround(rawVal(ParamId::SC_CURVE)));
+    const int   curSync    = static_cast<int>(std::lround(rawVal(ParamId::SC_SYNC)));
+    const bool  curGhost   = rawVal(ParamId::SC_GHOST) > 0.5f;
+    const bool  curB1Low   = rawVal(ParamId::SC_BASS1_LOWBAND) > 0.5f;
+    const bool  curB2Low   = rawVal(ParamId::SC_BASS2_LOWBAND) > 0.5f;
+    const float curShelfHz = rawVal(ParamId::SC_SHELF_HZ);
+    const float curFxDep   = rawVal(ParamId::SC_FX_DEPTH);
+    const float curSmpDep  = rawVal(ParamId::SC_SAMPLER_DEPTH);
+    const float curTomDep  = rawVal(ParamId::SC_TOM_DEPTH);
+    const float curRel     = rawVal(ParamId::SC_RELEASE);
+
+    static constexpr float kHolds[5]    = { 0.0f, 0.015f, 0.030f, 0.050f, 0.080f };
+    static constexpr const char* kCurves[4] = { "EXP (Punchy)", "LIN (Linear)", "S-CURVE (Smooth)", "CONVEX (Hard Pump)" };
+    static constexpr const char* kSyncs[6]  = { "FREE (ms)", "1/16", "1/8", "1/8 Dotted", "1/4", "1/2" };
+    static constexpr float kRels[5]     = { 0.05f, 0.10f, 0.15f, 0.25f, 0.40f };
+    static constexpr float kShelves[5]  = { 100.0f, 150.0f, 200.0f, 250.0f, 300.0f };
+    static constexpr float kDepths[5]   = { 0.0f, 0.25f, 0.45f, 0.70f, 0.90f };
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader("SIDECHAIN PUMP ENGINE");
+
+    {
+        juce::PopupMenu sub;
+        for (int i = 0; i < 4; ++i) sub.addItem(100 + i, kCurves[i], true, curCurve == i);
+        menu.addSubMenu("Curve: " + juce::String(kCurves[std::clamp(curCurve, 0, 3)]), sub);
+    }
+    {
+        juce::PopupMenu sub;
+        for (int i = 0; i < 6; ++i) sub.addItem(110 + i, kSyncs[i], true, curSync == i);
+        menu.addSubMenu("Release Sync: " + juce::String(kSyncs[std::clamp(curSync, 0, 5)]), sub);
+    }
+    {
+        juce::PopupMenu sub;
+        for (int i = 0; i < 5; ++i)
+            sub.addItem(120 + i, juce::String(static_cast<int>(std::lround(kRels[i] * 1000.0f))) + " ms",
+                        true, std::abs(curRel - kRels[i]) < 0.02f);
+        menu.addSubMenu("Free Release (" + juce::String(static_cast<int>(std::lround(curRel * 1000.0f))) + " ms)", sub);
+    }
+    {
+        juce::PopupMenu sub;
+        for (int i = 0; i < 5; ++i)
+            sub.addItem(130 + i, juce::String(static_cast<int>(std::lround(kHolds[i] * 1000.0f))) + " ms",
+                        true, std::abs(curHold - kHolds[i]) < 0.005f);
+        menu.addSubMenu("Peak Hold (" + juce::String(static_cast<int>(std::lround(curHold * 1000.0f))) + " ms)", sub);
+    }
+    menu.addSeparator();
+    menu.addItem(200, "Ghost Kick (Duck Even When Kick Muted)", true, curGhost);
+    menu.addItem(201, "BASS 1 Low-Band Shelf Only (Unchecked = Full-Band)", true, curB1Low);
+    menu.addItem(202, "ACID 2 Low-Band Shelf Only (Unchecked = Full-Band)", true, curB2Low);
+    {
+        juce::PopupMenu sub;
+        for (int i = 0; i < 5; ++i)
+            sub.addItem(210 + i, juce::String(static_cast<int>(kShelves[i])) + " Hz",
+                        true, std::abs(curShelfHz - kShelves[i]) < 15.0f);
+        menu.addSubMenu("Low-Band Shelf (" + juce::String(static_cast<int>(std::lround(curShelfHz))) + " Hz)", sub);
+    }
+    menu.addSeparator();
+    auto addDepthSub = [&](const juce::String& title, float cur, int baseId) {
+        juce::PopupMenu sub;
+        for (int i = 0; i < 5; ++i)
+            sub.addItem(baseId + i, juce::String(static_cast<int>(std::lround(kDepths[i] * 100.0f))) + "%",
+                        true, std::abs(cur - kDepths[i]) < 0.08f);
+        menu.addSubMenu(title + " (" + juce::String(static_cast<int>(std::lround(cur * 100.0f))) + "%)", sub);
+    };
+    addDepthSub("Master FX Wet Duck", curFxDep,  300);
+    addDepthSub("Sampler A/B Duck",   curSmpDep, 310);
+    addDepthSub("Tom / Percs Duck",   curTomDep, 320);
+
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target ? target : &masterScButton),
+        [this](int r) {
+            auto setP = [&](const char* id, float val, const char* hud) {
+                if (auto* p = processorRef.apvts.getParameter(id))
+                    p->setValueNotifyingHost(p->convertTo0to1(val));
+                MusicalUnits::publishHud(hud, id, val);
+            };
+            if (r >= 100 && r < 104) setP(ParamId::SC_CURVE, static_cast<float>(r - 100), "SC CURVE");
+            else if (r >= 110 && r < 116) setP(ParamId::SC_SYNC, static_cast<float>(r - 110), "SC SYNC");
+            else if (r >= 120 && r < 125) setP(ParamId::SC_RELEASE, kRels[r - 120], "SC RELEASE");
+            else if (r >= 130 && r < 135) setP(ParamId::SC_HOLD, kHolds[r - 130], "SC HOLD");
+            else if (r == 200) setP(ParamId::SC_GHOST, processorRef.apvts.getRawParameterValue(ParamId::SC_GHOST)->load() > 0.5f ? 0.0f : 1.0f, "SC GHOST");
+            else if (r == 201) setP(ParamId::SC_BASS1_LOWBAND, processorRef.apvts.getRawParameterValue(ParamId::SC_BASS1_LOWBAND)->load() > 0.5f ? 0.0f : 1.0f, "SC B1 BAND");
+            else if (r == 202) setP(ParamId::SC_BASS2_LOWBAND, processorRef.apvts.getRawParameterValue(ParamId::SC_BASS2_LOWBAND)->load() > 0.5f ? 0.0f : 1.0f, "SC B2 BAND");
+            else if (r >= 210 && r < 215) setP(ParamId::SC_SHELF_HZ, kShelves[r - 210], "SC SHELF");
+            else if (r >= 300 && r < 305) setP(ParamId::SC_FX_DEPTH, kDepths[r - 300], "SC FX DEPTH");
+            else if (r >= 310 && r < 315) setP(ParamId::SC_SAMPLER_DEPTH, kDepths[r - 310], "SC SMP DEPTH");
+            else if (r >= 320 && r < 325) setP(ParamId::SC_TOM_DEPTH, kDepths[r - 320], "SC TOM DEPTH");
             repaint();
         });
 }

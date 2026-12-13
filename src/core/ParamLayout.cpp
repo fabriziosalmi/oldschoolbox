@@ -170,7 +170,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     addF(ParamId::CHAOS_DENSITY, "Chaos Density", 0.f, 1.f, 0.01f, 0.45f);
     addF(ParamId::CHAOS_GATE,    "Chaos Gate",    0.f, 1.f, 0.01f, 0.50f);
     addF(ParamId::CHAOS_GRIT,    "Chaos Grit",    0.f, 1.f, 0.01f, 0.45f);
-    addF(ParamId::CHAOS_PITCH,   "Chaos Pitch",   0.f, 1.f, 0.01f, 0.40f);
+    addF(ParamId::CHAOS_PITCH,   "Chaos Pitch",   0.f, 1.f, 0.01f, 0.35f);
     addF(ParamId::CHAOS_VOL,     "Chaos Volume",  0.f, 1.f, 0.01f, 0.65f);
     layout.add(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamId::CHAOS_CLEAN, 1 }, "Sampler A Clean", false));
@@ -184,7 +184,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     addF(ParamId::CHAOS_B_DENSITY, "Sampler B Density", 0.f, 1.f, 0.01f, 0.40f);
     addF(ParamId::CHAOS_B_GATE,    "Sampler B Gate",    0.f, 1.f, 0.01f, 0.50f);
     addF(ParamId::CHAOS_B_GRIT,    "Sampler B Grit",    0.f, 1.f, 0.01f, 0.35f);
-    addF(ParamId::CHAOS_B_PITCH,   "Sampler B Pitch",   0.f, 1.f, 0.01f, 0.45f);
+    addF(ParamId::CHAOS_B_PITCH,   "Sampler B Pitch",   0.f, 1.f, 0.01f, 0.35f);
     addF(ParamId::CHAOS_B_VOL,     "Sampler B Volume",  0.f, 1.f, 0.01f, 0.65f);
     layout.add(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamId::CHAOS_B_CLEAN, 1 }, "Sampler B Clean", false));
@@ -220,6 +220,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     layout.add(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamId::MASTER_LIM_ON, 1 }, "Master Limiter", true));
     addF(ParamId::MASTER_LIM_CEIL, "Master Ceiling", -3.0f, -0.3f, 0.1f, -0.3f);
+    addF(ParamId::MASTER_LIM_TRIM, "Master Lim Trim", -6.0f, 6.0f, 0.1f, 0.0f);
     addF(ParamId::MASTER_COMP_MIX, "Glue NY Mix", 0.f, 1.f, 0.01f, 1.0f);
     layout.add(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamId::MASTER_DRIVE_POST, 1 }, "Drive Post-FX", false));

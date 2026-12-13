@@ -120,9 +120,80 @@ public:
             vt.removeChild(oldSeq, nullptr);
     }
 
+    void captureSamplerToScene(int slot) noexcept
+    {
+        if (slot < 0 || slot >= Scenes::COUNT) return;
+        auto& sc = scenes[idx(slot)];
+        auto capDeck = [&](int d, const ChaosSampleBus& bus) {
+            auto& dst = sc.samplers[d];
+            dst.loopMode       = static_cast<uint8_t>(std::clamp(bus.loopMode.load(std::memory_order_relaxed), 0, 4));
+            dst.userReverse    = bus.userReverse.load(std::memory_order_relaxed) ? 1 : 0;
+            dst.deckMute       = samplerMute[static_cast<size_t>(d)].load(std::memory_order_relaxed) ? 1 : 0;
+            dst.deckSolo       = samplerSolo[static_cast<size_t>(d)].load(std::memory_order_relaxed) ? 1 : 0;
+            dst.sliceStartNorm = bus.sliceStartNorm.load(std::memory_order_relaxed);
+            for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+            {
+                const auto& sp = bus.pads[static_cast<size_t>(p)];
+                auto& dp = dst.pads[p];
+                dp.bankIdx     = static_cast<uint8_t>(std::clamp(sp.bankIdx.load(std::memory_order_relaxed), 0, ChaosSampleBus::CUSTOM_BANK_IDX));
+                dp.loopEnabled = sp.loopEnabled.load(std::memory_order_relaxed) ? 1 : 0;
+                dp.reverse     = sp.reverse.load(std::memory_order_relaxed) ? 1 : 0;
+                dp.muted       = sp.muted.load(std::memory_order_relaxed) ? 1 : 0;
+                dp.chokeGroup  = static_cast<uint8_t>(std::clamp(sp.chokeGroup.load(std::memory_order_relaxed), 0, 2));
+                dp.gain        = sp.gain.load(std::memory_order_relaxed);
+                dp.pitchSemis  = sp.pitchSemis.load(std::memory_order_relaxed);
+                dp.pan         = sp.pan.load(std::memory_order_relaxed);
+                dp.sliceStart  = sp.sliceStart.load(std::memory_order_relaxed);
+                dp.sliceEnd    = sp.sliceEnd.load(std::memory_order_relaxed);
+                dp.attackMs    = sp.attackMs.load(std::memory_order_relaxed);
+                dp.decayNorm   = sp.decayNorm.load(std::memory_order_relaxed);
+                dp.seqPattern  = sp.seqPattern.load(std::memory_order_relaxed);
+            }
+        };
+        capDeck(0, chaosBus);
+        capDeck(1, chaosBusB);
+        sc.hasSamplerState = true;
+    }
+
+    void applySamplerFromScene(int slot) noexcept
+    {
+        if (slot < 0 || slot >= Scenes::COUNT) return;
+        const auto& sc = scenes[idx(slot)];
+        if (!sc.hasSamplerState) return;
+        auto appDeck = [&](int d, ChaosSampleBus& bus) {
+            const auto& src = sc.samplers[d];
+            bus.loopMode.store(std::clamp<int>(src.loopMode, 0, 4), std::memory_order_relaxed);
+            bus.userReverse.store(src.userReverse != 0, std::memory_order_relaxed);
+            samplerMute[static_cast<size_t>(d)].store(src.deckMute != 0, std::memory_order_relaxed);
+            samplerSolo[static_cast<size_t>(d)].store(src.deckSolo != 0, std::memory_order_relaxed);
+            bus.sliceStartNorm.store(std::clamp(src.sliceStartNorm, 0.0f, 0.95f), std::memory_order_relaxed);
+            for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+            {
+                const auto& sp = src.pads[p];
+                auto& dp = bus.pads[static_cast<size_t>(p)];
+                dp.bankIdx.store(std::clamp<int>(sp.bankIdx, 0, ChaosSampleBus::CUSTOM_BANK_IDX), std::memory_order_release);
+                dp.loopEnabled.store(sp.loopEnabled != 0, std::memory_order_release);
+                dp.reverse.store(sp.reverse != 0, std::memory_order_release);
+                dp.muted.store(sp.muted != 0, std::memory_order_release);
+                dp.chokeGroup.store(std::clamp<int>(sp.chokeGroup, 0, 2), std::memory_order_release);
+                dp.gain.store(std::clamp(sp.gain, 0.0f, 1.2f), std::memory_order_release);
+                dp.pitchSemis.store(std::clamp(sp.pitchSemis, -12.0f, 12.0f), std::memory_order_release);
+                dp.pan.store(std::clamp(sp.pan, 0.0f, 1.0f), std::memory_order_release);
+                dp.sliceStart.store(std::clamp(sp.sliceStart, 0.0f, 0.94f), std::memory_order_release);
+                dp.sliceEnd.store(std::clamp(sp.sliceEnd, 0.05f, 1.0f), std::memory_order_release);
+                dp.attackMs.store(std::clamp(sp.attackMs, 1.5f, 250.0f), std::memory_order_release);
+                dp.decayNorm.store(std::clamp(sp.decayNorm, 0.02f, 1.0f), std::memory_order_release);
+                dp.seqPattern.store(sp.seqPattern, std::memory_order_release);
+            }
+        };
+        appDeck(0, chaosBus);
+        appDeck(1, chaosBusB);
+    }
+
     void captureSceneParams(int slot)
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
+        captureSamplerToScene(slot);
         auto cleanState = apvts.copyState();
         stripSeqChildren(cleanState);
         sceneParams[idx(slot)] = std::move(cleanState);
@@ -141,6 +212,7 @@ public:
     void applySceneParamsAudioThread(int slot) noexcept
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
+        applySamplerFromScene(slot);
         const auto& snap = sceneParamSnapshots[idx(slot)];
         if (!snap.valid.load(std::memory_order_acquire)) return;
         const size_t n = sceneParamEntries.size();
@@ -156,6 +228,7 @@ public:
     void applySceneParams(int slot)
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
+        applySamplerFromScene(slot);
         if (sceneParams[idx(slot)].isValid())
         {
             auto cleanState = sceneParams[idx(slot)].createCopy();

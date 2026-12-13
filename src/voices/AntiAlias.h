@@ -54,7 +54,7 @@ struct FirDecimator
 
     void prepare(double osRate)
     {
-        const double fc = 20500.0;                 // just below base Nyquist (22.05k @ 44.1k out)
+        const double fc = 19200.0;                 // clean Blackman stopband below 22.05 kHz Nyquist @ 44.1 kHz
         const double wc = 2.0 * Dsp::PI * fc / osRate;
         const double m  = (TAPS - 1) / 2.0;
         double sum = 0.0;

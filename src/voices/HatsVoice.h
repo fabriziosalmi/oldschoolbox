@@ -95,11 +95,32 @@ public:
         envState = ringState = 1.0f;
     }
 
-    bool isActive() const { return samplesRemaining > 0; }
+    void choke() noexcept
+    {
+        if (samplesRemaining > 0)
+        {
+            declickTail = std::clamp(declickTail + lastOut, -0.98f, 0.98f);
+            samplesRemaining = 0;
+        }
+    }
+
+    bool isActive() const { return samplesRemaining > 0 || std::abs(declickTail) > 1.0e-5f; }
 
     float tick()
     {
-        if (samplesRemaining <= 0) return 0.0f;
+        if (samplesRemaining <= 0)
+        {
+            if (std::abs(declickTail) > 1.0e-5f)
+            {
+                const float out = declickTail;
+                declickTail *= declickCoeff;
+                lastOut = out;
+                return out;
+            }
+            declickTail = 0.0f;
+            lastOut = 0.0f;
+            return 0.0f;
+        }
         --samplesRemaining;
 
         envState  *= envCoeff;

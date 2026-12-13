@@ -233,10 +233,10 @@ bool VoiceBank::isActive(int ch) const
 
 void VoiceBank::renderBus(int ch, float* L, float* R, int n, float vol)
 {
-    const float gain = vol * (validBus(ch) ? channelVelocity[busIndex(ch)] : 1.0f);
-
-    // For bass channels: apply sidechain ducking per-sample, below SC_SHELF_HZ or full band
+    // For bass channels: apply sidechain ducking per-sample, below SC_SHELF_HZ or full band.
+    // BassVoice::tick() already scales output linearly by vel, so avoid double vel^2 attenuation.
     const bool isBass = (ch == OsbBus::BASS1 || ch == OsbBus::BASS2);
+    const float gain = isBass ? vol : (vol * (validBus(ch) ? channelVelocity[busIndex(ch)] : 1.0f));
     const bool isTomPerc = (ch == OsbBus::TOM || ch == OsbBus::PERC1 || ch == OsbBus::PERC2);
     const int scIdx = ch - OsbBus::BASS1;  // 0 or 1
     const auto sc = isBass ? bassIndex(scIdx) : std::size_t {};

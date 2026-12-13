@@ -41,7 +41,7 @@ namespace ParamText
             || id == PERC1_DECAY || id == PERC2_DECAY || id == BASS1_DECAY || id == BASS2_DECAY
             || id == SC_RELEASE || id == SC_HOLD || id == DELAY_TIME)
             return { Kind::Seconds };
-        if (id == MASTER_LIM_CEIL)
+        if (id == MASTER_LIM_CEIL || id == MASTER_LIM_TRIM)
             return { Kind::Db };
         if (id.startsWith("vol_") || id == CHAOS_VOL || id == CHAOS_B_VOL || id == MASTER_VOL)
             return { Kind::Gain };

@@ -403,6 +403,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     const float clipTarget     = apvts.getRawParameterValue(ParamId::MASTER_CLIP)->load();
     const bool  limOn          = apvts.getRawParameterValue(ParamId::MASTER_LIM_ON)->load() > 0.5f;
     const float limCeilDb      = apvts.getRawParameterValue(ParamId::MASTER_LIM_CEIL)->load();
+    const float limTrimDb      = apvts.getRawParameterValue(ParamId::MASTER_LIM_TRIM)->load();
     const bool  monoCheckOn    = apvts.getRawParameterValue(ParamId::MASTER_MONO_CHECK)->load() > 0.5f;
     const bool  dimOn          = apvts.getRawParameterValue(ParamId::MASTER_DIM)->load() > 0.5f;
     const bool  chaosClean     = apvts.getRawParameterValue(ParamId::CHAOS_CLEAN)->load() > 0.5f;
@@ -437,6 +438,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     glueComp.setMix(compMixTarget);
     masterLimiter.setBypass(!limOn);
     masterLimiter.setCeilingDb(limCeilDb);
+    masterLimiter.setHeadroomDb(-1.5f + limTrimDb);
 
     // True 1-sample-accurate sub-block splitting: split audio rendering at every scheduled
     // sequencer event's exact sampleOffset (identical timing at 32 or 2048 samples!)
@@ -533,7 +535,9 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             }
             gSm = gTarget > gSm ? std::min(gTarget, gSm + toggleRampStep)
                                 : std::max(gTarget, gSm - toggleRampStep);
-            const float s = tmpL[i] * vSm * gSm;  // mono render
+            float mono = tmpL[i];
+            channelFx.processPreFaderMono(voice, mono); // pre-fader mono saturation/HPF (level-invariant drive)
+            const float s = mono * vSm * gSm;
             tmpL[i] = s * cL;
             tmpR[i] = s * cR;
         }
@@ -563,7 +567,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             const double ppqPerSmp = static_cast<double>(activeBpm) / (60.0 * std::max(8000.0, currentSampleRate));
             for (int i = 0; i < blockSize; ++i)
             {
-                channelFx.processSample(voice, tmpL[i], tmpR[i], activeBpm, chunkPpq + static_cast<double>(i) * ppqPerSmp);
+                channelFx.processSample(voice, tmpL[i], tmpR[i], activeBpm, chunkPpq + static_cast<double>(i) * ppqPerSmp, /*postFaderOnly=*/true);
                 slotFx.processSample(voice, tmpL[i], tmpR[i], activeBpm, activeAcidScale);
             }
         }
@@ -1153,7 +1157,7 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
     {
         const auto& sc = scenes[idx(i)];
         juce::ValueTree scNode("SCENE");
-        scNode.setProperty("version", 1, nullptr);
+        scNode.setProperty("version", 2, nullptr);
         scNode.setProperty("index", i, nullptr);
 
         for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
@@ -1161,6 +1165,7 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
             scNode.setProperty("p"  + juce::String(ch), static_cast<juce::int64>(sc.patterns[ch]), nullptr);
             scNode.setProperty("l"  + juce::String(ch), static_cast<int>(sc.patternLengths[ch]), nullptr);
             scNode.setProperty("hm" + juce::String(ch), static_cast<int>(sc.humanize[ch]), nullptr);
+            scNode.setProperty("fxl" + juce::String(ch), static_cast<juce::int64>(sc.fxLockMask[ch]), nullptr);
 
             juce::MemoryBlock vb(sc.velocities[ch], static_cast<size_t>(Sequencer::MAX_STEPS));
             scNode.setProperty("vel" + juce::String(ch), vb.toBase64Encoding(), nullptr);
@@ -1181,6 +1186,39 @@ void OldSchoolBoxProcessor::getStateInformation(juce::MemoryBlock& destData)
 
             juce::MemoryBlock nb(sc.bassNoteOffsets[bi], static_cast<size_t>(Sequencer::MAX_STEPS));
             scNode.setProperty("bno" + juce::String(bi), nb.toBase64Encoding(), nullptr);
+        }
+
+        if (sc.hasSamplerState)
+        {
+            for (int d = 0; d < 2; ++d)
+            {
+                const auto& sd = sc.samplers[d];
+                juce::ValueTree smpNode(d == 0 ? "SCENE_SMP0" : "SCENE_SMP1");
+                smpNode.setProperty("lm",  static_cast<int>(sd.loopMode), nullptr);
+                smpNode.setProperty("urv", static_cast<int>(sd.userReverse), nullptr);
+                smpNode.setProperty("dmt", static_cast<int>(sd.deckMute), nullptr);
+                smpNode.setProperty("dsl", static_cast<int>(sd.deckSolo), nullptr);
+                smpNode.setProperty("usl", static_cast<double>(sd.sliceStartNorm), nullptr);
+                for (int p = 0; p < 4; ++p)
+                {
+                    const auto& sp = sd.pads[p];
+                    const juce::String ps(p);
+                    smpNode.setProperty("b"  + ps, static_cast<int>(sp.bankIdx), nullptr);
+                    smpNode.setProperty("lp" + ps, static_cast<int>(sp.loopEnabled), nullptr);
+                    smpNode.setProperty("rv" + ps, static_cast<int>(sp.reverse), nullptr);
+                    smpNode.setProperty("mt" + ps, static_cast<int>(sp.muted), nullptr);
+                    smpNode.setProperty("cg" + ps, static_cast<int>(sp.chokeGroup), nullptr);
+                    smpNode.setProperty("gn" + ps, static_cast<double>(sp.gain), nullptr);
+                    smpNode.setProperty("pt" + ps, static_cast<double>(sp.pitchSemis), nullptr);
+                    smpNode.setProperty("pn" + ps, static_cast<double>(sp.pan), nullptr);
+                    smpNode.setProperty("sl" + ps, static_cast<double>(sp.sliceStart), nullptr);
+                    smpNode.setProperty("se" + ps, static_cast<double>(sp.sliceEnd), nullptr);
+                    smpNode.setProperty("ak" + ps, static_cast<double>(sp.attackMs), nullptr);
+                    smpNode.setProperty("dc" + ps, static_cast<double>(sp.decayNorm), nullptr);
+                    smpNode.setProperty("sq" + ps, static_cast<int>(sp.seqPattern), nullptr);
+                }
+                scNode.addChild(smpNode, -1, nullptr);
+            }
         }
 
         if (sceneParams[idx(i)].isValid())
@@ -1443,6 +1481,7 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
                 sc.patterns[ch]       = static_cast<uint64_t>(static_cast<juce::int64>(scNode.getProperty("p" + juce::String(ch), 0)));
                 sc.patternLengths[ch] = static_cast<uint8_t>(std::clamp(static_cast<int>(scNode.getProperty("l" + juce::String(ch), 16)), 1, 64));
                 sc.humanize[ch]       = static_cast<int>(scNode.getProperty("hm" + juce::String(ch), 0)) != 0 ? 1 : 0;
+                sc.fxLockMask[ch]     = static_cast<uint64_t>(static_cast<juce::int64>(scNode.getProperty("fxl" + juce::String(ch), 0)));
 
                 for (int s = 0; s < Sequencer::MAX_STEPS; ++s)
                 {
@@ -1478,6 +1517,37 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
                     nb.fromBase64Encoding(bnoStr);
                     if (static_cast<int>(nb.getSize()) >= Sequencer::MAX_STEPS)
                         std::memcpy(sc.bassNoteOffsets[bi], nb.getData(), static_cast<size_t>(Sequencer::MAX_STEPS));
+                }
+            }
+            for (int d = 0; d < 2; ++d)
+            {
+                if (auto smpNode = scNode.getChildWithName(d == 0 ? "SCENE_SMP0" : "SCENE_SMP1"); smpNode.isValid())
+                {
+                    auto& sd = sc.samplers[d];
+                    sd.loopMode       = static_cast<uint8_t>(std::clamp(static_cast<int>(smpNode.getProperty("lm", 0)), 0, 4));
+                    sd.userReverse    = static_cast<int>(smpNode.getProperty("urv", 0)) != 0 ? 1 : 0;
+                    sd.deckMute       = static_cast<int>(smpNode.getProperty("dmt", 0)) != 0 ? 1 : 0;
+                    sd.deckSolo       = static_cast<int>(smpNode.getProperty("dsl", 0)) != 0 ? 1 : 0;
+                    sd.sliceStartNorm = std::clamp(static_cast<float>(static_cast<double>(smpNode.getProperty("usl", 0.0))), 0.0f, 0.95f);
+                    for (int p = 0; p < 4; ++p)
+                    {
+                        auto& sp = sd.pads[p];
+                        const juce::String ps(p);
+                        sp.bankIdx     = static_cast<uint8_t>(std::clamp(static_cast<int>(smpNode.getProperty("b" + ps, p)), 0, ChaosSampleBus::CUSTOM_BANK_IDX));
+                        sp.loopEnabled = static_cast<int>(smpNode.getProperty("lp" + ps, 0)) != 0 ? 1 : 0;
+                        sp.reverse     = static_cast<int>(smpNode.getProperty("rv" + ps, 0)) != 0 ? 1 : 0;
+                        sp.muted       = static_cast<int>(smpNode.getProperty("mt" + ps, 0)) != 0 ? 1 : 0;
+                        sp.chokeGroup  = static_cast<uint8_t>(std::clamp(static_cast<int>(smpNode.getProperty("cg" + ps, 0)), 0, 2));
+                        sp.gain        = std::clamp(static_cast<float>(static_cast<double>(smpNode.getProperty("gn" + ps, 0.92))), 0.0f, 1.2f);
+                        sp.pitchSemis  = std::clamp(static_cast<float>(static_cast<double>(smpNode.getProperty("pt" + ps, 0.0))), -12.0f, 12.0f);
+                        sp.pan         = std::clamp(static_cast<float>(static_cast<double>(smpNode.getProperty("pn" + ps, 0.5))), 0.0f, 1.0f);
+                        sp.sliceStart  = std::clamp(static_cast<float>(static_cast<double>(smpNode.getProperty("sl" + ps, 0.0))), 0.0f, 0.94f);
+                        sp.sliceEnd    = std::clamp(static_cast<float>(static_cast<double>(smpNode.getProperty("se" + ps, 1.0))), 0.05f, 1.0f);
+                        sp.attackMs    = std::clamp(static_cast<float>(static_cast<double>(smpNode.getProperty("ak" + ps, 1.5))), 1.5f, 250.0f);
+                        sp.decayNorm   = std::clamp(static_cast<float>(static_cast<double>(smpNode.getProperty("dc" + ps, 1.0))), 0.02f, 1.0f);
+                        sp.seqPattern  = static_cast<uint16_t>(static_cast<int>(smpNode.getProperty("sq" + ps, 0)) & 0xFFFF);
+                    }
+                    sc.hasSamplerState = true;
                 }
             }
             scenes[idx(si)] = sc;
@@ -1608,16 +1678,27 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
             }
         }
 
-        // Restore custom Sampler A/B WAV files if their paths exist on disk
+        // Restore custom Sampler A/B WAV files if their paths exist on disk.
+        // Use async background decode for large files (>512 KB) when an editor is open so DAW UI stays hitch-free;
+        // keep synchronous decode for headless / offline export / small files for deterministic recall.
+        const bool preferAsyncWav = (getActiveEditor() != nullptr);
         if (const auto pathA = seq.getProperty("chaosCustomA").toString(); pathA.isNotEmpty())
         {
             juce::File f(pathA);
-            if (f.existsAsFile()) chaosBus.loadCustomFile(f);
+            if (f.existsAsFile())
+            {
+                if (preferAsyncWav && f.getSize() > 512 * 1024) chaosBus.loadCustomFileAsync(f, {});
+                else chaosBus.loadCustomFile(f);
+            }
         }
         if (const auto pathB = seq.getProperty("chaosCustomB").toString(); pathB.isNotEmpty())
         {
             juce::File f(pathB);
-            if (f.existsAsFile()) chaosBusB.loadCustomFile(f);
+            if (f.existsAsFile())
+            {
+                if (preferAsyncWav && f.getSize() > 512 * 1024) chaosBusB.loadCustomFileAsync(f, {});
+                else chaosBusB.loadCustomFile(f);
+            }
         }
 
         // Restore 4-Pad Mini-Sampler banks for Sampler A and Sampler B (+ deck loop/rev/slice/mute/solo)
@@ -1662,7 +1743,11 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
                 if (const auto wav = node.getProperty("wav" + ps).toString(); wav.isNotEmpty())
                 {
                     juce::File f(wav);
-                    if (f.existsAsFile()) bus.loadPadCustomFile(p, f);
+                    if (f.existsAsFile())
+                    {
+                        if (preferAsyncWav && f.getSize() > 512 * 1024) bus.loadPadCustomFileAsync(p, f, {});
+                        else bus.loadPadCustomFile(p, f);
+                    }
                 }
             }
         };

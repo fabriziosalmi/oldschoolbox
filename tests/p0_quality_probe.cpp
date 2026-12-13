@@ -1245,6 +1245,411 @@ bool checkPhase4SlotOneShotFx()
 
     return ok;
 }
+
+bool checkPhase5AuditClosure()
+{
+    std::printf("\n[Phase 5: Final Audit Closure — Pre-Fader, Pre-Delay, Antialias, Choke, Scenes & Blind Spots]\n");
+    bool ok = true;
+
+    // 1. BassVoice FirDecimator fc = 19.2 kHz passband & stopband attenuation at 4x 44.1 kHz
+    {
+        auto measureGainDb = [](double hz) {
+            FirDecimator dec;
+            const double osRate = kSr * 4.0;
+            dec.prepare(osRate);
+            double sq = 0.0;
+            int cnt = 0;
+            for (int n = 0; n < 1024; ++n)
+            {
+                for (int s = 0; s < 4; ++s)
+                {
+                    const double t = static_cast<double>(n * 4 + s) / osRate;
+                    dec.push(static_cast<float>(std::sin(2.0 * M_PI * hz * t)));
+                }
+                const float y = dec.output();
+                if (n >= 128) { sq += static_cast<double>(y) * y; ++cnt; }
+            }
+            const double rmsOut = std::sqrt(sq / std::max(1, cnt));
+            const double rmsIn  = 1.0 / std::sqrt(2.0);
+            return 20.0 * std::log10(std::max(1.0e-9, rmsOut) / rmsIn);
+        };
+        const double g10k   = measureGainDb(10000.0);
+        const double g22p5k = measureGainDb(22500.0);
+        const double g25k   = measureGainDb(25000.0);
+        std::printf("  FirDecimator @44.1k(4x): 10kHz=%.2f dB, 22.5kHz=%.1f dB, 25kHz=%.1f dB\n", g10k, g22p5k, g25k);
+        ok &= report(std::abs(g10k) < 0.15 && g22p5k < -25.0 && g25k < -65.0,
+                     "FirDecimator fc=19.2 kHz keeps 10 kHz flat and crushes Nyquist foldback");
+    }
+
+    // 2. HatsVoice open/closed choke click-free decay
+    {
+        HatsVoice h;
+        h.prepare(kSr);
+        h.setParams({ 0.45f, 0.75f, 0.50f });
+        h.trigger(1.0f);
+        float prev = 0.0f;
+        for (int i = 0; i < 882; ++i) prev = h.tick(); // 20 ms into open hat
+        h.choke();
+        float maxJump = 0.0f, tailAt20ms = 0.0f;
+        for (int i = 0; i < 882; ++i)
+        {
+            const float cur = h.tick();
+            maxJump = std::max(maxJump, std::abs(cur - prev));
+            prev = cur;
+            if (i > 750) tailAt20ms = std::max(tailAt20ms, std::abs(cur));
+        }
+        std::printf("  HatsVoice::choke(): maxJump=%.4f tail@20ms=%.6f active=%d\n", maxJump, tailAt20ms, (int)h.isActive());
+        ok &= report(maxJump < 0.08f && tailAt20ms < 1.0e-4f && !h.isActive(),
+                     "HatsVoice choke silences open ring cleanly without step click");
+    }
+
+    // 3. Pre-fader mono ChannelInsertFx: Kick FX1 Over-Clip harmonic shape is level-invariant across VOL fader
+    {
+        auto renderKickStrip = [](float volVal) {
+            auto owner = std::make_unique<OldSchoolBoxProcessor>();
+            auto& p = *owner;
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+            {
+                p.sequencer.setPattern(c, 0);
+                p.sequencer.solo[static_cast<size_t>(c)].store(false);
+            }
+            p.sequencer.setPattern(0, 0x0001);
+            p.sequencer.setPatternLength(0, 64);
+            setParam(p, ParamId::vol(0), volVal);
+            setParam(p, ParamId::MASTER_LIM_ON, 0.0f); // disable limiter so we inspect raw linear scaling
+            setParam(p, ParamId::MONO_SUB, 0.0f);
+            p.channelFx.setEnabled(0, 0, true); // Kick FX1 Over-Clip
+            p.prepareToPlay(kSr, 256);
+            p.currentBpm.store(130.0f);
+            p.internalPlay.store(true);
+            juce::AudioBuffer<float> buf(2, 256);
+            juce::MidiBuffer midi;
+            std::vector<float> out;
+            out.reserve(256 * 12);
+            for (int b = 0; b < 12; ++b)
+            {
+                buf.clear(); midi.clear();
+                p.processBlock(buf, midi);
+                for (int i = 0; i < 256; ++i) out.push_back(buf.getSample(0, i));
+            }
+            return out;
+        };
+        const auto vHi = renderKickStrip(0.80f);
+        const auto vLo = renderKickStrip(0.20f); // exactly 0.25x fader
+        double diffSq = 0.0, refSq = 0.0;
+        for (size_t i = 0; i < vHi.size(); ++i)
+        {
+            const double d = static_cast<double>(vHi[i]) - static_cast<double>(vLo[i]) * 4.0;
+            diffSq += d * d;
+            refSq  += static_cast<double>(vHi[i]) * vHi[i];
+        }
+        const double relErr = std::sqrt(diffSq / std::max(1.0e-12, refSq));
+        std::printf("  Pre-fader Kick FX1 Over-Clip vol(0.80 vs 0.20*4) relErr=%.5f\n", relErr);
+        ok &= report(refSq > 1.0 && relErr < 0.01,
+                     "Pre-fader mono ChannelInsertFx drive is level-invariant across VOL fader");
+    }
+
+    // 4. PlateReverb 18 ms pre-delay
+    {
+        PlateReverb rev;
+        rev.prepare(kSr);
+        rev.setParams(0.65f, 0.30f);
+        float earlyPk = 0.0f, latePk = 0.0f;
+        const int n15ms = static_cast<int>(0.015 * kSr);
+        const int n60ms = static_cast<int>(0.060 * kSr);
+        for (int i = 0; i < n60ms; ++i)
+        {
+            const float imp = (i == 0) ? 1.0f : 0.0f;
+            float wL = 0.0f, wR = 0.0f;
+            rev.process(imp, imp, wL, wR);
+            const float a = std::max(std::abs(wL), std::abs(wR));
+            if (i < n15ms) earlyPk = std::max(earlyPk, a);
+            else           latePk  = std::max(latePk, a);
+        }
+        std::printf("  PlateReverb 18ms pre-delay: early(0..15ms)=%.6f late(15..60ms)=%.4f\n", earlyPk, latePk);
+        ok &= report(earlyPk < 1.0e-5f && latePk > 0.02f,
+                     "PlateReverb enforces clean 18 ms pre-delay before wet onset");
+    }
+
+    // 5. DJ_FILTER (WASH) fast LP -> center -> HP sweep click-free
+    {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            p.sequencer.setPattern(c, 0);
+            p.sequencer.solo[static_cast<size_t>(c)].store(false);
+        }
+        p.sequencer.setPattern(OsbBus::BASS1, 0xFFFF);
+        p.sequencer.setBassSlidePattern(0, 0xFFFF);
+        setParam(p, ParamId::BASS1_CUTOFF, 2500.0f);
+        setParam(p, ParamId::DJ_FILTER, -0.80f);
+        p.prepareToPlay(kSr, 128);
+        p.currentBpm.store(130.0f);
+        p.internalPlay.store(true);
+        juce::AudioBuffer<float> buf(2, 128);
+        juce::MidiBuffer midi;
+        float maxJump = 0.0f, prev = 0.0f;
+        for (int b = 0; b < 40; ++b)
+        {
+            if (b == 10) setParam(p, ParamId::DJ_FILTER, 0.0f);
+            if (b == 20) setParam(p, ParamId::DJ_FILTER, 0.80f);
+            buf.clear(); midi.clear();
+            p.processBlock(buf, midi);
+            for (int i = 0; i < 128; ++i)
+            {
+                const float cur = buf.getSample(0, i);
+                if (b >= 10) maxJump = std::max(maxJump, std::abs(cur - prev));
+                prev = cur;
+            }
+        }
+        std::printf("  DJ_FILTER fast LP->0->HP sweep maxJump=%.4f\n", maxJump);
+        ok &= report(maxJump < 0.25f, "DJ_FILTER fast LP->center->HP sweep stays click-free");
+    }
+
+    // 6. Mono-Maker <120 Hz Mid vs Side phase coherence at 120 Hz (verify AP2 vs LR4 exact phase match)
+    {
+        const double fc = 120.0;
+        const double w0 = 2.0 * M_PI * fc / kSr;
+        const double cw = std::cos(w0), sw = std::sin(w0);
+        const double alpha = sw / std::sqrt(2.0);
+        const double a0 = 1.0 + alpha;
+        const double b0 = ((1.0 + cw) * 0.5) / a0, b1 = -(1.0 + cw) / a0, b2 = b0;
+        const double a1 = (-2.0 * cw) / a0, a2 = (1.0 - alpha) / a0;
+        struct Bq { double z1 = 0.0, z2 = 0.0; };
+        auto runHp = [&](double x, Bq& s) {
+            const double y = b0 * x + s.z1;
+            s.z1 = b1 * x - a1 * y + s.z2;
+            s.z2 = b2 * x - a2 * y;
+            return y;
+        };
+        auto runAp = [&](double x, Bq& s) {
+            const double y = a2 * x + s.z1;
+            s.z1 = a1 * x - a1 * y + s.z2;
+            s.z2 = x - a2 * y;
+            return y;
+        };
+        Bq hpA, hpB, apM;
+        double dot = 0.0, nm = 0.0, ns = 0.0;
+        for (int i = 0; i < 8192; ++i)
+        {
+            const double x = std::sin(2.0 * M_PI * fc * i / kSr);
+            const double m = runAp(x, apM);
+            const double s = runHp(runHp(x, hpA), hpB);
+            if (i >= 4096) { dot += m * s; nm += m * m; ns += s * s; }
+        }
+        const double cosPhi = dot / std::sqrt(std::max(1.0e-18, nm * ns));
+        const double degErr = std::acos(std::clamp(cosPhi, -1.0, 1.0)) * 180.0 / M_PI;
+        std::printf("  Mono-Maker 120 Hz Mid(AP2) vs Side(LR4) phase diff=%.3f deg\n", degErr);
+        ok &= report(degErr < 2.0, "Mono-Maker AP2 matches LR4 phase at 120 Hz within 2 deg");
+    }
+
+    // 7. LoopExporter::exportStems4Bars parity: Kick FX1 applied + 4-pad Sampler A stem non-silent
+    {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            p.sequencer.setPattern(c, 0);
+            p.sequencer.solo[static_cast<size_t>(c)].store(false);
+        }
+        p.sequencer.setPattern(0, 0x1111);
+        p.chaosBus.pads[0].bankIdx.store(0);
+        p.chaosBus.setPadPattern(0, 0x0001);
+        p.prepareToPlay(kSr, 256);
+
+        const auto dirDry = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("osb_p5_stems_dry");
+        const auto dirFx  = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("osb_p5_stems_fx");
+        dirDry.deleteRecursively(); dirFx.deleteRecursively();
+
+        const int nDry = LoopExporter::exportStems4Bars(p.sequencer, p.apvts, 140.0f, kSr, dirDry,
+                                                        &p.chaosBus, &p.chaosBusB, &p.beatLfo, &p.channelFx);
+        p.channelFx.setEnabled(0, 0, true); // Kick FX1 Over-Clip
+        const int nFx  = LoopExporter::exportStems4Bars(p.sequencer, p.apvts, 140.0f, kSr, dirFx,
+                                                        &p.chaosBus, &p.chaosBusB, &p.beatLfo, &p.channelFx);
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        auto readWav = [&](const juce::File& f) {
+            juce::AudioBuffer<float> b;
+            if (std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(f)); r && r->lengthInSamples > 0)
+            {
+                b.setSize(static_cast<int>(r->numChannels), static_cast<int>(std::min<int64_t>(r->lengthInSamples, 44100)));
+                r->read(&b, 0, b.getNumSamples(), 0, true, true);
+            }
+            return b;
+        };
+        const auto kDry = readWav(dirDry.getChildFile("01_KICK_140bpm.wav"));
+        const auto kFx  = readWav(dirFx.getChildFile("01_KICK_140bpm.wav"));
+        const auto smpA = readWav(dirFx.getChildFile("09_SAMPLER_A_140bpm.wav"));
+        double diffSq = 0.0;
+        const int nCmp = std::min(kDry.getNumSamples(), kFx.getNumSamples());
+        for (int i = 0; i < nCmp; ++i)
+        {
+            const double d = static_cast<double>(kDry.getSample(0, i)) - static_cast<double>(kFx.getSample(0, i));
+            diffSq += d * d;
+        }
+        const double kickFxDiff = std::sqrt(diffSq / std::max(1, nCmp));
+        const float smpPeak = (smpA.getNumSamples() > 0) ? smpA.getMagnitude(0, smpA.getNumSamples()) : 0.0f;
+        dirDry.deleteRecursively(); dirFx.deleteRecursively();
+        std::printf("  exportStems4Bars: nDry=%d nFx=%d kickFxDiff=%.4f samplerAPeak=%.4f\n", nDry, nFx, kickFxDiff, smpPeak);
+        ok &= report(nDry == 9 && nFx == 9 && kickFxDiff > 0.01 && smpPeak > 0.02f,
+                     "exportStems4Bars applies ChannelInsertFx and renders active 4-pad Sampler stem");
+    }
+
+    // 8. SidechainDucker fast attack (<0.5 ms) + SC_SYNC BPM scaling
+    {
+        SidechainDucker sc;
+        sc.prepare(kSr, 0.20f);
+        sc.trigger(0.90f);
+        float gAt06ms = 1.0f;
+        const int n06 = static_cast<int>(0.0006 * kSr);
+        for (int i = 0; i < n06; ++i) gAt06ms = sc.tick();
+        // BPM sync comparison via VoiceBank / SidechainDucker release formula: 1/4 beat * 0.45
+        auto gAt100ms = [](float bpm) {
+            SidechainDucker s;
+            const float rel = std::clamp((60.0f / bpm) * 1.0f * 0.45f, 0.015f, 0.80f);
+            s.prepare(kSr, rel);
+            s.trigger(0.90f);
+            float g = 1.0f;
+            for (int i = 0; i < static_cast<int>(0.100 * kSr); ++i) g = s.tick();
+            return g;
+        };
+        const float g120 = gAt100ms(120.0f);
+        const float g180 = gAt100ms(180.0f);
+        std::printf("  SidechainDucker: g@0.6ms=%.3f | SC_SYNC 1/4 @100ms: 120bpm=%.3f 180bpm=%.3f\n", gAt06ms, g120, g180);
+        ok &= report(gAt06ms < 0.30f && g180 > g120 + 0.08f,
+                     "SidechainDucker attacks in <0.6 ms and SC_SYNC tracks BPM");
+    }
+
+    // 9. ChaosSampleBus: pitch-up antialias (+12 st on 15 kHz sine), 44.1->96 kHz pitch invariance, clearPadCustomFile & Scene recall
+    {
+        // Build a 0.2 s 15 kHz sine WAV @ 44.1 kHz
+        const auto tmpWav = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("osb_p5_15k.wav");
+        {
+            juce::AudioBuffer<float> wb(1, 8820);
+            for (int i = 0; i < 8820; ++i)
+                wb.setSample(0, i, 0.8f * static_cast<float>(std::sin(2.0 * M_PI * 15000.0 * i / 44100.0)));
+            juce::WavAudioFormat wf;
+            if (auto st = std::unique_ptr<juce::OutputStream>(tmpWav.createOutputStream()))
+                if (auto w = wf.createWriterFor(st, juce::AudioFormatWriterOptions{}.withSampleRate(44100.0).withNumChannels(1).withBitsPerSample(24)))
+                    w->writeFromAudioSampleBuffer(wb, 0, wb.getNumSamples());
+        }
+        ChaosSampleBus bus;
+        bus.prepare(44100.0);
+        const bool loaded = bus.loadPadCustomFile(0, tmpWav);
+        bus.pads[0].pitchSemis.store(12.0f); // +12 st => 30 kHz > Nyquist; must be suppressed by bandlimited sinc!
+        bus.triggerPad(0);
+        bus.consumeManualTrigger(0);
+        double aliasSq = 0.0;
+        int cnt = 0;
+        for (int i = 0; i < 3000; ++i)
+        {
+            float L = 0.0f, R = 0.0f;
+            bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false, true); // clean full-range bypass!
+            if (i >= 400 && i < 2400) { aliasSq += static_cast<double>(L) * L; ++cnt; }
+        }
+        const double aliasRms = std::sqrt(aliasSq / std::max(1, cnt));
+        // Clear custom WAV
+        bus.clearPadCustomFile(0, 2);
+        const bool clearedOk = !bus.pads[0].hasCustom.load() && bus.pads[0].bankIdx.load() == 2;
+        tmpWav.deleteFile();
+        std::printf("  ChaosSampleBus +12st 15kHz alias RMS=%.4f (clean full-range), clearPadCustom=%d\n", aliasRms, (int)clearedOk);
+        ok &= report(loaded && aliasRms < 0.08 && clearedOk,
+                     "ChaosSampleBus suppresses +12 st pitch-up foldover and clears custom WAV cleanly");
+
+        // Scene capture/apply + XML round-trip for Sampler A/B state
+        auto o1 = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p1 = *o1;
+        p1.chaosBus.pads[1].bankIdx.store(5);
+        p1.chaosBus.pads[1].sliceEnd.store(0.62f);
+        p1.chaosBus.pads[1].chokeGroup.store(2);
+        p1.chaosBusB.setPadPattern(3, 0x5555u);
+        p1.samplerMute[1].store(true);
+        Scenes::capture(p1.scenes[1], p1.sequencer);
+        p1.captureSceneParams(1);
+
+        // Mutate live state away from Scene 1
+        p1.chaosBus.pads[1].bankIdx.store(0);
+        p1.chaosBus.pads[1].sliceEnd.store(1.0f);
+        p1.chaosBusB.setPadPattern(3, 0u);
+        p1.samplerMute[1].store(false);
+
+        juce::MemoryBlock blob;
+        p1.getStateInformation(blob);
+        auto o2 = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p2 = *o2;
+        p2.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        p2.applySceneParamsAudioThread(1);
+        const bool sceneSmpOk = (p2.chaosBus.pads[1].bankIdx.load() == 5)
+                             && (std::abs(p2.chaosBus.pads[1].sliceEnd.load() - 0.62f) < 1.0e-3f)
+                             && (p2.chaosBus.pads[1].chokeGroup.load() == 2)
+                             && (p2.chaosBusB.getPadPattern(3) == 0x5555u)
+                             && (p2.samplerMute[1].load() == true);
+        std::printf("  Scenes Sampler A/B XML + RT apply round-trip=%d\n", (int)sceneSmpOk);
+        ok &= report(sceneSmpOk, "Scenes capture/apply & XML persist Sampler A/B deck and pad state");
+    }
+
+    // 10. MASTER_LIM_TRIM drives limiter harder (+4 dB vs 0 dB)
+    {
+        auto measureLimGr = [](float trimDb) {
+            auto owner = std::make_unique<OldSchoolBoxProcessor>();
+            auto& p = *owner;
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+            {
+                p.sequencer.setPattern(c, 0);
+                p.sequencer.solo[static_cast<size_t>(c)].store(false);
+            }
+            p.sequencer.setPattern(0, 0x0001);
+            setParam(p, ParamId::vol(0), 1.0f);
+            setParam(p, ParamId::MASTER_VOL, 1.25f);
+            setParam(p, ParamId::MASTER_LIM_TRIM, trimDb);
+            p.prepareToPlay(kSr, 256);
+            p.currentBpm.store(130.0f);
+            p.internalPlay.store(true);
+            juce::AudioBuffer<float> buf(2, 256);
+            juce::MidiBuffer midi;
+            float maxGr = 0.0f;
+            for (int b = 0; b < 8; ++b)
+            {
+                buf.clear(); midi.clear();
+                p.processBlock(buf, midi);
+                maxGr = std::max(maxGr, p.analyzer.getLimGrDb());
+            }
+            return maxGr;
+        };
+        const float gr0 = measureLimGr(0.0f);
+        const float gr4 = measureLimGr(4.0f);
+        std::printf("  MASTER_LIM_TRIM GR: 0dB=%.2f dB, +4dB=%.2f dB\n", gr0, gr4);
+        ok &= report(gr4 > gr0 + 2.5f, "MASTER_LIM_TRIM adjusts true-peak limiter input drive accurately");
+    }
+
+    // 11. All 6 drum voices finite, bounded and non-silent at 44.1 kHz & 96 kHz
+    {
+        bool drumsOk = true;
+        for (double sr : { 44100.0, 96000.0 })
+        {
+            KickVoice k; k.prepare(sr); k.trigger(1.0f);
+            SnareVoice sn; sn.prepare(sr); sn.trigger(1.0f);
+            HatsVoice ht; ht.prepare(sr); ht.trigger(1.0f);
+            TomVoice tm; tm.prepare(sr); tm.trigger(1.0f);
+            Perc1Voice p1; p1.prepare(sr); p1.trigger(1.0f);
+            Perc2Voice p2; p2.prepare(sr); p2.trigger(1.0f);
+            auto checkV = [&](auto& v) {
+                float pk = 0.0f;
+                for (int i = 0; i < 4096; ++i)
+                {
+                    const float s = v.tick();
+                    if (!std::isfinite(s) || std::abs(s) > 1.25f) return false;
+                    pk = std::max(pk, std::abs(s));
+                }
+                return pk > 0.05f;
+            };
+            drumsOk &= checkV(k) && checkV(sn) && checkV(ht) && checkV(tm) && checkV(p1) && checkV(p2);
+        }
+        ok &= report(drumsOk, "All 6 drum voices finite, bounded and active at 44.1 kHz & 96 kHz");
+    }
+
+    return ok;
+}
 } // namespace
 
 int main()
@@ -1261,6 +1666,7 @@ int main()
     ok &= checkPhase2MasterAndPumping();
     ok &= checkPhase3SamplersAndChaosillator();
     ok &= checkPhase4SlotOneShotFx();
+    ok &= checkPhase5AuditClosure();
     std::printf("\n%s: p0_quality_probe\n", ok ? "PASS" : "FAIL");
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

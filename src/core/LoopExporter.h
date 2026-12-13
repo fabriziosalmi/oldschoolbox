@@ -428,15 +428,18 @@ namespace LoopExporter
                         }
                         std::memset(tmpL, 0, static_cast<size_t>(subN) * sizeof(float));
                         std::memset(tmpR, 0, static_cast<size_t>(subN) * sizeof(float));
-                        voices.renderBus(b, tmpL, tmpR, subN, vol[static_cast<size_t>(b)]);
+                        voices.renderBus(b, tmpL, tmpR, subN, 1.0f);
 
+                        const float chVol = vol[static_cast<size_t>(b)];
                         const float p  = std::clamp(pan[static_cast<size_t>(b)], 0.0f, 1.0f);
                         const float gL = std::sin((1.0f - p) * Dsp::HALF_PI_F);
                         const float gR = std::sin(p * Dsp::HALF_PI_F);
                         const size_t bi = static_cast<size_t>(b);
                         for (int i = 0; i < subN; ++i)
                         {
-                            const float mono = tmpL[i];
+                            float mono = tmpL[i];
+                            fxCopy.processPreFaderMono(b, mono);
+                            mono *= chVol;
                             float sL = mono * gL;
                             float sR = mono * gR;
                             xoLpL[bi] += xoAlpha * (sL - xoLpL[bi]);
@@ -444,7 +447,7 @@ namespace LoopExporter
                             const float loMono = 0.5f * (xoLpL[bi] + xoLpR[bi]);
                             sL = loMono + (sL - xoLpL[bi]);
                             sR = loMono + (sR - xoLpR[bi]);
-                            fxCopy.processSample(b, sL, sR, static_cast<float>(safeBpm), subPpq + static_cast<double>(i) * ppqPerSmp);
+                            fxCopy.processSample(b, sL, sR, static_cast<float>(safeBpm), subPpq + static_cast<double>(i) * ppqPerSmp, /*postFaderOnly=*/true);
                             tmpL[i] = std::isfinite(sL) ? std::clamp(sL, -1.0f, 1.0f) : 0.0f;
                             tmpR[i] = std::isfinite(sR) ? std::clamp(sR, -1.0f, 1.0f) : 0.0f;
                         }

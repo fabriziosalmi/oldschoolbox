@@ -31,6 +31,15 @@ public:
             dl.writePos = 0;
         };
 
+        // 18 ms pre-delay preserves dry drum/303 attack transients before plate onset
+        {
+            const int pdBase = std::max(4, static_cast<int>(std::round(0.018 * sampleRate)));
+            preDelay.baseLen  = pdBase;
+            preDelay.size     = pdBase + 4;
+            preDelay.buf.assign(static_cast<size_t>(preDelay.size), 0.0f);
+            preDelay.writePos = 0;
+        }
+
         // 4 input diffuser allpasses
         alloc(inAp[0], 142, scale);
         alloc(inAp[1], 107, scale);
@@ -78,6 +87,7 @@ public:
 
     void reset()
     {
+        preDelay.clear();
         for (auto& ap : inAp) ap.clear();
         tankModApL.clear(); tankModApR.clear();
         tankDel1L.clear();  tankDel1R.clear();
@@ -113,8 +123,8 @@ public:
         inHpPrev  = monoIn;
         inBwState += inBwAlpha * (inHpState - inBwState);
 
-        // 2. 4 series input diffusers (g = 0.75, 0.75, 0.625, 0.625)
-        float x = inBwState;
+        // 2. 18 ms pre-delay + 4 series input diffusers (g = 0.75, 0.75, 0.625, 0.625)
+        float x = tickDelay(preDelay, inBwState);
         x = tickAllpass(inAp[0], x, 0.75f);
         x = tickAllpass(inAp[1], x, 0.75f);
         x = tickAllpass(inAp[2], x, 0.625f);
@@ -262,6 +272,7 @@ private:
     float  tankOutL = 0.0f, tankOutR = 0.0f;
     float  dcPrevL = 0.0f, dcOutL = 0.0f, dcPrevR = 0.0f, dcOutR = 0.0f;
 
+    DelayLine preDelay {};
     std::array<DelayLine, 4> inAp {};
     DelayLine tankModApL {}, tankModApR {};
     DelayLine tankDel1L  {}, tankDel1R  {};

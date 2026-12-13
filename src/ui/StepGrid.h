@@ -127,7 +127,7 @@ private:
     // Core Screen Tabs (SEQ | MATRX | MIX | LFO | SMPL | CHAOS | SCOPE) + PRO + Page + Copy/Paste + Acid
     juce::TextButton tabSeqBtn, tabMatrixBtn, tabMixBtn, tabLfoBtn, tabChaosBtn, tabChaosXyBtn, tabScopeBtn;
     juce::TextButton proHudBtn;
-    juce::TextButton xyTargetBtn, xyModeBtn, xyHoldBtn;
+    juce::TextButton xyTargetBtn, xyModeBtn, xyHoldBtn, xyMixBtn, xyResetBtn;
     juce::TextButton smplDeckBtn;
     bool xyDragging = false;
     juce::TextButton hubVarBtn, hubRotLBtn, hubRotRBtn, hubEucBtn, hubRndBtn, hubClrBtn;

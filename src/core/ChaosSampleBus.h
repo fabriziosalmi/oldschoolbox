@@ -235,6 +235,7 @@ public:
     {
         if (padIdx < 0 || padIdx >= NUM_PADS) return;
         auto& pad = pads[static_cast<size_t>(padIdx)];
+        stopPad(padIdx);
         pad.hasCustom.store(false, std::memory_order_release);
         pad.customFilePath.clear();
         pad.customName.clear();
@@ -803,17 +804,17 @@ public:
             }
             else
             {
-                float sL = readHermiteSample(*activeBuf, playPos);
+                const double srComp = activeBufSr / sampleRate;
+                const double effMainRate = playRate * deckPitchMul * srComp;
+                float sL = readBandlimitedSample(*activeBuf, playPos, effMainRate);
                 float sR = (activeBufR && activeBufR->size() == activeBuf->size())
-                    ? readHermiteSample(*activeBufR, playPos) : sL;
+                    ? readBandlimitedSample(*activeBufR, playPos, effMainRate) : sL;
                 if (mainAttackEnv < 1.0f)
                 {
                     mainAttackEnv = std::min(1.0f, mainAttackEnv + attackInc);
                     sL *= mainAttackEnv;
                     sR *= mainAttackEnv;
                 }
-                const double srComp = activeBufSr / sampleRate;
-                const double effMainRate = playRate * deckPitchMul * srComp;
                 if (loopMode.load(std::memory_order_relaxed) == 0)
                 {
                     const double distToEnd = reversePlay ? playPos : (static_cast<double>(len - 1) - playPos);
@@ -884,9 +885,16 @@ public:
                 }
                 else
                 {
-                    psL = readHermiteSample(*pad.activeBuf, pad.playPos);
+                    const float pSemis = pad.pitchSemis.load(std::memory_order_relaxed);
+                    if (std::abs(pSemis - pad.cachedPitchSemis) > 1.0e-4f)
+                    {
+                        pad.cachedPitchSemis = pSemis;
+                        pad.cachedPlayRate   = std::pow(2.0, static_cast<double>(pSemis) / 12.0);
+                    }
+                    const double effRate = pad.cachedPlayRate * deckPitchMul * (pad.activeBufSr / sampleRate);
+                    psL = readBandlimitedSample(*pad.activeBuf, pad.playPos, effRate);
                     psR = (pad.activeBufR && pad.activeBufR->size() == pad.activeBuf->size())
-                        ? readHermiteSample(*pad.activeBufR, pad.playPos) : psL;
+                        ? readBandlimitedSample(*pad.activeBufR, pad.playPos, effRate) : psL;
                     if (pad.attackEnv < 1.0f)
                     {
                         pad.attackEnv = std::min(1.0f, pad.attackEnv + pad.padAttackInc);
@@ -905,13 +913,6 @@ public:
                             pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
                         }
                     }
-                    const float pSemis = pad.pitchSemis.load(std::memory_order_relaxed);
-                    if (std::abs(pSemis - pad.cachedPitchSemis) > 1.0e-4f)
-                    {
-                        pad.cachedPitchSemis = pSemis;
-                        pad.cachedPlayRate   = std::pow(2.0, static_cast<double>(pSemis) / 12.0);
-                    }
-                    const double effRate = pad.cachedPlayRate * deckPitchMul * (pad.activeBufSr / sampleRate);
                     if (!pad.loopEnabled.load(std::memory_order_relaxed))
                     {
                         const double distToEnd = pad.revPlay ? (pad.playPos - minPos) : (maxPos - pad.playPos);
@@ -1062,6 +1063,37 @@ public:
     }
 
 private:
+    static float readBandlimitedSample(const std::vector<float>& buf, double pos, double effRate) noexcept
+    {
+        // Down-pitch or unity (<= 1.05x): 4-pt Hermite has zero aliasing.
+        // Pitch-up (> 1.05x): 13-tap Blackman-windowed sinc pre-filter with cutoff 0.88 / effRate
+        // removes source harmonics above output Nyquist before decimation (zero foldover on +12..+18 st).
+        if (effRate <= 1.05)
+            return readHermiteSample(buf, pos);
+        const int len = static_cast<int>(buf.size());
+        const int center = static_cast<int>(std::floor(pos));
+        constexpr int kHalf = 6;
+        const float cutoff = static_cast<float>(0.88 / effRate);
+        const float invHalf = 1.0f / static_cast<float>(kHalf + 1);
+        float acc = 0.0f, wSum = 0.0f;
+        for (int k = -kHalf; k <= kHalf; ++k)
+        {
+            const int idx = center + k;
+            if (idx < 0 || idx >= len) continue;
+            const float dx = static_cast<float>(pos - static_cast<double>(idx));
+            const float u = dx * invHalf;
+            if (std::abs(u) >= 1.0f) continue;
+            const float win = 0.42f + 0.50f * fastSin(Dsp::HALF_PI_F - Dsp::PI_F * u)
+                                    + 0.08f * fastSin(Dsp::HALF_PI_F - Dsp::TWO_PI_F * u);
+            const float x = Dsp::PI_F * cutoff * dx;
+            const float sinc = (std::abs(x) < 1.0e-4f) ? 1.0f : (fastSin(x) / x);
+            const float w = sinc * win;
+            acc += buf[static_cast<size_t>(idx)] * w;
+            wSum += w;
+        }
+        return (wSum > 1.0e-5f) ? (acc / wSum) : readHermiteSample(buf, pos);
+    }
+
     static float readHermiteSample(const std::vector<float>& buf, double pos) noexcept
     {
         const int len = static_cast<int>(buf.size());

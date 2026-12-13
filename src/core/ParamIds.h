@@ -157,6 +157,7 @@ namespace ParamId
     constexpr const char* MASTER_CLIP      = "master_clip";      // Pre-limiter 2x oversampled transient clipper (0..1)
     constexpr const char* MASTER_LIM_ON    = "master_lim_on";    // Master true-peak limiter enable (latency-preserving bypass)
     constexpr const char* MASTER_LIM_CEIL  = "master_lim_ceil";  // Master limiter ceiling (-3.0..-0.3 dBTP)
+    constexpr const char* MASTER_LIM_TRIM  = "master_lim_trim";  // Master limiter input trim (-6.0..+6.0 dB around -1.5 dB nominal headroom)
     constexpr const char* MASTER_COMP_MIX  = "master_comp_mix";  // Glue compressor NY parallel mix (0..1)
     constexpr const char* MASTER_DRIVE_POST = "master_drive_post";// false=Drive pre-FX, true=Drive post-Reverb/Delay
     constexpr const char* MASTER_FX_BYPASS = "master_fx_bypass"; // Latency-compensated Master FX A/B bypass

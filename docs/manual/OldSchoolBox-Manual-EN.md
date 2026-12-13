@@ -7,7 +7,7 @@ date: "2026-12-08"
 lang: en
 toc_title: "Table of Contents"
 cover_image: "screenshot.png"
-spec_strip: "8 voices | Dual sampler A/B | 119 automatable parameters | VST3 / AU (Osb0/Fblb) / Standalone | MIT"
+spec_strip: "8 voices | Dual sampler A/B | 120 automatable parameters | VST3 / AU (Osb0/Fblb) / Standalone | MIT"
 ---
 
 # 1. Overview and Signal Flow
@@ -28,7 +28,7 @@ The manual follows the order in which you meet the instrument: signal flow (this
 | Plugin formats | VST3, Audio Unit (`aumu Osb0 Fblb` on macOS), Standalone app |
 | Architectures | macOS universal (`arm64` + `x86_64`), Windows (`x64` and `ARM64`, static MSVC runtime), Linux (`x86_64` and `arm64`) |
 | Output buses | 1 stereo main bus (`Main`) + 8 optional stereo aux buses (Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2) |
-| Parameters | 119 automatable APVTS parameters, smoothed with a 10 ms time constant |
+| Parameters | 120 automatable APVTS parameters, smoothed with a 10 ms time constant |
 | Sequencer | 1 to 64 steps per channel (independent polyrhythms); events are split at their exact sample offset |
 | Anti-click | 5 ms linear ramps on mute, solo, `TIGHT` and `MONO <120`; 10 ms ramps on the isolator kills and the X-Y pad; 12 ms time constant on `KILL SUB` |
 | Latency | the limiter lookahead of 1.5 ms plus the 33-sample delay of its true-peak detector is reported to the host (99 samples at 44.1 kHz, 105 at 48 kHz) |
@@ -602,7 +602,7 @@ The 12 factory presets are levelled to the same loudness, -14 LUFS (measured on 
 | `Hardtek 185` | -1.6 | 0.832 |
 | `Tribecore 190` | -2.0 | 0.794 |
 | `Jungletek / Raggatek` | -0.3 | 0.966 |
-| `Teknival Dub Wall` | +1.2 | 1.148 |
+| `Teknival Dub Wall` | +0.2 | 1.023 |
 | `Detroit Techno` | +4.7 | 1.718 |
 | `Acid House` | +0.6 | 1.072 |
 | `UK Garage` | +5.5 | 1.884 |
@@ -650,7 +650,7 @@ Built-in themes (18): `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIA
 
 # 10. Host Automation and Parameter Units
 
-All 119 parameters are exposed to the host as normalised automation lanes. The text the host shows next to a lane comes from `ParamText.h` and depends on the kind of the parameter. The stored (raw) value is the one in the reference tables: Hz for tunes and cutoffs, seconds for decays, and 0 to 1 (or -1 to +1 for `dj_filter`) for gains, pans, drives and amounts.
+All 120 parameters are exposed to the host as normalised automation lanes. The text the host shows next to a lane comes from `ParamText.h` and depends on the kind of the parameter. The stored (raw) value is the one in the reference tables: Hz for tunes and cutoffs, seconds for decays, and 0 to 1 (or -1 to +1 for `dj_filter`) for gains, pans, drives and amounts.
 
 ## 10.1 Display kinds
 
@@ -832,6 +832,7 @@ Range and default are shown the way the host displays them (section 10.1); the r
 | Master Pre-Clip | `master_clip` | Float | 0% .. 100% | `0%` | % |
 | Master Limiter | `master_lim_on` | Bool | Off / On | `On` | Off / On |
 | Master Ceiling | `master_lim_ceil` | Float | -3.0 dB .. -0.3 dB | `-0.3 dB` | dBTP |
+| Master Lim Trim | `master_lim_trim` | Float | -6.0 dB .. +6.0 dB | `0.0 dB` | dBTP |
 | Glue NY Mix | `master_comp_mix` | Float | 0% .. 100% | `100%` | % |
 | Drive Post-FX | `master_drive_post` | Bool | Off / On | `Off` | Off / On |
 | Master FX Bypass | `master_fx_bypass` | Bool | Off / On | `Off` | Off / On |
@@ -857,7 +858,7 @@ Range and default are shown the way the host displays them (section 10.1); the r
 | Chaos Density | `chaos_density` | Float | 0% .. 100% | `45%` | % |
 | Chaos Gate | `chaos_gate` | Float | 0% .. 100% | `50%` | % |
 | Chaos Grit | `chaos_grit` | Float | 0% .. 100% | `45%` | % |
-| Chaos Pitch | `chaos_pitch` | Float | 0% .. 100% | `40%` | % |
+| Chaos Pitch | `chaos_pitch` | Float | 0% .. 100% | `35%` | % |
 | Chaos Volume | `chaos_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
 | Sampler A Clean | `chaos_clean` | Bool | Off / On | `Off` | Off / On |
 | Sampler A Duck | `chaos_duck` | Bool | Off / On | `On` | Off / On |
@@ -873,7 +874,7 @@ Bank index: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` = `ACID
 | Sampler B Density | `chaos_b_density` | Float | 0% .. 100% | `40%` | % |
 | Sampler B Gate | `chaos_b_gate` | Float | 0% .. 100% | `50%` | % |
 | Sampler B Grit | `chaos_b_grit` | Float | 0% .. 100% | `35%` | % |
-| Sampler B Pitch | `chaos_b_pitch` | Float | 0% .. 100% | `45%` | % |
+| Sampler B Pitch | `chaos_b_pitch` | Float | 0% .. 100% | `35%` | % |
 | Sampler B Volume | `chaos_b_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
 | Sampler B Clean | `chaos_b_clean` | Bool | Off / On | `Off` | Off / On |
 | Sampler B Duck | `chaos_b_duck` | Bool | Off / On | `On` | Off / On |
