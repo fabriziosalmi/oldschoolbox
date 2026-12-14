@@ -122,7 +122,7 @@ void OldSchoolBoxProcessor::prepareToPlay(double sampleRate, int)
         smAudible[idx(v)] = (sequencer.isChannelAudible(v) && !anySamplerSolo()) ? 1.0f : 0.0f;
     smSamplerAudible[0] = isSamplerAudible(0) ? 1.0f : 0.0f;
     smSamplerAudible[1] = isSamplerAudible(1) ? 1.0f : 0.0f;
-    lastActiveXyTarget = chaosillator.target.load(std::memory_order_relaxed);
+    lastActiveXyTarget.store(chaosillator.target.load(std::memory_order_relaxed), std::memory_order_relaxed);
     smTight   = apvts.getRawParameterValue(ParamId::TIGHT)->load()    > 0.5f ? 1.0f : 0.0f;
     smMonoSub = apvts.getRawParameterValue(ParamId::MONO_SUB)->load() > 0.5f ? 1.0f : 0.0f;
     smDrive     = apvts.getRawParameterValue(ParamId::MASTER_DRIVE)->load();
@@ -195,6 +195,9 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     juce::ScopedNoDenormals noDenormals;
 
     // ── PANIC: kill all active FX tails & Sampler pads cleanly on audio thread (0 allocs) ──
+    bool panicMidiOff = false;
+    std::array<int, Sequencer::NUM_CHANNELS> panicNotes {};
+    panicNotes.fill(-1);
     if (panicRequest.exchange(false, std::memory_order_acquire))
     {
         plateReverb.reset();
@@ -211,16 +214,31 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         reverbContentHold = 0;
         spiralFx.resetStates();
         channelFx.resetStates();
+        slotFx.clearPendingTriggers();
         slotFx.resetStates();
         bandIsolator.reset();
         bypBandIsolator.reset();
         bypDcPrevL = bypDcOutL = bypDcPrevR = bypDcOutR = 0.0f;
         bypAp2L = {}; bypAp2R = {};
+        masterDcPrevL = masterDcOutL = masterDcPrevR = masterDcOutR = 0.0f;
+        sideLr4A = {}; sideLr4B = {}; midAp2 = {}; sideAp2 = {};
+        tightHpL = tightHpR = tightHpPrevL = tightHpPrevR = 0.0f;
+        djSvfL = {}; djSvfR = {};
+        killLr4LA = {}; killLr4LB = {}; killLr4RA = {}; killLr4RB = {};
+        for (auto& cs : crossover) { cs.lpL = 0.0f; cs.lpR = 0.0f; }
+        masterDrive.reset();
+        glueComp.reset();
+        masterClipper.reset();
+        masterLimiter.reset();
+        for (auto& ad : auxLatency) ad.reset();
         chaosillator.reset();
         chaosBus.stopAllAudioThread();
         chaosBusB.stopAllAudioThread();
         voiceBank.panicSilence();
         midiHeldBassNotes.fill(-1);
+        panicNotes = pendingMidiNotes;
+        panicMidiOff = true;
+        pendingMidiNotes.fill(-1);
     }
 
     // Sync BPM from DAW first so activeBpm and kickAudible are up-to-date before UI/MIDI triggers
@@ -298,6 +316,17 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     bool autoDubThrow = false;
 
     outMidiBuffer.clear();
+    if (panicMidiOff && midiOut)
+    {
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            if (panicNotes[idx(c)] >= 0)
+            {
+                const int mCh = (c < 6) ? 10 : (c == 6 ? 1 : 2);
+                outMidiBuffer.addEvent(juce::MidiMessage::noteOff(mCh, panicNotes[idx(c)]), 0);
+            }
+        }
+    }
     // Snapshot block-start PPQ BEFORE TransportSync advances internalPpq so BeatLfo, ChannelInsertFx,
     // SpiralFx, and Chaosillator stay in exact 0-block phase alignment with sequencer events.
     const double blockStartInternalPpq = internalPpq;
@@ -439,18 +468,18 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         const int   amd = static_cast<int>(std::lround(apvts.getRawParameterValue(ParamId::XY_MODE)->load()));
         const int   atg = static_cast<int>(std::lround(apvts.getRawParameterValue(ParamId::XY_TARGET)->load()));
         const bool  ahd = apvts.getRawParameterValue(ParamId::XY_HOLD)->load() > 0.5f;
-        if (std::abs(ax - lastApvtsXyX) > 1.0e-5f) { lastApvtsXyX = ax; chaosillator.padX.store(ax, std::memory_order_relaxed); }
-        if (std::abs(ay - lastApvtsXyY) > 1.0e-5f) { lastApvtsXyY = ay; chaosillator.padY.store(ay, std::memory_order_relaxed); }
-        if (std::abs(am - lastApvtsXyMix) > 1.0e-5f) { lastApvtsXyMix = am; chaosillator.wetScale.store(am, std::memory_order_relaxed); }
-        if (amd != lastApvtsXyMode) { lastApvtsXyMode = amd; chaosillator.mode.store(std::clamp(amd, 0, Chaosillator::ModeCount - 1), std::memory_order_relaxed); }
-        if (atg != lastApvtsXyTarget) { lastApvtsXyTarget = atg; chaosillator.target.store(std::clamp(atg, 0, Chaosillator::TargetCount - 1), std::memory_order_relaxed); }
-        if (ahd != lastApvtsXyHold) { lastApvtsXyHold = ahd; chaosillator.hold.store(ahd, std::memory_order_relaxed); }
+        if (std::abs(ax - lastApvtsXyX.load(std::memory_order_relaxed)) > 1.0e-5f) { lastApvtsXyX.store(ax, std::memory_order_relaxed); chaosillator.padX.store(ax, std::memory_order_relaxed); }
+        if (std::abs(ay - lastApvtsXyY.load(std::memory_order_relaxed)) > 1.0e-5f) { lastApvtsXyY.store(ay, std::memory_order_relaxed); chaosillator.padY.store(ay, std::memory_order_relaxed); }
+        if (std::abs(am - lastApvtsXyMix.load(std::memory_order_relaxed)) > 1.0e-5f) { lastApvtsXyMix.store(am, std::memory_order_relaxed); chaosillator.wetScale.store(am, std::memory_order_relaxed); }
+        if (amd != lastApvtsXyMode.load(std::memory_order_relaxed)) { lastApvtsXyMode.store(amd, std::memory_order_relaxed); chaosillator.mode.store(std::clamp(amd, 0, Chaosillator::ModeCount - 1), std::memory_order_relaxed); }
+        if (atg != lastApvtsXyTarget.load(std::memory_order_relaxed)) { lastApvtsXyTarget.store(atg, std::memory_order_relaxed); chaosillator.target.store(std::clamp(atg, 0, Chaosillator::TargetCount - 1), std::memory_order_relaxed); }
+        if (ahd != lastApvtsXyHold.load(std::memory_order_relaxed)) { lastApvtsXyHold.store(ahd, std::memory_order_relaxed); chaosillator.hold.store(ahd, std::memory_order_relaxed); }
     }
     // Single consistent xyTarget snapshot for the entire block (eliminates uninitialized xyBusL/R UB & dropped blocks)
     const int xyTarget = chaosillator.target.load(std::memory_order_relaxed);
-    if (xyTarget != lastActiveXyTarget)
+    if (xyTarget != lastActiveXyTarget.load(std::memory_order_relaxed))
     {
-        lastActiveXyTarget = xyTarget;
+        lastActiveXyTarget.store(xyTarget, std::memory_order_relaxed);
         chaosillator.notifyTargetChanged();
     }
     voiceBank.setKickAudible(sequencer.isChannelAudible(OsbBus::KICK) && !anySmpSolo);
@@ -527,6 +556,36 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             slotFx.advanceRampsWhenIdle(voice, blockSize);
             if (voice >= OsbBus::TOM)
                 voiceBank.renderBus(voice, nullptr, nullptr, blockSize, 0.0f);
+            // Drain any remaining lookahead samples in enabled DAW multi-out Aux bus so tails
+            // are never truncated or pre-rung before the next hit.
+            auto& lat = auxLatency[idx(voice)];
+            if (lat.needsDrain())
+            {
+                const int auxIdxIdle = voice + 1;
+                if (auxIdxIdle < getBusCount(false))
+                {
+                    if (auto* bus = getBus(false, auxIdxIdle); bus != nullptr && bus->isEnabled())
+                    {
+                        auto auxBuf = getBusBuffer(buffer, false, auxIdxIdle);
+                        if (auxBuf.getNumChannels() >= 2)
+                        {
+                            auto* auxL = auxBuf.getWritePointer(0);
+                            auto* auxR = auxBuf.getWritePointer(1);
+                            for (int i = 0; i < blockSize; ++i)
+                            {
+                                float aL = 0.0f, aR = 0.0f;
+                                lat.process(aL, aR);
+                                auxL[offset + i] += aL;
+                                auxR[offset + i] += aR;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        lat.reset();
+                    }
+                }
+            }
             continue;
         }
 
@@ -695,6 +754,30 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         {
             gSm = targetG;
             slotFx.advanceRampsWhenIdle(slotIdx, blockSize);
+            auto& lat = auxLatency[static_cast<size_t>(auxBusIdx - 1)];
+            if (lat.needsDrain() && auxBusIdx < getBusCount(false))
+            {
+                if (auto* b = getBus(false, auxBusIdx); b != nullptr && b->isEnabled())
+                {
+                    auto auxBuf = getBusBuffer(buffer, false, auxBusIdx);
+                    if (auxBuf.getNumChannels() >= 2)
+                    {
+                        auto* auxL = auxBuf.getWritePointer(0);
+                        auto* auxR = auxBuf.getWritePointer(1);
+                        for (int i = 0; i < blockSize; ++i)
+                        {
+                            float aL = 0.0f, aR = 0.0f;
+                            lat.process(aL, aR);
+                            auxL[offset + i] += aL;
+                            auxR[offset + i] += aR;
+                        }
+                    }
+                }
+                else
+                {
+                    lat.reset();
+                }
+            }
         }
     };
     renderSamplerDeck(0, chaosBus,  chaosOn,  chaosGrit,  chaosVol,  chaosPitch,  chaosClean,  chaosDuckOn,
@@ -991,7 +1074,7 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                     cachedDjA1  = 1.0f / (1.0f + g * (g + cachedDjK));
                     cachedDjA2  = g * cachedDjA1;
                     cachedDjA3  = g * cachedDjA2;
-                    cachedDjMix = std::min(1.0f, amt * 12.0f); // smooth fade-in around center detent
+                    cachedDjMix = std::clamp((amt - 0.008f) * 13.0f, 0.0f, 1.0f); // continuous fade-in from 0 at detent
                 }
 
                 const float a1 = cachedDjA1, a2 = cachedDjA2, a3 = cachedDjA3, k = cachedDjK;
@@ -1073,8 +1156,8 @@ void OldSchoolBoxProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         sR *= smMasterVol;
         if (!std::isfinite(sL)) sL = 0.0f;
         if (!std::isfinite(sR)) sR = 0.0f;
-        if (smClipAmt > 0.001f && smMasterFxBypass < 0.999f)
-            masterClipper.process(sL, sR, smClipAmt * (1.0f - smMasterFxBypass));
+        const float effClip = (smMasterFxBypass < 0.999f) ? (smClipAmt * (1.0f - smMasterFxBypass)) : 0.0f;
+        masterClipper.process(sL, sR, effClip);
         masterLimiter.process(sL, sR);
         // True clip/overload detection separated from routine 0.5-3 dB limiting
         if (std::abs(sL) > 0.96f || std::abs(sR) > 0.96f || masterLimiter.getGainReductionDb() > 4.0f)
@@ -1721,14 +1804,15 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
         chaosillator.padX.store(loadedXyX, std::memory_order_relaxed);
         chaosillator.padY.store(loadedXyY, std::memory_order_relaxed);
         chaosillator.wetScale.store(loadedXyMix, std::memory_order_relaxed);
-        // Sync APVTS shadow values so processBlock() does not immediately clobber loaded XY state
-        lastApvtsXyX      = apvts.getRawParameterValue(ParamId::XY_X)->load();
-        lastApvtsXyY      = apvts.getRawParameterValue(ParamId::XY_Y)->load();
-        lastApvtsXyMix    = apvts.getRawParameterValue(ParamId::XY_MIX)->load();
-        lastApvtsXyMode   = static_cast<int>(std::lround(apvts.getRawParameterValue(ParamId::XY_MODE)->load()));
-        lastApvtsXyTarget = static_cast<int>(std::lround(apvts.getRawParameterValue(ParamId::XY_TARGET)->load()));
-        lastApvtsXyHold   = apvts.getRawParameterValue(ParamId::XY_HOLD)->load() > 0.5f;
-        lastActiveXyTarget = loadedXyTarget;
+        // Atomically sync APVTS shadow values so processBlock() does not clobber loaded XY state
+        // while still noticing any subsequent setParam() call before the next block.
+        lastApvtsXyX.store(apvts.getRawParameterValue(ParamId::XY_X)->load(), std::memory_order_relaxed);
+        lastApvtsXyY.store(apvts.getRawParameterValue(ParamId::XY_Y)->load(), std::memory_order_relaxed);
+        lastApvtsXyMix.store(apvts.getRawParameterValue(ParamId::XY_MIX)->load(), std::memory_order_relaxed);
+        lastApvtsXyMode.store(static_cast<int>(std::lround(apvts.getRawParameterValue(ParamId::XY_MODE)->load())), std::memory_order_relaxed);
+        lastApvtsXyTarget.store(static_cast<int>(std::lround(apvts.getRawParameterValue(ParamId::XY_TARGET)->load())), std::memory_order_relaxed);
+        lastApvtsXyHold.store(apvts.getRawParameterValue(ParamId::XY_HOLD)->load() > 0.5f, std::memory_order_relaxed);
+        lastActiveXyTarget.store(loadedXyTarget, std::memory_order_relaxed);
         if (seq.hasProperty("spiralLatched"))
             spiralFx.setLatched(static_cast<int>(seq.getProperty("spiralLatched", 0)) != 0);
 
@@ -1832,7 +1916,34 @@ void OldSchoolBoxProcessor::setStateInformation(const void* data, int sizeInByte
         // Restore 4-Pad Mini-Sampler banks for Sampler A and Sampler B (+ deck loop/rev/slice/mute/solo)
         auto loadPadBank = [&](ChaosSampleBus& bus, const char* tag, int deckIdx) {
             auto node = seq.getChildWithName(tag);
-            if (!node.isValid()) return;
+            if (!node.isValid())
+            {
+                // Legacy state without PADS_A/PADS_B: reset deck & pad controls to clean defaults
+                bus.selectedPad.store(0, std::memory_order_relaxed);
+                bus.loopMode.store(0, std::memory_order_relaxed);
+                bus.userReverse.store(false, std::memory_order_relaxed);
+                bus.sliceStartNorm.store(0.0f, std::memory_order_relaxed);
+                samplerMute[static_cast<size_t>(deckIdx)].store(false, std::memory_order_relaxed);
+                samplerSolo[static_cast<size_t>(deckIdx)].store(false, std::memory_order_relaxed);
+                for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+                {
+                    auto& pad = bus.pads[static_cast<size_t>(p)];
+                    pad.bankIdx.store((deckIdx == 0 ? p : (4 + p)) % ChaosSampleBus::NUM_FACTORY_BANKS, std::memory_order_release);
+                    pad.loopEnabled.store(false, std::memory_order_release);
+                    pad.reverse.store(false, std::memory_order_release);
+                    pad.muted.store(false, std::memory_order_release);
+                    pad.gain.store(0.92f, std::memory_order_release);
+                    pad.pitchSemis.store(0.0f, std::memory_order_release);
+                    pad.pan.store(0.5f, std::memory_order_release);
+                    pad.sliceStart.store(0.0f, std::memory_order_release);
+                    pad.sliceEnd.store(1.0f, std::memory_order_release);
+                    pad.attackMs.store(1.5f, std::memory_order_release);
+                    pad.decayNorm.store(1.0f, std::memory_order_release);
+                    pad.chokeGroup.store(0, std::memory_order_release);
+                    pad.seqPattern.store(0, std::memory_order_release);
+                }
+                return;
+            }
             bus.selectedPad.store(std::clamp(static_cast<int>(node.getProperty("sel", 0)), 0, ChaosSampleBus::NUM_PADS - 1),
                                   std::memory_order_relaxed);
             bus.loopMode.store(std::clamp(static_cast<int>(node.getProperty("lm", 0)), 0, 4), std::memory_order_relaxed);
@@ -1923,8 +2034,10 @@ juce::File OldSchoolBoxProcessor::exportMasterWav4Bars(double sampleRate)
     offline->setStateInformation(stateBlob.getData(), static_cast<int>(stateBlob.getSize()));
     offline->currentBpm.store(static_cast<float>(safeBpm), std::memory_order_relaxed);
     offline->internalPlay.store(true, std::memory_order_release);
-    if (auto* p = offline->apvts.getParameter(ParamId::AUTO_ENABLE)) p->setValueNotifyingHost(0.0f);
-    if (auto* p = offline->apvts.getParameter(ParamId::MIDI_OUT))    p->setValueNotifyingHost(0.0f);
+    if (auto* p = offline->apvts.getParameter(ParamId::AUTO_ENABLE))       p->setValueNotifyingHost(0.0f);
+    if (auto* p = offline->apvts.getParameter(ParamId::MIDI_OUT))          p->setValueNotifyingHost(0.0f);
+    if (auto* p = offline->apvts.getParameter(ParamId::MASTER_DIM))        p->setValueNotifyingHost(0.0f);
+    if (auto* p = offline->apvts.getParameter(ParamId::MASTER_MONO_CHECK)) p->setValueNotifyingHost(0.0f);
     offline->spiralFx.setLatched(spiralFx.isLatched());
     // Re-trigger any unmuted looping Sampler A/B pads that were actively playing in live session
     for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
@@ -1950,6 +2063,17 @@ juce::File OldSchoolBoxProcessor::exportMasterWav4Bars(double sampleRate)
     // 2-Pass seamless loop wrap-around with exact MasterLimiter latency compensation:
     // pass 0 warms Reverb/Delay/Comp/Spiral/LFO tails; pass 1 resets clock cleanly to Beat 1 (PPQ 0)
     // while keeping warmed FX tails, renders totalSamples + limLatency, and skips limLatency samples.
+    // Cap Pass 0 strictly before Bar 4 Beat 1 (accounting for negative step-0 micro-timing)
+    // so fractional BPMs never double-trigger Beat 1 right before Pass 1 resets PPQ to 0.0.
+    double safePass0Ppq = 16.0;
+    for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+    {
+        const int8_t mt0 = offline->sequencer.getMicroTiming(ch, 0);
+        if (mt0 < 0)
+            safePass0Ppq = std::min(safePass0Ppq, 16.0 + (static_cast<double>(mt0) / 100.0) * 0.25);
+    }
+    const int pass0Samples = std::max(1, std::min(totalSamples, static_cast<int>(std::floor((safePass0Ppq * 60.0 / safeBpm) * sr)) - 1));
+
     for (int pass = 0; pass < 2; ++pass)
     {
         if (pass == 1)
@@ -1958,7 +2082,7 @@ juce::File OldSchoolBoxProcessor::exportMasterWav4Bars(double sampleRate)
             offline->lastSteps.fill(-1);
             offline->prevBar = -1;
         }
-        const int passLen = (pass == 0) ? totalSamples : (totalSamples + limLatency);
+        const int passLen = (pass == 0) ? pass0Samples : (totalSamples + limLatency);
         int pos = 0;
         while (pos < passLen)
         {

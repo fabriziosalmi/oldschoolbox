@@ -209,6 +209,7 @@ private:
     void refreshSceneVisuals();
     void syncAllGhosts();
     void toggleProHud(bool open);
+    bool lastViewActive = true;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OldSchoolBoxView)
 };

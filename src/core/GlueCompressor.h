@@ -33,6 +33,13 @@ public:
         updateCoeffs();
     }
 
+    void reset() noexcept
+    {
+        resetDetector();
+        wasActive = false;
+        smMix     = mix;
+    }
+
     void setAmount(float a)
     {
         const float clamped = std::clamp(a, 0.0f, 1.0f);
@@ -95,15 +102,14 @@ public:
 
         lastReductionDb = reductionDb;
         const float netDb = makeupDb - reductionDb;
-        const float gain = std::pow(10.0f, netDb / 20.0f);
+        const float gain = (netDb == 0.0f) ? 1.0f : std::pow(10.0f, netDb / 20.0f);
+        lastGain = gain;
 
         smMix += mixSmoothAlpha * (mix - smMix);
         const float wetL = L * gain;
         const float wetR = R * gain;
         L = L + smMix * (wetL - L);
         R = R + smMix * (wetR - R);
-        lastAppliedDb = (smMix >= 0.9999f) ? (reductionDb - makeupDb)
-                                           : -20.0f * std::log10(std::max(1.0e-6f, 1.0f + smMix * (gain - 1.0f)));
     }
 
     // Reduction from the gain computer, before the makeup.
@@ -113,9 +119,14 @@ public:
     }
 
     // Gain the signal loses after the makeup (dB, positive = quieter): what the GR meter shows.
+    // Computed on demand at block rate instead of per-sample log10 in process().
     float getAppliedReductionDb() const
     {
-        return lastAppliedDb;
+        if (lastReductionDb <= 0.0f && makeupDb == 0.0f)
+            return 0.0f;
+        if (smMix >= 0.9999f)
+            return lastReductionDb - makeupDb;
+        return -20.0f * std::log10(std::max(1.0e-6f, 1.0f + smMix * (lastGain - 1.0f)));
     }
 
 private:
@@ -134,7 +145,7 @@ private:
         envelope        = 0.0f;
         rmsState        = 0.0f;
         lastReductionDb = 0.0f;
-        lastAppliedDb   = 0.0f;
+        lastGain        = 1.0f;
         scL = {};
         scR = {};
     }
@@ -151,7 +162,7 @@ private:
     float  mixSmoothAlpha  = 0.0045f;
     bool   wasActive       = false;
     float  lastReductionDb = 0.0f;
-    float  lastAppliedDb   = 0.0f;
+    float  lastGain        = 1.0f;
     float  scB0 = 1.0f, scB1 = 0.0f, scB2 = 0.0f, scA1 = 0.0f, scA2 = 0.0f;
     BiquadState scL {}, scR {};
     float  thresholdDb     = -6.0f;

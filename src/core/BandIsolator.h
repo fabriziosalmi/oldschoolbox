@@ -17,6 +17,8 @@ public:
         calcButterworthHP(250.0,  hp1);
         calcButterworthLP(2500.0, lp2);
         calcButterworthHP(2500.0, hp2);
+        // Exact 2nd-order allpass matching LR4(2500 Hz) = LP4_2 + HP4_2 phase response (1 biquad instead of 4)
+        ap2 = { lp2.a2, lp2.a1, 1.0f, lp2.a1, lp2.a2 };
         reset();
     }
 
@@ -26,7 +28,7 @@ public:
         {
             stLow1a[c] = stLow1b[c] = stHigh1a[c] = stHigh1b[c] = {};
             stMid2a[c] = stMid2b[c] = stHigh2a[c] = stHigh2b[c] = {};
-            stAp2a[c]  = stAp2b[c]  = stAp2c[c]   = stAp2d[c]   = {};
+            stAp2[c]   = {};
         }
         gLow = gMid = gHigh = 1.0f;
     }
@@ -54,11 +56,9 @@ public:
             const float hi1L     = runBiquad(runBiquad(inL, hp1, stHigh1a[0]), hp1, stHigh1b[0]);
             const float hi1R     = runBiquad(runBiquad(inR, hp1, stHigh1a[1]), hp1, stHigh1b[1]);
 
-            // Phase-align LOW with MID+HIGH through the 2.5 kHz allpass (LP4_2 + HP4_2)
-            const float lowL = runBiquad(runBiquad(lowRawL, lp2, stAp2a[0]), lp2, stAp2b[0])
-                             + runBiquad(runBiquad(lowRawL, hp2, stAp2c[0]), hp2, stAp2d[0]);
-            const float lowR = runBiquad(runBiquad(lowRawR, lp2, stAp2a[1]), lp2, stAp2b[1])
-                             + runBiquad(runBiquad(lowRawR, hp2, stAp2c[1]), hp2, stAp2d[1]);
+            // Phase-align LOW with MID+HIGH through the exact 2.5 kHz 2nd-order allpass (AP2 == LP4_2 + HP4_2)
+            const float lowL = runBiquad(lowRawL, ap2, stAp2[0]);
+            const float lowR = runBiquad(lowRawR, ap2, stAp2[1]);
 
             const float midL  = runBiquad(runBiquad(hi1L, lp2, stMid2a[0]),  lp2, stMid2b[0]);
             const float midR  = runBiquad(runBiquad(hi1R, lp2, stMid2a[1]),  lp2, stMid2b[1]);
@@ -86,10 +86,10 @@ private:
     float  rampStep   = 1.0f / 220.0f;
     float  gLow = 1.0f, gMid = 1.0f, gHigh = 1.0f;
 
-    Coeffs lp1 {}, hp1 {}, lp2 {}, hp2 {};
+    Coeffs lp1 {}, hp1 {}, lp2 {}, hp2 {}, ap2 {};
     State  stLow1a[2] {}, stLow1b[2] {}, stHigh1a[2] {}, stHigh1b[2] {};
     State  stMid2a[2] {}, stMid2b[2] {}, stHigh2a[2] {}, stHigh2b[2] {};
-    State  stAp2a[2]  {}, stAp2b[2]  {}, stAp2c[2]   {}, stAp2d[2]   {};
+    State  stAp2[2]   {};
 
     float stepTowards(float cur, float target) const
     {

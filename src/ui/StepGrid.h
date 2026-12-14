@@ -99,6 +99,7 @@ public:
     // Exposed so OldSchoolBoxView can overlay Chaos controls inside the CHAOS screen cleanly
     juce::Rectangle<int> mainScreenRect() const { return { CORE_X + 10, 260, CORE_W - 20, 314 }; }
     void setInstanceContext(const SpaceColours::InstanceContext* ctx) noexcept { uiCtx = ctx; }
+    void setOccludedByOverlay(bool occluded) noexcept { occludedByOverlay = occluded; }
     void refreshThemeColors();
 
 private:
@@ -246,6 +247,12 @@ private:
         juce::String label;
     };
     std::array<StripKnobSlot, 4> getStripKnobSlots(int ch) const;
+
+    // Active Euclidean CallOutBox dismissed safely on destruction (prevents UAF if plugin unloads)
+    juce::Component::SafePointer<juce::CallOutBox> activeCallOut;
+    bool occludedByOverlay = false;
+    bool lastTimerPlaying = false;
+    double lastHudRepaintMs = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StepGrid)
 };

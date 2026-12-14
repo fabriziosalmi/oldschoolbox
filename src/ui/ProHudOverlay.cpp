@@ -430,7 +430,7 @@ void ProHudOverlay::resized()
             const int probH = static_cast<int>(static_cast<float>(availH) * 0.15f);
             const int micH  = static_cast<int>(static_cast<float>(availH) * 0.16f);
             const int noteH = static_cast<int>(static_cast<float>(availH) * 0.10f);
-            const int flagH = std::max(14, (availH - stepH - velH - probH - micH - noteH - 28) / 4);
+            const int flagH = std::max(14, (availH - stepH - velH - probH - micH - noteH - 35) / 4);
 
             stepRowRect    = { gridArea.getX(), curY, gridArea.getWidth(), stepH }; curY += stepH + 6;
             velRowRect     = { gridArea.getX(), curY, gridArea.getWidth(), velH  }; curY += velH  + 6;
@@ -712,8 +712,11 @@ void ProHudOverlay::paintSamplerPro(juce::Graphics& g)
     g.setColour(SpaceColours::neonYellow);
     g.drawVerticalLine(static_cast<int>(sx), wr.getY() + 6.0f, wr.getBottom() - 6.0f);
     g.setFont(SpaceArt::monoFont(9.5f, true));
+    const bool flipStartLbl = (sx + 94.0f > wr.getRight());
     g.drawText("START " + juce::String(static_cast<int>(std::round(startNorm * 100.0f))) + "%",
-               static_cast<int>(sx) + 4, chaosWaveRect.getY() + 6, 90, 16, juce::Justification::centredLeft);
+               flipStartLbl ? (static_cast<int>(sx) - 94) : (static_cast<int>(sx) + 4),
+               chaosWaveRect.getY() + 6, 90, 16,
+               flipStartLbl ? juce::Justification::centredRight : juce::Justification::centredLeft);
 
     const float padPh = selPadRef.playheadNorm.load(std::memory_order_relaxed);
     const float ph = (padPh >= 0.0f) ? padPh : bus.getPlayheadNorm();
@@ -1225,9 +1228,11 @@ void ProHudOverlay::timerCallback()
     if (activeTab == Tab::Seq)
     {
         const int cur = sequencer.currentSteps[static_cast<size_t>(selectedChannel)].load(std::memory_order_relaxed);
-        if (cur != lastDrawnPlayStep)
+        const bool isPlay = sequencer.isPlaying.load(std::memory_order_relaxed);
+        if (cur != lastDrawnPlayStep || isPlay != lastDrawnPlaying)
         {
             lastDrawnPlayStep = cur;
+            lastDrawnPlaying  = isPlay;
             repaint();
         }
     }
@@ -1235,6 +1240,15 @@ void ProHudOverlay::timerCallback()
     {
         auto& bus = activeBus();
         bool dirty = false;
+        const int selP = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
+        const int selB = bus.pads[static_cast<size_t>(selP)].bankIdx.load(std::memory_order_relaxed);
+        if (selP != lastDrawnSelectedPad || selB != lastDrawnPadBank)
+        {
+            lastDrawnSelectedPad = selP;
+            lastDrawnPadBank = selB;
+            refreshHeaderControls();
+            dirty = true;
+        }
         const float ph = bus.getPlayheadNorm();
         if (std::abs(ph - lastChaosPlayhead) > 0.002f)
         {

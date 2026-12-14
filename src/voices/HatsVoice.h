@@ -29,9 +29,9 @@ public:
         noiseHpAlpha = noiseHpV.alpha;
         noiseHpGain  = noiseHpV.gain;
         noiseGen.setSampleRate(sr);
-        // Voiced 1-pole LP at 16 kHz up to 48 kHz (bit-identical at 44.1 kHz, smooth at 48 kHz,
-        // NaN-safe at <= 39 kHz). At sr > 48.5 kHz, switch to clamped 2-pole Butterworth @ 19.5 kHz
-        // to stop ultrasonic 24-96 kHz noise from over-driving fastTanh.
+        // Voiced 1-pole LP at 16 kHz up to 48 kHz (bit-identical at 44.1 kHz, smooth at 48 kHz).
+        // At sr > 48.5 kHz, use a calibrated 18.5 kHz 2-pole Butterworth LP to match 44.1 kHz
+        // loudness and <16 kHz tone while removing ultrasonic 24-96 kHz noise before fastTanh.
         useUltraLp = (sr > 48500.0);
         if (!useUltraLp)
         {
@@ -40,7 +40,7 @@ public:
         else
         {
             noiseLpAlpha = 1.0f;
-            const double safeFc = std::min(19500.0, 0.44 * std::max(8000.0, sr));
+            const double safeFc = std::min(18500.0, 0.44 * std::max(8000.0, sr));
             const double w0 = Dsp::TWO_PI * safeFc / std::max(8000.0, sr);
             const double cosW = std::cos(w0), alpha = std::sin(w0) / std::sqrt(2.0), a0 = 1.0 + alpha;
             uB0 = static_cast<float>(((1.0 - cosW) * 0.5) / a0);
@@ -134,7 +134,6 @@ public:
         static constexpr double ratios[6] = { 1.0, 1.483, 1.932, 2.546, 2.985, 3.732 };
         static constexpr float  gains[6]  = { 0.14f, 0.12f, 0.10f, 0.09f, 0.08f, 0.07f };
         const double sr2 = sampleRate * 2.0;
-        const double nyq2 = sampleRate; // sr2 / 2
 
         auto evalMetallicSub = [&]() -> float {
             float met = 0.0f;
@@ -142,7 +141,7 @@ public:
             for (int i = 0; i < 6; ++i)
             {
                 const double f = baseHz * ratios[i];
-                if (f >= nyq2 * 0.96) continue;
+                if (f >= sampleRate * 0.48) continue;
                 const float dt = static_cast<float>(f / sr2);
                 float t = phases[i] + dt;
                 if (t >= 1.0f) t -= 1.0f;
@@ -166,7 +165,7 @@ public:
         // pull back the metallic ring so they read as lighter taps).
         metallic *= params.body * ringState * (0.70f + 0.30f * vel);
 
-        // Band-passed noise (HP@6kHz + LP@16kHz / 19.5kHz Butterworth at high SR — shimmer)
+        // Band-passed noise (HP@6kHz + voiced LP@16kHz <=48kHz / 18.5kHz Butterworth >48.5kHz)
         float raw = noiseGen.tick();
         noiseHpState += noiseHpAlpha * (raw - noiseHpState);
         float hp = (raw - noiseHpState) * noiseHpGain;

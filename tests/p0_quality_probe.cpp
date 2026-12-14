@@ -24,6 +24,7 @@
 #include "core/GlueCompressor.h"
 #include "core/HalfBand2x.h"
 #include "core/LoopExporter.h"
+#include "core/ParamText.h"
 #include "core/SpiralFx.h"
 #include "voices/BassVoice.h"
 #include "voices/DspConstants.h"
@@ -2090,6 +2091,218 @@ bool checkAudit2Regressions()
 
     return ok;
 }
+
+bool checkAudit3Regressions()
+{
+    std::printf("\n[Audit 3 Regressions: MasterDrive fs/4, Clipper, AuxDrain, Gate/Dub, TPT SVF, 1/32 Roll & Parity]\n");
+    bool ok = true;
+
+    // 1. MasterDrive parked at 0.025 must NOT carve a static fs/4 (11.025 kHz) comb notch
+    {
+        MasterDrive drv;
+        drv.prepare(kSr);
+        const double fNyq4 = kSr * 0.25; // 11025 Hz
+        double inSq = 0.0, outSq = 0.0;
+        for (int i = 0; i < 4096; ++i)
+        {
+            float L = 0.35f * static_cast<float>(std::sin(2.0 * Dsp::PI * fNyq4 * i / kSr));
+            float R = L;
+            const float dry = L;
+            drv.process(L, R, 0.025f);
+            if (i >= 1024) // after 5 ms bypass engage ramp settles
+            {
+                inSq  += static_cast<double>(dry) * dry;
+                outSq += static_cast<double>(L) * L;
+            }
+        }
+        const float ratio = static_cast<float>(std::sqrt(outSq / std::max(1.0e-12, inSq)));
+        std::printf("  MasterDrive @0.025 fs/4 (11.025 kHz) ratio=%.4f (comb notch would be < 0.20)\n", ratio);
+        ok &= report(ratio > 0.85f && ratio < 1.15f,
+                     "MasterDrive parked at 0.025 preserves fs/4 with zero static comb notch");
+    }
+
+    // 2. MasterClipper activity decays cleanly to 0 when MASTER_CLIP -> 0 or BYP=1
+    {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            p.sequencer.setPattern(c, 0);
+            p.sequencer.solo[static_cast<size_t>(c)].store(false);
+        }
+        p.sequencer.setPattern(OsbBus::KICK, 0xFFFF);
+        setParam(p, ParamId::MASTER_CLIP, 1.0f);
+        setParam(p, ParamId::MASTER_VOL, 1.25f);
+        p.prepareToPlay(kSr, 256);
+        p.currentBpm.store(150.0f);
+        p.internalPlay.store(true);
+        juce::AudioBuffer<float> buf(2, 256);
+        juce::MidiBuffer midi;
+        float hotAct = 0.0f;
+        for (int b = 0; b < 16; ++b)
+        {
+            buf.clear(); midi.clear();
+            p.processBlock(buf, midi);
+            hotAct = std::max(hotAct, p.analyzer.getClipActivity());
+        }
+        setParam(p, ParamId::MASTER_CLIP, 0.0f);
+        for (int b = 0; b < 80; ++b) // ~464 ms (> 5x 80 ms decay)
+        {
+            buf.clear(); midi.clear();
+            p.processBlock(buf, midi);
+        }
+        const float offAct = p.analyzer.getClipActivity();
+        std::printf("  MasterClipper activity: hot=%.4f afterOff=%.6f\n", hotAct, offAct);
+        ok &= report(hotAct > 0.05f && offAct < 0.01f,
+                     "MasterClipper activity decays cleanly to zero when bypassed/off");
+    }
+
+    // 3. Chaosillator ModeGate chops cleanly when paused past Beat 0 (startPpq = 16.0)
+    //    AND ModeDub preserves Echo #2 across silent gap via dubContentHold
+    {
+        Chaosillator xy;
+        xy.prepare(kSr);
+        xy.mode.store(Chaosillator::ModeGate);
+        xy.padX.store(0.80f);
+        xy.padY.store(0.20f);
+        xy.engaged.store(true);
+        float minRms = 1e9f, maxRms = 0.0f;
+        for (int b = 0; b < 160; ++b)
+        {
+            float L[128], R[128];
+            for (int i = 0; i < 128; ++i)
+                L[i] = R[i] = 0.45f * static_cast<float>(std::sin(2.0 * Dsp::PI * 330.0 * (b * 128 + i) / kSr));
+            xy.processBlock(L, R, 128, 140.0f, 16.0); // paused at Bar 4!
+            if (b >= 10)
+            {
+                double sq = 0.0;
+                for (int i = 0; i < 128; ++i) sq += static_cast<double>(L[i]) * L[i];
+                const float r = static_cast<float>(std::sqrt(sq / 128.0));
+                minRms = std::min(minRms, r);
+                maxRms = std::max(maxRms, r);
+            }
+        }
+        // ModeDub sparse Echo #2 check after release
+        xy.reset();
+        xy.mode.store(Chaosillator::ModeDub);
+        xy.padX.store(0.95f); // ~1/2 beat (~250 ms @ 120 BPM)
+        xy.padY.store(0.85f); // high feedback
+        xy.engaged.store(true);
+        float echo2Pk = 0.0f;
+        for (int b = 0; b < 180; ++b)
+        {
+            float L[256] = {}, R[256] = {};
+            if (b == 0)
+                for (int i = 0; i < 128; ++i) L[i] = R[i] = 0.8f * static_cast<float>(std::sin(2.0 * Dsp::PI * 900.0 * i / kSr));
+            if (b == 2) xy.engaged.store(false);
+            xy.processBlock(L, R, 256, 120.0f, b * 256.0 * 120.0 / 60.0 / kSr);
+            // Echo #2 arrives around ~480..540 ms -> blocks 80..95
+            if (b >= 78 && b <= 98)
+                for (int i = 0; i < 256; ++i) echo2Pk = std::max(echo2Pk, std::abs(L[i]));
+        }
+        std::printf("  Chaosillator Audit3: Gate@bar4 min=%.4f max=%.4f | ModeDub echo2Pk=%.4f\n", minRms, maxRms, echo2Pk);
+        ok &= report(maxRms > 0.15f && minRms < maxRms * 0.25f && echo2Pk > 0.04f,
+                     "Chaosillator ModeGate chops when paused at Bar 4 and ModeDub keeps Echo #2");
+    }
+
+    // 4. OutputAnalyzer Cytomic TPT SVF stays finite & bounded at 32 kHz and 22.05 kHz
+    {
+        bool fin32 = true, fin22 = true;
+        float maxBand32 = 0.0f, maxBand22 = 0.0f;
+        auto runLowSr = [](double sr, bool& finOut, float& maxB) {
+            OutputAnalyzer an;
+            an.prepare(sr);
+            for (int i = 0; i < 4096; ++i)
+            {
+                const float x = 0.5f * static_cast<float>(std::sin(2.0 * Dsp::PI * 8000.0 * i / sr));
+                an.process(x, x);
+            }
+            an.publish();
+            for (int b = 0; b < OutputAnalyzer::NUM_BANDS; ++b)
+            {
+                const float v = an.getBand(b);
+                if (!std::isfinite(v)) finOut = false;
+                maxB = std::max(maxB, v);
+            }
+        };
+        runLowSr(32000.0, fin32, maxBand32);
+        runLowSr(22050.0, fin22, maxBand22);
+        std::printf("  OutputAnalyzer TPT SVF: 32kHz fin=%d max=%.3f | 22.05kHz fin=%d max=%.3f\n",
+                    (int)fin32, maxBand32, (int)fin22, maxBand22);
+        ok &= report(fin32 && fin22 && maxBand32 < 2.0f && maxBand22 < 2.0f,
+                     "OutputAnalyzer TPT SVF stays finite and bounded at 32 kHz and 22.05 kHz");
+    }
+
+    // 5. Cross-block 1/32 Stutter Roll fires at standard 256-sample buffer size
+    {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        p.prepareToPlay(kSr, 256);
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            p.sequencer.setPattern(c, 0);
+            p.sequencer.solo[static_cast<size_t>(c)].store(false);
+            p.sequencer.mute[static_cast<size_t>(c)].store(false);
+        }
+        p.sequencer.fillRollMode.store(3); // 1/32 Stutter Roll
+        p.sequencer.fillHeld.store(true);
+        std::array<int, Sequencer::NUM_CHANNELS> lastSt {}; lastSt.fill(-1);
+        std::array<int, Sequencer::NUM_CHANNELS> pendM {};  pendM.fill(-1);
+        int64_t prevB = -1;
+        uint32_t rng = 1234u;
+        double ppq = 0.0;
+        int snareHits = 0;
+        // 1 beat @ 140 BPM = 18900 samples (~74 blocks of 256) -> expect 8 hits (4x 1/16 + 4x 1/32)
+        for (int b = 0; b < 74; ++b)
+        {
+            TransportSync::EventQueue evQ;
+            TransportSync::process(nullptr, p.sequencer, p.voiceBank, lastSt, prevB, 0.0f,
+                                   p.scenes.data(), p.preFillSnapshot, rng, nullptr, pendM,
+                                   p.visualState, nullptr, 0.0f, 0.0f,
+                                   true, ppq, 140.0f, kSr, 256, &evQ);
+            for (int e = 0; e < evQ.count; ++e)
+                if (evQ.events[static_cast<size_t>(e)].type == TransportSync::ScheduledEvent::Type::DrumTrigger
+                    && evQ.events[static_cast<size_t>(e)].ch == OsbBus::SNARE)
+                    ++snareHits;
+        }
+        std::printf("  1/32 Stutter Roll @256-smp buffer (1 beat): snareHits=%d (expected 8)\n", snareHits);
+        ok &= report(snareHits >= 7 && snareHits <= 9,
+                     "1/32 Stutter Roll fires half-step hits across standard 256-sample buffers");
+    }
+
+    // 6. SidechainDucker mid-release S-CURVE -> CONVEX switch has zero jump + Sequencer fxLockMask rotate/expand + ParamText SC_HOLD ms
+    {
+        SidechainDucker sc;
+        sc.prepare(kSr, 0.15f);
+        sc.setHold(kSr, 0.0f);
+        sc.setCurve(2); // S-CURVE
+        sc.trigger(0.95f);
+        float gBefore = 1.0f;
+        for (int i = 0; i < 6000; ++i) gBefore = sc.tick();
+        sc.setCurve(3); // CONVEX mid-release
+        const float gAfter = sc.tick();
+        const float curveJump = std::abs(gAfter - gBefore);
+
+        Sequencer seq;
+        seq.setPatternLength(0, 16);
+        seq.setPattern(0, 0x0001ULL);
+        seq.setFxLockPattern(0, 0x0001ULL);
+        seq.rotateChannel(0, 3);
+        const bool rotOk = (seq.getFxLockPattern(0) == (1ULL << 3));
+        seq.expandPatternLength(0, 32);
+        const bool expOk = (seq.getFxLockPattern(0) == ((1ULL << 3) | (1ULL << 19)));
+
+        const float holdParsed = ParamText::fromText(ParamText::specFor(ParamId::SC_HOLD), "5", 0.0f);
+        const bool holdOk = (std::abs(holdParsed - 0.005f) < 1.0e-5f);
+
+        std::printf("  Sidechain/Seq/ParamText Audit3: curveJump=%.5f rotFxLock=%d expFxLock=%d hold5=%.4fs\n",
+                    curveJump, (int)rotOk, (int)expOk, holdParsed);
+        ok &= report(curveJump < 0.01f && rotOk && expOk && holdOk,
+                     "SidechainDucker curve switch smooth, fxLockMask rotates/expands, SC_HOLD parses bare ms");
+    }
+
+    return ok;
+}
 } // namespace
 
 int main()
@@ -2108,6 +2321,7 @@ int main()
     ok &= checkPhase4SlotOneShotFx();
     ok &= checkPhase5AuditClosure();
     ok &= checkAudit2Regressions();
+    ok &= checkAudit3Regressions();
     std::printf("\n%s: p0_quality_probe\n", ok ? "PASS" : "FAIL");
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

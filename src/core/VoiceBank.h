@@ -87,9 +87,9 @@ struct SidechainDucker
                 relPeak = 0.0f;
                 relPhase = 1.0f;
             }
-            else if (curve == 0 && !inAttack)
+            else if (next != 0 && !inAttack && holdRem == 0)
             {
-                // Switching from EXP to a shaped curve mid-release: resume smoothly from current env
+                // Switching curves mid-release (EXP or LIN/S-CURVE/CONVEX): re-anchor smoothly from current env
                 relPeak = env;
                 relPhase = 0.0f;
             }

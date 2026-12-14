@@ -71,9 +71,19 @@ struct MidiRouter
                                         if (!seq->autoVar[static_cast<size_t>(c)].load(std::memory_order_relaxed))
                                             seq->setPattern(c, preFillSnapshot->patterns[c]);
                                     if (sceneLock != nullptr) sceneLock->exit();
+                                    seq->fillRestorePending.store(false, std::memory_order_release);
+                                    seq->fillStartBar.store(-1, std::memory_order_release);
+                                }
+                                else
+                                {
+                                    // Lock contended (e.g. DAW state save): defer restore to next audio block
+                                    seq->fillRestorePending.store(true, std::memory_order_release);
                                 }
                             }
-                            seq->fillStartBar.store(-1, std::memory_order_release);
+                            else
+                            {
+                                seq->fillStartBar.store(-1, std::memory_order_release);
+                            }
                         }
                         else
                         {
@@ -84,9 +94,14 @@ struct MidiRouter
                                 {
                                     Scenes::capture(*preFillSnapshot, *seq);
                                     if (sceneLock != nullptr) sceneLock->exit();
+                                    seq->fillRestorePending.store(false, std::memory_order_release);
+                                    seq->fillStartBar.store(std::max<int64_t>(0, cb + 1), std::memory_order_release);
                                 }
                             }
-                            seq->fillStartBar.store(std::max<int64_t>(0, cb + 1), std::memory_order_release);
+                            else
+                            {
+                                seq->fillStartBar.store(std::max<int64_t>(0, cb + 1), std::memory_order_release);
+                            }
                         }
                     }
                     else if (n == 57 && internalPlay != nullptr)

@@ -6,7 +6,7 @@ All 8 synth and drum voices (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, `PERC 2`,
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Format](https://img.shields.io/badge/format-VST3%20%7C%20AU%20%7C%20Standalone-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/version-0.9.8--MKII-orange)
+![Version](https://img.shields.io/badge/version-0.9.9--MKII-orange)
 
 ![OldSchoolBox MKII](screenshot.png)
 
@@ -209,7 +209,7 @@ The RND button generates musically appropriate patterns per channel type:
 
 ## Master FX
 
-The master bus applies three stages in series:
+The master bus applies the following stages in series:
 
 ### Drive
 
@@ -249,10 +249,9 @@ Stereo bus glue compressor with 70 Hz 2-pole sidechain HPF, RMS+Peak detection, 
 
 Post-limiter tap drives:
 
-- L/R peak meter with 300 ms decay envelope and RMS overlay (30 ms one-pole)
-- Short-term loudness per EBU Tech 3341 (`LUFS`, K-weighted, sliding rectangular 3 s window updated every 10 ms), true peak (`dBTP`, highest of the last 3 s, same 4x detector as the limiter) and `PSR` (true peak minus short-term loudness); `master_output_probe` checks EBU cases 1, 2, 9, 11 and 15 to 23 at 44.1, 48 and 96 kHz
-- 8-band spectrum analyzer using Chamberlin SVF bandpasses at 60 / 125 / 250 /
-  500 / 1k / 2k / 4k / 8k Hz with 150 ms band-peak envelopes
+- L/R logarithmic dB peak meter (-48 to 0 dB, 300 ms decay envelope) and RMS overlay (30 ms one-pole), plus dedicated Glue and Limiter GR bars and clickable latched `CLIP` LED
+- Clickable loudness/ceiling readout cycling `LUFS-S` (EBU Tech 3341 K-weighted 3 s short-term), `LUFS-M` (400 ms momentary), `LUFS-I` (gated integrated), and `dBTP` (4x windowed-sinc true peak) + `PSR`; `master_output_probe` verifies EBU cases 1, 2, 9, 11 and 15 to 23 at 44.1, 48 and 96 kHz
+- Full-band and `<120 Hz` low-end stereo phase correlation meters, kick-synced 32 ms oscilloscope, and 8-band spectrum analyzer using unconditionally stable Cytomic TPT SVF bandpasses at 60 / 125 / 250 / 500 / 1k / 2k / 4k / 8k Hz with 150 ms band-peak envelopes
 
 All analyzer outputs are atomic; the UI repaints them at 60 Hz.
 
@@ -304,7 +303,7 @@ by up to 40% of the cell width.
 
 Right-click on a channel's label area to open a Euclidean rhythm popup:
 two sliders (HITS, ROTATE), a live pattern preview, and APPLY. The pattern
-length used is the channel's current length (16/32/48/64).
+length used is the channel's current length (1..64 steps).
 
 The generator uses a Bresenham/fractional algorithm (one line of math),
 which produces patterns indistinguishable from the canonical Bjorklund
@@ -428,7 +427,7 @@ in lockstep with the internal voices.
 | C button | Copy pattern to clipboard |
 | P button | Paste clipboard pattern to this channel |
 | VAR button | Enable auto-variation (yellow glow when active) |
-| Length button | Cycle pattern length: 1B/2B/3B/4B (16/32/48/64 steps) |
+| Length button | Cycle pattern length: 1..64 steps (Click: 16/32/48/64, Wheel: +/-1 step) |
 | Page arrows | Navigate pattern pages when length > 16 |
 | Param knobs | Per-voice synthesis parameters (tune, decay, drive, etc.) |
 
@@ -458,7 +457,7 @@ Bottom row (master FX + analyzer):
 
 - DRIVE knob: master bus saturation amount
 - SIZE / VERB knobs: reverb size and wet send
-- COMP knob: glue compressor amount (single-knob threshold/ratio/makeup)
+- COMP knob: glue compressor amount (single-knob threshold/ratio/knee/timing, unity 0 dB makeup, `NY` parallel mix)
 - TIME / FDBK / MIX knobs: delay time, feedback, wet/dry
 - SYNC button: cycles delay time divisions (FREE, 1/4, 1/8, 1/8d, 1/16, 1/16d, 1/32)
 - OUT meters: L/R peak with RMS overlay
@@ -469,7 +468,7 @@ Bottom row (master FX + analyzer):
 ## MIDI Routing
 
 Drum voices respond to note-on messages on any MIDI channel (except channels 1 and 2,
-which are reserved for bass). Bass voices are monophonic and respond to note-on/note-off.
+which are reserved for bass, and channel 16, which is reserved for live performance control). Bass voices are monophonic and respond to note-on/note-off.
 
 | MIDI Note | Voice |
 |-----------|-------|

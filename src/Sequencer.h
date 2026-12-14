@@ -232,6 +232,7 @@ struct Sequencer
         }
 
         patterns[chIndex(ch)].store(rotMask(getPattern(ch)), std::memory_order_release);
+        fxLockMask[chIndex(ch)].store(rotMask(getFxLockPattern(ch)), std::memory_order_release);
         if (ch >= 6)
         {
             const int bi = ch - 6;
@@ -264,6 +265,7 @@ struct Sequencer
                     return m;
                 };
                 patterns[chIndex(ch)].store(tileMask(pat), std::memory_order_release);
+                fxLockMask[chIndex(ch)].store(tileMask(getFxLockPattern(ch)), std::memory_order_release);
                 for (int s = oldLen; s < clamped; ++s)
                 {
                     const int src = s % oldLen;
@@ -448,6 +450,7 @@ struct Sequencer
     std::atomic<int>     activeScene  { 0 };
     std::atomic<int>     queuedScene  { -1 };   // -1 = no pending switch
     std::atomic<int64_t> fillStartBar { -1 };   // bar at which FILL begins (-1 = no fill)
+    std::atomic<bool>    fillRestorePending { false }; // retry preFillSnapshot restore if spinlock contended
     // Live DJ quantization: 0 = OFF (immediate), 1 = 1/4 beat, 2 = 1B (bar boundary), 3 = 1/2B (half-bar)
     std::atomic<int>     quantizeMode { 2 };
     // Bitmask of channels with a pending quantized MUTE toggle

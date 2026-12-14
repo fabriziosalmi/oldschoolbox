@@ -55,6 +55,8 @@ public:
         sampleCounter = 0;
         smHeadroomGain = headroomGain;
         smThresholdDb  = thresholdDb;
+        cachedThrDb    = smThresholdDb;
+        cachedKneeLowLin = std::pow(10.0f, (smThresholdDb - 1.5f) / 20.0f);
         smCeiling      = ceiling;
         activeMix      = bypassed ? 0.0f : 1.0f;
         tpL.reset();
@@ -141,9 +143,14 @@ public:
         // C1-continuous quadratic soft-knee (3.0 dB width centered on smThresholdDb, inf:1 above knee)
         constexpr float kKneeDb     = 3.0f;
         constexpr float kHalfKneeDb = 1.5f;
+        if (std::abs(smThresholdDb - cachedThrDb) > 1.0e-5f)
+        {
+            cachedThrDb      = smThresholdDb;
+            cachedKneeLowLin = std::pow(10.0f, (smThresholdDb - kHalfKneeDb) / 20.0f);
+        }
         float gain = 1.0f;
         float grDb = 0.0f;
-        if (envelope > 1.0e-6f)
+        if (envelope > cachedKneeLowLin && envelope > 1.0e-6f)
         {
             const float envDb  = 20.0f * std::log10(envelope);
             const float overDb = envDb - smThresholdDb;
@@ -213,6 +220,8 @@ private:
     float  threshold        = 0.92f;
     float  thresholdDb      = -0.72424f; // 20 * log10(0.92)
     float  smThresholdDb    = -0.72424f;
+    float  cachedThrDb      = -0.72424f;
+    float  cachedKneeLowLin = 0.77408f;
     float  ceiling          = 0.966f; // -0.3 dBTP
     float  smCeiling        = 0.966f;
     float  headroomGain     = 1.0f;

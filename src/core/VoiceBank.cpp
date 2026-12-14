@@ -124,9 +124,12 @@ void VoiceBank::trigger(int ch, float vel)
                 const int   scSync   = static_cast<int>(std::lround(raw(ParamId::SC_SYNC)));
                 // BPM-synced release divisions: 0=FREE, 1=1/16, 2=1/8, 3=1/8d, 4=1/4, 5=1/2
                 static constexpr float kSyncMul[6] = { 0.0f, 0.25f, 0.50f, 0.75f, 1.0f, 2.0f };
-                const float beatSec  = 60.0f / std::max(20.0f, activeBpm);
-                const float scRel    = (scSync > 0 && scSync < 6)
-                    ? std::clamp(beatSec * kSyncMul[scSync] * 0.45f, 0.015f, 0.80f)
+                const float beatSec   = 60.0f / std::max(20.0f, activeBpm);
+                // Shaped curves (LIN/S-CURVE/CONVEX) finish recovery in 2.6 * relSec, whereas EXP
+                // decays to ~-20 dB in 2.2 * relSec; scale by 1/2.6 so shaped curves land exactly on-grid.
+                const float syncScale = (scCurve == 0) ? 0.45f : (1.0f / 2.6f);
+                const float scRel     = (scSync > 0 && scSync < 6)
+                    ? std::clamp(beatSec * kSyncMul[scSync] * syncScale, 0.015f, 0.80f)
                     : raw(ParamId::SC_RELEASE);
 
                 for (auto& sc : sidechain)
@@ -227,7 +230,7 @@ void VoiceBank::panicSilence()
     hats.choke();
     bass[0].noteOff();
     bass[1].noteOff();
-    kick.prepare(storedSampleRate);
+    kick.reset();
     snare.prepare(storedSampleRate);
     tom.prepare(storedSampleRate);
     perc1.prepare(storedSampleRate);

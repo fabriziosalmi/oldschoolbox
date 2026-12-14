@@ -25,8 +25,13 @@ jobs:
             git fetch origin "${{ github.base_ref }}" --depth=1
             CHANGED=$(git diff --name-only FETCH_HEAD HEAD || echo "src/")
           else
-            git fetch origin "${{ github.ref_name }}" --depth=2 2>/dev/null || true
-            CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "src/")
+            BEFORE="${{ github.event.before }}"
+            if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+              git fetch origin "$BEFORE" --depth=1 2>/dev/null || true
+              CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}" 2>/dev/null || echo "src/")
+            else
+              CHANGED="src/"
+            fi
           fi
           echo "Changed files:"
           echo "$CHANGED"
@@ -59,7 +64,7 @@ jobs:
           ./build/ref303_probe
           ./build/quality_audit_probe
           ./build/p0_quality_probe
-          PERF_OUT=$(DYLD_INSERT_LIBRARIES=build/libmalloc_count.dylib ./build/perf_bench 2 512 44100 0)
+          PERF_OUT=$(DYLD_INSERT_LIBRARIES=build/libmalloc_count.dylib ./build/perf_bench 2 512 44100 1)
           echo "$PERF_OUT"
           echo "$PERF_OUT" | grep -q "allocations inside processBlock: 0"
           echo "$PERF_OUT" | grep -q "malloc/calloc/realloc inside processBlock: 0"

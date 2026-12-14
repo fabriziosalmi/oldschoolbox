@@ -136,7 +136,7 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("wash_lp_top", PP, r"\(" + NUM + r"f \* std::pow\(" + NUM + r"f / " + NUM + r"f, amt\)\)", 3),
     ("wash_hp", PP, r"\(" + NUM + r"f \* std::pow\(" + NUM + r"f, amt\)\)", 2),
     ("wash_k", PP, r"cachedDjK\s*=\s*" + NUM + r"f - " + NUM + r"f \* amt", 2),
-    ("wash_mix", PP, r"cachedDjMix\s*=\s*std::min\(1\.0f, amt \* " + NUM + r"f\)", 1),
+    ("wash_mix", PP, r"cachedDjMix\s*=\s*std::clamp\(\(amt - 0\.008f\) \* " + NUM + r"f", 1),
     ("wash_bypass", PP, r"std::abs\(djTarget\) > " + NUM + r"f", 1),
     # Host text (ParamText.h)
     ("pt_wash_lp", PT, r"18000\.0 \* std::pow\(160\.0 / 18000\.0, a\)", 0),
@@ -326,14 +326,14 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("xy_hp", "src/core/Chaosillator.h", r"hpFc = std::clamp\(" + NUM + r"f \* std::pow\(" + NUM + r"f, hpNorm\)", 2),
     ("xy_q", "src/core/Chaosillator.h", r"const float k = std::max\(" + NUM + r"f, " + NUM + r"f - y \* " + NUM + r"f\)", 3),
     ("xy_dead", "src/core/Chaosillator.h", r"lpMix = std::clamp\(\(" + NUM + r"f - smX\) / " + NUM + r"f", 2),
-    ("xy_dub_time", "src/core/Chaosillator.h", r"const float mul = " + NUM + r"f \* std::pow\(" + NUM + r"f, smX\)", 2),
+    ("xy_dub_time", "src/core/Chaosillator.h", r"dubMulCached\s*=\s*" + NUM + r"f \* std::pow\(" + NUM + r"f, smX\)", 2),
     ("xy_dub_fb", "src/core/Chaosillator.h", r"const float fb = " + NUM + r"f \+ smY \* " + NUM + r"f", 2),
     ("xy_dub_ret", "src/core/Chaosillator.h", r"const float wRawL = dL \* " + NUM + r"f", 1),
     ("xy_dub_hp", "src/core/Chaosillator.h", r"dubHpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
     ("xy_dub_lp", "src/core/Chaosillator.h", r"dubLpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
     ("xy_dub_glide", "src/core/Chaosillator.h", r"delSmoothAlpha = .*?\(" + NUM + r" \* sampleRate", 1),
-    ("xy_crush_rate", "src/core/Chaosillator.h", r"srStep = std::min\(1\.0f, std::pow\(" + NUM + r"f, smX\)", 1),
-    ("xy_crush_bits", "src/core/Chaosillator.h", r"const float bits\s*=\s*" + NUM + r"f - smX \* " + NUM + r"f", 2),
+    ("xy_crush_rate", "src/core/Chaosillator.h", r"crushSrCached\s*=\s*std::min\(1\.0f, std::pow\(" + NUM + r"f, smX\)", 1),
+    ("xy_crush_bits", "src/core/Chaosillator.h", r"crushStepsCached\s*=\s*std::pow\(2\.0f, \(" + NUM + r"f - smX \* " + NUM + r"f\) - 1\.0f\)", 2),
     ("xy_crush_lp", "src/core/Chaosillator.h", r"fc = std::clamp\(" + NUM + r"f \* std::pow\(" + NUM + r"f, y\)", 2),
     ("xy_gate_open", "src/core/Chaosillator.h", r"targetG = \(ph < " + NUM + r"f\) \? 1\.0f : " + NUM + r"f", 2),
     ("xy_gate_edge", "src/core/Chaosillator.h", r"gateAlpha\s*=.*?\(" + NUM + r" \* sampleRate", 1),
@@ -466,7 +466,7 @@ def run_guards() -> None:
           "if (id == MASTER_DRIVE) return { Kind::Drive, 7.5f };",
           "if (id == PERC1_DRIVE)  return { Kind::Drive, 5.0f };",
           "if (id == KICK_DRIVE)   return { Kind::Drive, 11.0f };")
-    guard("src/core/Chaosillator.h", "const float mul = 0.125f * std::pow(4.0f, smX);")
+    guard("src/core/Chaosillator.h", "dubMulCached = 0.125f * std::pow(4.0f, smX);")
     # processing order of the main bus (documented as the signal-flow diagram)
     guard_order(PP, [
         "channelFx.processSample(",
@@ -483,7 +483,7 @@ def run_guards() -> None:
         "tightHpL = tightHpAlpha",
         "chaosillator.processBlock(mainL + offset",
         "bandIsolator.processBlock(",
-        "cachedDjMix = std::min(",
+        "cachedDjMix = std::clamp(",
         "const float hpL = runKillHp2(",
         "sL *= smMasterVol;",
         "masterClipper.process(",

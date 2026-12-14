@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="840" height="570" viewBox="0 0 840 570" role="img" font-family="'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif">
 <title>Flusso del segnale di OldSchoolBox MKII</title>
-<desc>Otto voci passano da volume e pan, dal mono dei bassi e dagli effetti insert, si sommano ai due sampler e attraversano la catena master nell'ordine drive, SpiralFx, delay, riverbero, blocco DC, compressore glue, mono-maker, TIGHT, Chaosillator, isolator, DJ wash, kill sub, fader di uscita e limiter.</desc>
+<desc>Otto voci passano dagli insert mono pre-fader, volume e pan, mono dei bassi, insert stereo post-fader e 1S FX, si sommano ai due sampler e attraversano la catena master nell'ordine drive (PRE o PST), SpiralFx, delay, riverbero, blocco DC, compressore glue, mono-maker, TIGHT, Chaosillator, isolator, DJ wash, kill sub, fader di uscita, clipper pre-limiter e limiter.</desc>
 <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#111318"/></marker></defs>
 <rect width="840" height="570" fill="#ffffff"/>
 <rect x="8" y="24" width="824" height="98" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
@@ -17,8 +17,8 @@
 <text x="89.6" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">8 VOCI</text>
 <text x="89.6" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">da KICK a ACID</text>
 <rect x="185.2" y="46" width="139.2" height="58" rx="4" fill="#ffffff" stroke="#3f3f46" stroke-width="1.2"/>
-<text x="254.8" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">VOLUME + PAN</text>
-<text x="254.8" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">potenza costante</text>
+<text x="254.8" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">PRE-FX + VOL/PAN</text>
+<text x="254.8" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">sat mono, eq-pwr</text>
 <rect x="350.4" y="46" width="139.2" height="58" rx="4" fill="#ffffff" stroke="#3f3f46" stroke-width="1.2"/>
 <text x="420" y="62.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">BASSI IN MONO</text>
 <text x="420" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">sotto 300 Hz</text>
@@ -42,7 +42,7 @@
 <text x="585.2" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">voci + sampler</text>
 <rect x="680.8" y="150" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
 <text x="750.4" y="174.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">DRIVE MASTER</text>
-<text x="750.4" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">2x OS, tanh ADAA</text>
+<text x="750.4" y="190.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">2x ADAA (PRE/PST)</text>
 <polyline points="585.2,104 585.2,150" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
 <polyline points="489.6,179 515.6,179" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
 <polyline points="654.8,179 680.8,179" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
@@ -92,8 +92,8 @@
 <text x="750.4" y="486.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">KILL SUB</text>
 <text x="750.4" y="502.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">LR4 120 Hz</text>
 <rect x="515.6" y="462" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
-<text x="585.2" y="486.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">FADER OUT</text>
-<text x="585.2" y="502.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">fino a +1.9 dB</text>
+<text x="585.2" y="486.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">OUT + CLP</text>
+<text x="585.2" y="502.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">+1.9 dB, clip 2x</text>
 <rect x="350.4" y="462" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
 <text x="420" y="478.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">LIMITER</text>
 <text x="420" y="494.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">lookahead 1.5 ms</text>

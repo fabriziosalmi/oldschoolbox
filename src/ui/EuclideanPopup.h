@@ -9,11 +9,11 @@
 class EuclideanPopup : public juce::Component
 {
 public:
-    EuclideanPopup(Sequencer& seq, int channel, std::function<void()> beforeApply = {})
-        : sequencer(seq), ch(channel), onBeforeApply(std::move(beforeApply))
+    EuclideanPopup(int totalSteps, uint64_t initialPattern, std::function<void(uint64_t)> applyCallback)
+        : onApply(std::move(applyCallback))
     {
-        steps = sequencer.getPatternLength(ch);
-        hits  = juce::jlimit(1, steps, popCount64(sequencer.getPattern(ch)));
+        steps = juce::jlimit(1, Sequencer::MAX_STEPS, totalSteps);
+        hits  = juce::jlimit(1, steps, popCount64(initialPattern));
         if (hits == 0) hits = std::max(1, steps / 4);
 
         hitsSlider.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -32,9 +32,8 @@ public:
 
         applyButton.setButtonText("APPLY");
         applyButton.onClick = [this] {
-            if (onBeforeApply) onBeforeApply();
             const uint64_t pat = Euclidean::generate(hits, steps, rotate);
-            sequencer.setPattern(ch, pat);
+            if (onApply) onApply(pat);
             if (auto* p = findParentComponentOfClass<juce::CallOutBox>())
                 p->dismiss();
         };
@@ -86,9 +85,7 @@ private:
         int n = 0; while (x) { n += int(x & 1ULL); x >>= 1; } return n;
     }
 
-    Sequencer& sequencer;
-    int ch     = 0;
-    std::function<void()> onBeforeApply;
+    std::function<void(uint64_t)> onApply;
     int hits   = 4;
     int steps  = 16;
     int rotate = 0;

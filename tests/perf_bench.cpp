@@ -24,44 +24,61 @@
 #if defined(__APPLE__)
 #include <dlfcn.h>
 #endif
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include "core/ParamIds.h"
 
 namespace
 {
-std::atomic<bool>     gCounting { false };
+thread_local bool     gCounting = false;
 std::atomic<uint64_t> gAllocs   { 0 };
 } // namespace
 
 void* operator new(std::size_t n)
 {
-    if (gCounting.load(std::memory_order_relaxed)) gAllocs.fetch_add(1, std::memory_order_relaxed);
+    if (gCounting) gAllocs.fetch_add(1, std::memory_order_relaxed);
     if (void* p = std::malloc(n == 0 ? 1 : n)) return p;
     throw std::bad_alloc();
 }
 void* operator new[](std::size_t n) { return operator new(n); }
 void* operator new(std::size_t n, const std::nothrow_t&) noexcept
 {
-    if (gCounting.load(std::memory_order_relaxed)) gAllocs.fetch_add(1, std::memory_order_relaxed);
+    if (gCounting) gAllocs.fetch_add(1, std::memory_order_relaxed);
     return std::malloc(n == 0 ? 1 : n);
 }
 void* operator new[](std::size_t n, const std::nothrow_t& t) noexcept { return operator new(n, t); }
 void* operator new(std::size_t n, std::align_val_t a)
 {
-    if (gCounting.load(std::memory_order_relaxed)) gAllocs.fetch_add(1, std::memory_order_relaxed);
-    void* p = nullptr;
-    if (posix_memalign(&p, std::max<std::size_t>(sizeof(void*), static_cast<std::size_t>(a)), n == 0 ? 1 : n) != 0) throw std::bad_alloc();
+    if (gCounting) gAllocs.fetch_add(1, std::memory_order_relaxed);
+    const std::size_t align = std::max<std::size_t>(sizeof(void*), static_cast<std::size_t>(a));
+    const std::size_t sz    = (n == 0 ? 1 : n);
+#if defined(_WIN32)
+    void* p = _aligned_malloc(sz, align);
+    if (!p) throw std::bad_alloc();
     return p;
+#else
+    void* p = nullptr;
+    if (posix_memalign(&p, align, sz) != 0) throw std::bad_alloc();
+    return p;
+#endif
 }
 void* operator new[](std::size_t n, std::align_val_t a) { return operator new(n, a); }
 void* operator new(std::size_t n, std::align_val_t a, const std::nothrow_t&) noexcept
 {
     try { return operator new(n, a); } catch (...) { return nullptr; }
 }
+#if defined(_WIN32)
+void  operator delete(void* p, std::align_val_t) noexcept { _aligned_free(p); }
+void  operator delete[](void* p, std::align_val_t) noexcept { _aligned_free(p); }
+void  operator delete(void* p, std::size_t, std::align_val_t) noexcept { _aligned_free(p); }
+#else
 void  operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
 void  operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
 void  operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+#endif
 void  operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
 void  operator delete[](void* p, const std::nothrow_t&) noexcept { std::free(p); }
 void  operator delete(void* p) noexcept { std::free(p); }
@@ -105,14 +122,22 @@ void setupBusySession(OldSchoolBoxProcessor& p, double sr, int block)
     setParam(p, ParamId::AUTO_ENABLE, 0.0f);
     setParam(p, ParamId::CHAOS_ENABLE, 1.0f);
     setParam(p, ParamId::CHAOS_DENSITY, 0.6f);
+    setParam(p, ParamId::CHAOS_B_ENABLE, 1.0f);
+    setParam(p, ParamId::CHAOS_B_DENSITY, 0.5f);
     setParam(p, ParamId::DELAY_MIX, 0.35f);
     setParam(p, ParamId::REVERB_MIX, 0.30f);
     setParam(p, ParamId::COMP_AMOUNT, 0.5f);
     setParam(p, ParamId::MASTER_DRIVE, 0.4f);
+    setParam(p, ParamId::MASTER_CLIP, 0.45f);
     setParam(p, ParamId::DJ_FILTER, -0.3f);
     setParam(p, ParamId::BASS2_RESO, 0.85f);
     setParam(p, ParamId::TIGHT, 1.0f);
     setParam(p, ParamId::MONO_SUB, 1.0f);
+    setParam(p, ParamId::XY_HOLD, 1.0f);
+    setParam(p, ParamId::XY_MODE, 1.0f); // Dub
+    p.channelFx.setMask(0, 0x5B);        // Kick/Snare/Tom/Perc1/Bass1 FX1 active
+    p.slotFx.config[OsbBus::SNARE].type.store(SlotOneShotFx::DubThrow, std::memory_order_release);
+    p.slotFx.config[OsbBus::SNARE].mode.store(SlotOneShotFx::Latch, std::memory_order_release);
     p.spiralFx.toggleLatch();
     p.currentBpm.store(140.0f);
     p.internalPlay.store(true);
@@ -155,13 +180,13 @@ int main(int argc, char** argv)
     {
         buf.clear();
         midi.clear();
-        gCounting.store(true, std::memory_order_relaxed);
+        gCounting = true;
         if (mallocCountSet) mallocCountSet(1);
         const auto t0 = std::chrono::steady_clock::now();
         p.processBlock(buf, midi);
         const auto t1 = std::chrono::steady_clock::now();
         if (mallocCountSet) mallocCountSet(0);
-        gCounting.store(false, std::memory_order_relaxed);
+        gCounting = false;
         us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
         for (int c = 0; c < 2; ++c)
         {

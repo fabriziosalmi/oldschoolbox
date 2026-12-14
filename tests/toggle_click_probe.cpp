@@ -371,6 +371,12 @@ int main()
         { "ISO HIGH unkill",  0.5f, param(ParamId::ISO_KILL_HIGH, 1.0f), param(ParamId::ISO_KILL_HIGH, 0.0f), nullptr },
         { "XY pad engage",    0.5f, nullptr,         xy(true),                      nullptr },
         { "XY pad release",   0.5f, nullptr,         xy(true),                      xy(false) },
+        { "MASTER BYP on",    0.5f, [](OldSchoolBoxProcessor& p) { setParam(p, ParamId::COMP_AMOUNT, 0.5f); setParam(p, ParamId::REVERB_MIX, 0.45f); }, param(ParamId::MASTER_FX_BYPASS, 1.0f), nullptr },
+        { "MASTER BYP off",   0.5f, [](OldSchoolBoxProcessor& p) { setParam(p, ParamId::COMP_AMOUNT, 0.5f); setParam(p, ParamId::REVERB_MIX, 0.45f); setParam(p, ParamId::MASTER_FX_BYPASS, 1.0f); }, param(ParamId::MASTER_FX_BYPASS, 0.0f), nullptr },
+        { "MASTER LIM off",   0.5f, nullptr,         param(ParamId::MASTER_LIM_ON, 0.0f), nullptr },
+        { "MASTER LIM on",    0.5f, param(ParamId::MASTER_LIM_ON, 0.0f), param(ParamId::MASTER_LIM_ON, 1.0f), nullptr },
+        { "MASTER MONO on",   0.0f, nullptr,         param(ParamId::MASTER_MONO_CHECK, 1.0f), nullptr },
+        { "MASTER DIM on",    0.5f, nullptr,         param(ParamId::MASTER_DIM, 1.0f), nullptr },
     };
 
     int failures = 0;

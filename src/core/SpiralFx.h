@@ -31,7 +31,7 @@ public:
         delayL.assign(static_cast<size_t>(delaySize), 0.0f);
         delayR.assign(static_cast<size_t>(delaySize), 0.0f);
         delayWrite = 0;
-        smoothedDelay = static_cast<float>(sampleRate * 0.15);
+        smoothedDelay = -1.0f;
 
         // Filters & smoothers
         hpAlpha     = static_cast<float>(std::exp(-Dsp::TWO_PI * 300.0 / sampleRate));
@@ -40,6 +40,7 @@ public:
         sendAlpha   = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate)));
         gateAlpha   = 1.0f - static_cast<float>(std::exp(-1.0 / (0.0025 * sampleRate)));
         delayAlpha  = 1.0f - static_cast<float>(std::exp(-1.0 / (0.008 * sampleRate)));
+        gritRampStep = static_cast<float>(1.0 / (0.005 * sampleRate));
 
         resetStates();
     }
@@ -52,6 +53,9 @@ public:
         std::fill(delayR.begin(), delayR.end(), 0.0f);
         flangeWrite = 0;
         delayWrite  = 0;
+        smoothedDelay = -1.0f;
+        gritBypassMix = 0.0f;
+        gritWasActive = false;
         hp1L = hp1PrevL = hp2L = hp2PrevL = 0.0f;
         hp1R = hp1PrevR = hp2R = hp2PrevR = 0.0f;
         fbHpL = fbHpPrevL = fbHpR = fbHpPrevR = 0.0f;
@@ -193,6 +197,7 @@ public:
             // 3. 2x Oversampled + ADAA Distortion / Grit range (0..100%, smoothed & phase-matched inside 2x)
             if (smDrive > 0.001f)
             {
+                gritWasActive = true;
                 const float drv = smDrive;
                 const float gritEngage = std::min(1.0f, drv * 25.0f);
                 const double driveGain = 1.0 + static_cast<double>(drv) * 7.5; // up to ~8.5x saturation
@@ -207,12 +212,35 @@ public:
                 const float s1L = (fastTanhAdaa(static_cast<double>(u1L) * driveGain + driveBias, gritU1L, gritF1L) - driveBiasTanh) * driveComp;
                 const float s0R = (fastTanhAdaa(static_cast<double>(u0R) * driveGain + driveBias, gritU1R, gritF1R) - driveBiasTanh) * driveComp;
                 const float s1R = (fastTanhAdaa(static_cast<double>(u1R) * driveGain + driveBias, gritU1R, gritF1R) - driveBiasTanh) * driveComp;
-                fL = gritDnL.downsample(u0L + gritEngage * (s0L - u0L), u1L + gritEngage * (s1L - u1L));
-                fR = gritDnR.downsample(u0R + gritEngage * (s0R - u0R), u1R + gritEngage * (s1R - u1R));
+                const float outGritL = gritDnL.downsample(u0L + gritEngage * (s0L - u0L), u1L + gritEngage * (s1L - u1L));
+                const float outGritR = gritDnR.downsample(u0R + gritEngage * (s0R - u0R), u1R + gritEngage * (s1R - u1R));
+                if (gritBypassMix < 1.0f)
+                {
+                    gritBypassMix = std::min(1.0f, gritBypassMix + gritRampStep);
+                    fL = fL + gritBypassMix * (outGritL - fL);
+                    fR = fR + gritBypassMix * (outGritR - fR);
+                }
+                else
+                {
+                    fL = outGritL;
+                    fR = outGritR;
+                }
+            }
+            else if (gritWasActive)
+            {
+                gritUpL.reset(); gritUpR.reset();
+                gritDnL.reset(); gritDnR.reset();
+                gritU1L = gritU1R = 0.0;
+                gritF1L = gritF1R = fastTanhIntegral(0.0);
+                gritBypassMix = 0.0f;
+                gritWasActive = false;
             }
 
             // 4. Beat-synced 3/16 Decaying Dub Delay with 300 Hz HPF + 5.8 kHz LP damping in feedback
-            smoothedDelay += delayAlpha * (targetDelay - smoothedDelay);
+            if (smoothedDelay < 0.0f)
+                smoothedDelay = targetDelay;
+            else
+                smoothedDelay += delayAlpha * (targetDelay - smoothedDelay);
             const float dL = readHermite(delayL, delayWrite, delaySize, smoothedDelay);
             const float dR = readHermite(delayR, delayWrite, delaySize, smoothedDelay);
 
@@ -278,6 +306,9 @@ private:
 
     float hpAlpha = 0.95f, lpAlpha = 0.45f, dcAlpha = 0.997f;
     float sendAlpha = 0.004f, gateAlpha = 0.01f, delayAlpha = 0.003f;
+    float gritRampStep = 1.0f / 220.0f;
+    float gritBypassMix = 0.0f;
+    bool  gritWasActive = false;
 
     float hp1L = 0.0f, hp1PrevL = 0.0f, hp2L = 0.0f, hp2PrevL = 0.0f;
     float hp1R = 0.0f, hp1PrevR = 0.0f, hp2R = 0.0f, hp2PrevR = 0.0f;

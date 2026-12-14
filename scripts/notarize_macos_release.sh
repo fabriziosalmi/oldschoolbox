@@ -48,6 +48,13 @@ case "${OSB_SIGN_IDENTITY}" in "Developer ID Application:"*) ;; *) die "OSB_SIGN
 BASE="OldSchoolBox-${TAG}-macOS-universal"
 ZIP="${BASE}.zip"
 DMG="${BASE}.dmg"
+if [ -n "${FROM_DIR}" ]; then
+  FROM_DIR="$(cd "${FROM_DIR}" && pwd)"
+fi
+if [ -z "${FROM_DIR}" ] || [ "${UPLOAD}" = 1 ]; then
+  command -v gh >/dev/null || die "gh not found"
+  export GH_REPO="${GH_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
+fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/osb-notarize.XXXXXX")"
 echo "work folder: ${WORK}"
 cd "${WORK}"

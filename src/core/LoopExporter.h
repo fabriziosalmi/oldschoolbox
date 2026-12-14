@@ -54,6 +54,7 @@ namespace LoopExporter
                 int vel  = std::clamp(static_cast<int>(seq.getVelocity(ch, st)), 1, 127);
                 double durTicks = ticksPerStep * 0.5;
 
+                const double maxEndTick = static_cast<double>(totalSteps) * ticksPerStep;
                 if (ch >= 6)
                 {
                     const int bi = ch - 6;
@@ -62,11 +63,35 @@ namespace LoopExporter
                     if (seq.getBassOctDown(bi, st)) note -= 12;
                     note = std::clamp(note, 12, 108);
                     if (seq.getBassAccent(bi, st)) vel = std::min(127, vel + 44); // matches live +0.35 accent boost
-                    if (seq.getBassSlide(bi, st))  durTicks = ticksPerStep * 1.15; // legato overlap for 303 slide
+                    if (seq.getBassSlide(bi, st))
+                    {
+                        durTicks = ticksPerStep * 1.15; // legato overlap for 303 slide
+                        // Truncate before a same-pitch NoteOn on g+1 so the earlier NoteOff doesn't cut it short
+                        if (g + 1 < totalSteps)
+                        {
+                            const int nSt = (g + 1) % len;
+                            if (seq.getStep(ch, nSt) && seq.getProbability(ch, nSt) > 0)
+                            {
+                                int nextNote = 48 + static_cast<int>(seq.getBassNoteOffset(bi, nSt));
+                                if (seq.getBassOctUp(bi, nSt))   nextNote += 12;
+                                if (seq.getBassOctDown(bi, nSt)) nextNote -= 12;
+                                nextNote = std::clamp(nextNote, 12, 108);
+                                if (nextNote == note)
+                                {
+                                    const double nSwing = (((g + 1) & 1) != 0) ? (safeSwing * 0.5 * ticksPerStep) : 0.0;
+                                    const double nMt    = (static_cast<double>(seq.getMicroTiming(ch, nSt)) / 100.0) * ticksPerStep;
+                                    const double nStart = std::max(0.0, static_cast<double>(g + 1) * ticksPerStep + nSwing + nMt);
+                                    if (startTick + durTicks >= nStart)
+                                        durTicks = std::max(1.0, nStart - startTick - 1.0);
+                                }
+                            }
+                        }
+                    }
                 }
 
+                const double endTick = std::min(maxEndTick, startTick + durTicks);
                 track.addEvent(juce::MidiMessage::noteOn(midiCh, note, static_cast<juce::uint8>(vel)), startTick);
-                track.addEvent(juce::MidiMessage::noteOff(midiCh, note), startTick + durTicks);
+                track.addEvent(juce::MidiMessage::noteOff(midiCh, note), std::max(startTick + 1.0, endTick));
             }
         }
         track.sort();
@@ -108,6 +133,7 @@ namespace LoopExporter
         {
             seq.mute[static_cast<size_t>(ch)].store(srcSeq.mute[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
             seq.solo[static_cast<size_t>(ch)].store(srcSeq.solo[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            seq.autoVar[static_cast<size_t>(ch)].store(srcSeq.autoVar[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
         }
 
         VoiceBank voices(apvts);
@@ -137,16 +163,31 @@ namespace LoopExporter
         juce::AudioBuffer<float> outBuf(2, totalSamples);
         outBuf.clear();
 
-        // 2-Pass Seamless Loop Wrap-Around: pass 0 warms up voice/decay tails so bar 1
-        // starts with natural wrapped tails, and pass 1 is written to the 24-bit WAV!
+        // 2-Pass Seamless Loop Wrap-Around: pass 0 warms up voice/decay tails (stopping strictly before
+        // Bar 4 Beat 1), and pass 1 resets clock to Bar 0 Beat 1 and writes to the 24-bit WAV!
+        double safePass0Ppq = 16.0;
+        for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+        {
+            const int8_t mt0 = seq.getMicroTiming(ch, 0);
+            if (mt0 < 0)
+                safePass0Ppq = std::min(safePass0Ppq, 16.0 + (static_cast<double>(mt0) / 100.0) * 0.25);
+        }
+        const int pass0Samples = std::max(1, std::min(totalSamples, static_cast<int>(std::floor((safePass0Ppq * 60.0 / safeBpm) * sr)) - 1));
         juce::AudioBuffer<float> scratch(2, blockSize);
         float tmpL[blockSize], tmpR[blockSize];
         for (int pass = 0; pass < 2; ++pass)
         {
-            int pos = 0;
-            while (pos < totalSamples)
+            if (pass == 1)
             {
-                const int n = std::min(blockSize, totalSamples - pos);
+                ppq = 0.0;
+                lastSteps.fill(-1);
+                prevBar = -1;
+            }
+            const int passLen = (pass == 0) ? pass0Samples : totalSamples;
+            int pos = 0;
+            while (pos < passLen)
+            {
+                const int n = std::min(blockSize, passLen - pos);
                 TransportSync::EventQueue evQ;
                 TransportSync::process(nullptr, seq, voices, lastSteps, prevBar, swing,
                                        dummyScenes.data(), snap, rng, nullptr, pendingMidi,
@@ -264,6 +305,7 @@ namespace LoopExporter
         {
             seq.mute[static_cast<size_t>(ch)].store(srcSeq.mute[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
             seq.solo[static_cast<size_t>(ch)].store(srcSeq.solo[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            seq.autoVar[static_cast<size_t>(ch)].store(srcSeq.autoVar[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
         }
 
         const bool smpMuteA = srcSamplerMute ? (*srcSamplerMute)[0].load(std::memory_order_relaxed) : false;
@@ -430,6 +472,17 @@ namespace LoopExporter
         if (renderA) { stemSamplerA.setSize(2, totalSamples); stemSamplerA.clear(); }
         if (renderB) { stemSamplerB.setSize(2, totalSamples); stemSamplerB.clear(); }
 
+        // Cap Pass 0 strictly before Bar 4 Beat 1 (accounting for negative step-0 micro-timing)
+        // so Pass 0 never double-triggers Beat 1 right before Pass 1 resets PPQ to 0.0.
+        double safePass0Ppq = 16.0;
+        for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+        {
+            const int8_t mt0 = seq.getMicroTiming(ch, 0);
+            if (mt0 < 0)
+                safePass0Ppq = std::min(safePass0Ppq, 16.0 + (static_cast<double>(mt0) / 100.0) * 0.25);
+        }
+        const int pass0Samples = std::max(1, std::min(totalSamples, static_cast<int>(std::floor((safePass0Ppq * 60.0 / safeBpm) * sr)) - 1));
+
         const double ppqPerSmp = safeBpm / (60.0 * sr);
         float tmpL[blockSize], tmpR[blockSize], samplerDuckBuf[blockSize];
         for (int pass = 0; pass < 2; ++pass)
@@ -441,10 +494,11 @@ namespace LoopExporter
                 lastSteps.fill(-1);
                 prevBar = -1;
             }
+            const int passLen = (pass == 0) ? pass0Samples : totalSamples;
             int pos = 0;
-            while (pos < totalSamples)
+            while (pos < passLen)
             {
-                const int n = std::min(blockSize, totalSamples - pos);
+                const int n = std::min(blockSize, passLen - pos);
                 const double blockStartPpq = ppq;
                 TransportSync::EventQueue evQ;
                 TransportSync::process(nullptr, seq, voices, lastSteps, prevBar, swing,
