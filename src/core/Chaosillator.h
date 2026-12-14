@@ -153,7 +153,8 @@ public:
         resetFilterAndFxStates();
     }
 
-    void processBlock(float* L, float* R, int numSamples, float bpm, double startPpq)
+    void processBlock(float* L, float* R, int numSamples, float bpm, double startPpq,
+                      bool isTransportPlaying = true)
     {
         const bool want = isLiveActive();
         const int  reqMode = std::clamp(mode.load(std::memory_order_relaxed), 0, ModeCount - 1);
@@ -184,7 +185,7 @@ public:
             freeGatePpq = startPpq;
             resetFilterAndFxStates();
         }
-        const bool transportFrozen = (std::abs(startPpq - lastStartPpq) < 1.0e-12);
+        const bool transportFrozen = !isTransportPlaying || (std::abs(startPpq - lastStartPpq) < 1.0e-12);
         lastStartPpq = startPpq;
         const float srF = static_cast<float>(sampleRate);
         const float safeBpm = std::clamp(bpm, 40.0f, 240.0f);

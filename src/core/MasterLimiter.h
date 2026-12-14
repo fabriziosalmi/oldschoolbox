@@ -47,7 +47,7 @@ public:
         envelope  = 0.0f;
         fastEnv   = 0.0f;
         slowEnv   = 0.0f;
-        lastGrDb  = 0.0f;
+        lastGain  = 1.0f;
         writePos  = 0;
         delayL.fill(0.0f);
         delayR.fill(0.0f);
@@ -56,7 +56,9 @@ public:
         smHeadroomGain = headroomGain;
         smThresholdDb  = thresholdDb;
         cachedThrDb    = smThresholdDb;
-        cachedKneeLowLin = std::pow(10.0f, (smThresholdDb - 1.5f) / 20.0f);
+        cachedThrLin      = std::pow(10.0f, smThresholdDb * 0.05f);
+        cachedKneeLowLin  = std::pow(10.0f, (smThresholdDb - 1.5f) * 0.05f);
+        cachedKneeHighLin = std::pow(10.0f, (smThresholdDb + 1.5f) * 0.05f);
         smCeiling      = ceiling;
         activeMix      = bypassed ? 0.0f : 1.0f;
         tpL.reset();
@@ -145,28 +147,30 @@ public:
         constexpr float kHalfKneeDb = 1.5f;
         if (std::abs(smThresholdDb - cachedThrDb) > 1.0e-5f)
         {
-            cachedThrDb      = smThresholdDb;
-            cachedKneeLowLin = std::pow(10.0f, (smThresholdDb - kHalfKneeDb) / 20.0f);
+            cachedThrDb       = smThresholdDb;
+            cachedThrLin      = std::pow(10.0f, smThresholdDb * 0.05f);
+            cachedKneeLowLin  = std::pow(10.0f, (smThresholdDb - kHalfKneeDb) * 0.05f);
+            cachedKneeHighLin = std::pow(10.0f, (smThresholdDb + kHalfKneeDb) * 0.05f);
         }
         float gain = 1.0f;
-        float grDb = 0.0f;
-        if (envelope > cachedKneeLowLin && envelope > 1.0e-6f)
+        if (envelope >= cachedKneeHighLin && envelope > 1.0e-6f)
+        {
+            // Above soft knee: exact inf:1 limiting requires zero log10/pow transcendentals
+            gain = cachedThrLin / envelope;
+        }
+        else if (envelope > cachedKneeLowLin && envelope > 1.0e-6f)
         {
             const float envDb  = 20.0f * std::log10(envelope);
             const float overDb = envDb - smThresholdDb;
-            if (overDb > kHalfKneeDb)
-            {
-                grDb = overDb;
-            }
-            else if (overDb > -kHalfKneeDb)
+            if (overDb > -kHalfKneeDb)
             {
                 const float x = overDb + kHalfKneeDb;
-                grDb = (x * x) / (2.0f * kKneeDb);
+                const float grDb = (x * x) / (2.0f * kKneeDb);
+                if (grDb > 0.0f)
+                    gain = std::pow(10.0f, -grDb * 0.05f);
             }
-            if (grDb > 0.0f)
-                gain = std::pow(10.0f, -grDb / 20.0f);
         }
-        lastGrDb = grDb;
+        lastGain = (bypassed && activeMix <= 0.001f) ? 1.0f : gain;
 
         // Click-free bypass crossfade while preserving constant lookaheadSamples latency
         const float activeTarget = bypassed ? 0.0f : 1.0f;
@@ -181,12 +185,18 @@ public:
         L = dryDelL + activeMix * (limL - dryDelL);
         R = dryDelR + activeMix * (limR - dryDelR);
         if (bypassed && activeMix <= 0.001f)
-            lastGrDb = 0.0f;
+            lastGain = 1.0f;
+    }
+
+    // Zero-transcendental fast check for > 4.0 dB gain reduction (10^(-4/20) = 0.63095734)
+    bool isHeavyGainReduction() const noexcept
+    {
+        return lastGain < 0.63095734f;
     }
 
     float getGainReductionDb() const
     {
-        return lastGrDb;
+        return (lastGain < 0.9999f) ? (-20.0f * std::log10(std::max(lastGain, 1.0e-6f))) : 0.0f;
     }
 
 private:
@@ -216,12 +226,14 @@ private:
     float  envelope         = 0.0f;
     float  fastEnv          = 0.0f;
     float  slowEnv          = 0.0f;
-    float  lastGrDb         = 0.0f;
-    float  threshold        = 0.92f;
-    float  thresholdDb      = -0.72424f; // 20 * log10(0.92)
-    float  smThresholdDb    = -0.72424f;
-    float  cachedThrDb      = -0.72424f;
-    float  cachedKneeLowLin = 0.77408f;
+    float  lastGain          = 1.0f;
+    float  threshold         = 0.92f;
+    float  thresholdDb       = -0.72424f; // 20 * log10(0.92)
+    float  smThresholdDb     = -0.72424f;
+    float  cachedThrDb       = -0.72424f;
+    float  cachedThrLin      = 0.92f;
+    float  cachedKneeLowLin  = 0.77408f;
+    float  cachedKneeHighLin = 1.09339f;
     float  ceiling          = 0.966f; // -0.3 dBTP
     float  smCeiling        = 0.966f;
     float  headroomGain     = 1.0f;

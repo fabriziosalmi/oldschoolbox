@@ -403,9 +403,11 @@ public:
     bool isSamplerAudible(int deck) const noexcept
     {
         if (deck < 0 || deck > 1) return false;
-        const bool s = samplerSolo[static_cast<size_t>(deck)].load(std::memory_order_relaxed);
-        if (anySamplerSolo()) return s;
-        return !samplerMute[static_cast<size_t>(deck)].load(std::memory_order_relaxed);
+        const bool muted = samplerMute[static_cast<size_t>(deck)].load(std::memory_order_relaxed);
+        const bool anyGlobalSolo = anySamplerSolo() || sequencer.anyChannelSolo();
+        if (anyGlobalSolo)
+            return samplerSolo[static_cast<size_t>(deck)].load(std::memory_order_relaxed) && !muted;
+        return !muted;
     }
 
 private:
@@ -419,13 +421,13 @@ private:
     uint32_t audioRng = 0xC0FFEE42u;  // audio-thread RNG for probability/humanise
     std::array<int, Sequencer::NUM_CHANNELS> pendingMidiNotes;  // currently-on out-MIDI notes per channel
     std::array<int, 2> midiHeldBassNotes { -1, -1 };            // currently-held incoming MIDI bass notes (legato-safe)
+    std::array<int, 2> midiPrevHeldBassNotes { -1, -1 };        // 2-key legato fallback note per bass channel
+    int64_t exportMaxGlobalStep = -1;                           // >= 0 during offline 4-bar export to prevent G=64 wrap
     juce::MidiBuffer outMidiBuffer;                             // pre-allocated in prepareToPlay, zero RT allocs
 
-    // Mono crossover: LP filter states per bus, per channel (L/R)
-    // Below ~300Hz → mono, above → stereo. TIGHT toggle uses a tighter
-    // 150Hz fold + master low-shelf cut.
+    // Mono crossover: single-state side LP filter per bus (below 300/150 Hz -> mono; zero-cost fast-skip when centered)
     struct CrossoverState {
-        float lpL = 0.0f, lpR = 0.0f;
+        float lpSide = 0.0f;
     };
     std::array<CrossoverState, OsbBus::COUNT> crossover {};
     float crossoverAlpha     = 0.04f;   // normal — 300 Hz
@@ -447,12 +449,14 @@ private:
     struct BiquadState { float z1 = 0.0f, z2 = 0.0f; };
     float lr4B0 = 1.0f, lr4B1 = 0.0f, lr4B2 = 0.0f, lr4A1 = 0.0f, lr4A2 = 0.0f;
     BiquadState sideLr4A {}, sideLr4B {};
+    BiquadState midLr4A {}, midLr4B {};
     BiquadState midAp2 {}, sideAp2 {};
     // Phase- and DC-aligned reference path for click-free, zero-notch MASTER_FX_BYPASS A/B
+    // Uses 4-biquad AP2(250)+AP2(2500) instead of 18-biquad full BandIsolator (-78% bypass ref CPU).
     float bypDcPrevL = 0.0f, bypDcOutL = 0.0f;
     float bypDcPrevR = 0.0f, bypDcOutR = 0.0f;
     BiquadState bypAp2L {}, bypAp2R {};
-    BandIsolator bypBandIsolator;
+    BandIsolator::State bypIsoAp1[2] {}, bypIsoAp2[2] {};
 
     // Master Reverb wet HPF @ 250 Hz + Master Delay smooth 12 dB/oct HPF @ 300 Hz & 6 kHz damping
     float delHp1L = 0.0f, delHp1PrevL = 0.0f, delHp2L = 0.0f, delHp2PrevL = 0.0f;
@@ -476,10 +480,29 @@ private:
     std::array<float, OsbBus::COUNT> cachedPanR {};
     std::array<std::atomic<float>*, OsbBus::COUNT> volParams {};
     std::array<std::atomic<float>*, OsbBus::COUNT> panParams {};
+    // Cached hot-path APVTS raw pointers (zero string-hash lookups in processBlock)
+    struct CachedProcParams
+    {
+        std::atomic<float>* swing = nullptr, *midiOut = nullptr, *autoEnable = nullptr, *autoMut = nullptr, *autoDrift = nullptr;
+        std::atomic<float>* chaosEnable = nullptr, *chaosBank = nullptr, *chaosDens = nullptr, *chaosGate = nullptr;
+        std::atomic<float>* chaosGrit = nullptr, *chaosPitch = nullptr, *chaosVol = nullptr, *chaosClean = nullptr, *chaosDuck = nullptr;
+        std::atomic<float>* chaosBEnable = nullptr, *chaosBBank = nullptr, *chaosBDens = nullptr, *chaosBGate = nullptr;
+        std::atomic<float>* chaosBGrit = nullptr, *chaosBPitch = nullptr, *chaosBVol = nullptr, *chaosBClean = nullptr, *chaosBDuck = nullptr;
+        std::atomic<float>* monoSub = nullptr, *dubThrow = nullptr, *tight = nullptr;
+        std::atomic<float>* masterDrive = nullptr, *delayFb = nullptr, *delayMix = nullptr, *delaySync = nullptr, *delayTime = nullptr;
+        std::atomic<float>* reverbSize = nullptr, *reverbMix = nullptr, *compAmt = nullptr, *spiralDrive = nullptr;
+        std::atomic<float>* compMix = nullptr, *drivePost = nullptr, *fxBypass = nullptr, *masterClip = nullptr;
+        std::atomic<float>* limOn = nullptr, *limCeil = nullptr, *limTrim = nullptr, *monoCheck = nullptr, *dim = nullptr;
+        std::atomic<float>* xyX = nullptr, *xyY = nullptr, *xyMix = nullptr, *xyMode = nullptr, *xyTarget = nullptr, *xyHold = nullptr;
+        std::atomic<float>* isoKillLow = nullptr, *isoKillMid = nullptr, *isoKillHigh = nullptr;
+        std::atomic<float>* djFilter = nullptr, *masterVol = nullptr;
+    } procParams;
+    static float loadParam(const std::atomic<float>* p) noexcept { return p ? p->load(std::memory_order_relaxed) : 0.0f; }
     // Click-free on/off: linear ~5 ms gain ramps for channel mute/solo and the
     // TIGHT / MONO<120 master switches (filters always run so their state is warm).
     std::array<float, OsbBus::COUNT> smAudible {};
     std::array<float, 2> smSamplerAudible { 1.0f, 1.0f };
+    std::array<float, 2> smChaosVol { 0.85f, 0.85f };
     float smTight = 0.0f, smMonoSub = 0.0f;
     float smMasterFxBypass = 0.0f, smMonoCheck = 0.0f, smDim = 0.0f;
     float toggleRampStep = 1.0f / 220.0f;
@@ -495,8 +518,7 @@ private:
     float cachedDjVal = 0.0f, cachedDjA1 = 0.0f, cachedDjA2 = 0.0f, cachedDjA3 = 0.0f;
     float cachedDjK = 1.0f, cachedDjMix = 0.0f;
     bool  cachedDjIsHp = false, cachedDjValid = false;
-    // Momentary KILL SUB (true LR4 24 dB/oct HPF @ 120 Hz with 12 ms clickless crossfade)
-    BiquadState killLr4LA {}, killLr4LB {}, killLr4RA {}, killLr4RB {};
+    // Momentary KILL SUB (phase-coherent LR4 24 dB/oct HPF @ 120 Hz inside AP2(120) stage, 12 ms clickless fade)
     float smKillSub = 0.0f, killFadeAlpha = 0.002f;
 
     // Sample-accurate latency alignment for DAW Multi-Out Aux Buses 1..10 (matches MasterLimiter lookahead)

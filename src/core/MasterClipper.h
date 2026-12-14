@@ -34,6 +34,24 @@ public:
     {
         if (amount <= 0.001f)
         {
+            if (bypassMix > 0.0f)
+            {
+                if (!std::isfinite(L)) L = 0.0f;
+                if (!std::isfinite(R)) R = 0.0f;
+                float s0L = 0.0f, s1L = 0.0f, s0R = 0.0f, s1R = 0.0f;
+                upL.upsample(L, s0L, s1L);
+                upR.upsample(R, s0R, s1R);
+                const float outL = dnL.downsample(s0L, s1L);
+                const float outR = dnR.downsample(s0R, s1R);
+                bypassMix = std::max(0.0f, bypassMix - bypassRampStep);
+                L = L + bypassMix * (outL - L);
+                R = R + bypassMix * (outR - R);
+                if (bypassMix <= 0.0f)
+                    reset();
+                else
+                    activity *= actDecay;
+                return;
+            }
             if (wasActive)
             {
                 upL.reset(); upR.reset();

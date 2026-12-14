@@ -1,7 +1,7 @@
 ---
 title: "OldSchoolBox MKII"
 subtitle: "Reference Manual: 8-Channel Procedural Acid and Free Tekno Groovebox"
-version: "0.9.9"
+version: "1.0.0"
 author: "Fabrizio Salmi (fabrizio.salmi@gmail.com)"
 date: "2026-12-14"
 lang: en
@@ -24,7 +24,7 @@ The manual follows the order in which you meet the instrument: signal flow (this
 
 | Specification | Value |
 |----|----------------|
-| Version | `v0.9.9 MKII` |
+| Version | `v1.0.0 MKII` |
 | Plugin formats | VST3, Audio Unit (`aumu Osb0 Fblb` on macOS), Standalone app |
 | Architectures | macOS universal (`arm64` + `x86_64`), Windows (`x64` and `ARM64`, static MSVC runtime), Linux (`x86_64` and `arm64`) |
 | Output buses | 1 stereo main bus (`Main`) + 10 optional stereo aux buses (Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2, SamplerA, SamplerB) |
@@ -55,7 +55,7 @@ The diagram follows the order of the processing code in `PluginProcessor.cpp`; t
 
 ### macOS (Apple Silicon and Intel)
 
-1. Download `OldSchoolBox-v0.9.9-macOS-universal.dmg` (or `.zip`) from GitHub Releases.
+1. Download `OldSchoolBox-v1.0.0-macOS-universal.dmg` (or `.zip`) from GitHub Releases.
 2. Open the DMG and drag `OldSchoolBox.app` into `/Applications`.
 3. Copy `Plugins/OldSchoolBox.vst3` to `~/Library/Audio/Plug-Ins/VST3/`.
 4. Copy `Plugins/OldSchoolBox.component` to `~/Library/Audio/Plug-Ins/Components/`.
@@ -65,13 +65,13 @@ From v0.9.7 the app, the VST3, the AU and the DMG are signed with a Developer ID
 
 ### Windows (x64 and ARM64)
 
-1. Extract `OldSchoolBox-v0.9.9-Windows-x64.zip` (or the `ARM64` zip). The MSVC runtime is linked statically, so no redistributable is needed.
+1. Extract `OldSchoolBox-v1.0.0-Windows-x64.zip` (or the `ARM64` zip). The MSVC runtime is linked statically, so no redistributable is needed.
 2. Run `OldSchoolBox.exe` for Standalone use.
 3. Copy `OldSchoolBox.vst3` into `C:\Program Files\Common Files\VST3\`.
 
 ### Linux (x86_64 and arm64)
 
-1. Extract `OldSchoolBox-v0.9.9-Linux-x86_64.tar.gz` (or the `arm64` archive).
+1. Extract `OldSchoolBox-v1.0.0-Linux-x86_64.tar.gz` (or the `arm64` archive).
 2. Run `./OldSchoolBox` for Standalone use.
 3. Copy `OldSchoolBox.vst3` into `~/.vst3/`.
 
@@ -407,7 +407,7 @@ G = 1 + 7.5\,a \qquad s = \tanh\!\big(G\,(x + 0.055\,a\,x^2 + 0.065\,a)\big) - \
 $$
 
 $$
-y = \frac{x\,(1 - 0.5\,w) + 0.78\,w\,s + 0.14\,a\,\tanh\!\big((s - x)(1.4 + 3.2\,a)\big)}{1 + 0.42\,a}
+y = \frac{x\,(1 - 0.5\,w) + 0.78\,w\,s + 0.14\,a\,\tanh\!\big((s - x)(1 + 7.5\,a)\big)}{1 + 0.42\,a}
 $$
 
 $a$ is `master_drive` (0 to 1). The `PRE` / `PST` switch (`master_drive_post`) routes Master Drive before or after the delay and reverb sends. The gain before the saturator, $G$, is what the host shows: +18.6 dB at full scale. The kick and `PERC 1` drives use the same display law with other slopes (figure below).

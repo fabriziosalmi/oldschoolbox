@@ -250,8 +250,9 @@ struct BassVoice
         const float teknoFold   = accentAmt * 0.16f + modReso * 0.08f;
 
         // ── Fully oversampled oscillator + ZDF Diode Ladder + Tekno RAT/Wavefolder (4× → 1×) ──
-        // Hoist ladder coefficients out of the 4x oversampling loop (modCutoff/modReso/accResAmt are constant across it).
+        // Hoist ladder coefficients and exact wavefolder resting DC offset out of the 4x OS loop.
         const auto lCoeffs = computeLadderCoeffs(modCutoff, modReso, accResAmt);
+        const float zeroBias = fastTanh(teknoBias + teknoFold * fastSin(Dsp::PI_F * fastTanh(teknoBias)));
         const double dt = (currentFreq * drift) / osRate;
         const float  fd = static_cast<float>(dt);
         for (int os = 0; os < osFactor; ++os)
@@ -291,10 +292,10 @@ struct BassVoice
             // Restore sub weight when resonance climbs high (prevents hollowing out the groove)
             y += subCompLpState * (modReso * 0.24f);
 
-            // Stompbox RAT-style asymmetric diode clip + C1-smooth wavefolder (DC-compensated)
+            // Stompbox RAT-style asymmetric diode clip + C1-smooth wavefolder (exact resting DC offset compensated)
             const float biased = y * shaperDrive + teknoBias;
             const float folded = biased + teknoFold * fastSin(Dsp::PI_F * fastTanh(biased));
-            y = fastTanh(folded) - fastTanh(teknoBias);
+            y = fastTanh(folded) - zeroBias;
             decimator.push(y);
         }
         float filtered = decimator.output();        // steep FIR decimation 4× → 1×
@@ -419,7 +420,7 @@ private:
     {
         float G0, G1, G2, G3;
         float k;
-        float denom;
+        float invDenom;
         float outGain;
     };
 
@@ -443,7 +444,7 @@ private:
         // Resonance gain k calibrated for unbalanced 18 dB/oct ladder + accent "Wow" push
         const float k    = resonance * 5.2f + accentRes * 1.6f;
         const float Gtot = G0 * G1 * G2 * G3;
-        return { G0, G1, G2, G3, k, 1.0f + k * Gtot * 0.65f, 1.0f + resonance * 0.42f };
+        return { G0, G1, G2, G3, k, 1.0f / (1.0f + k * Gtot * 0.65f), 1.0f + resonance * 0.42f };
     }
 
     // Zero-delay-feedback (TPT) 4-pole TB-303 Diode Ladder (18 dB/oct real slope).
@@ -460,7 +461,7 @@ private:
         const float fbHp = S - fbHpState;
 
         const float fbSat = fastTanh(fbHp * 0.85f) * 1.18f;
-        const float u = (input - c.k * fbSat) / c.denom;
+        const float u = (input - c.k * fbSat) * c.invDenom;
 
         // TPT integration with subtle per-stage diode nonlinearity + Devil Fish Filter-FM
         float y = fastTanh(u * 0.90f) * 1.11f;

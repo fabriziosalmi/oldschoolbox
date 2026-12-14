@@ -77,7 +77,12 @@ public:
         double playPos          = 0.0;
         float  cachedPitchSemis = 0.0f;
         double cachedPlayRate   = 1.0;
+        float  cachedPan        = -1.0f;
+        float  cachedPanL       = 0.70710678f;
+        float  cachedPanR       = 0.70710678f;
+        float  muteEnv          = 1.0f;
         float  peakLocal        = 0.0f;
+        float  playheadLocal    = -1.0f;
         float  attackEnv        = 1.0f;
         float  decayEnv         = 1.0f;
         float  padAttackInc     = 0.015f;
@@ -89,6 +94,13 @@ public:
         double activeBufSr      = 44100.0;
         const std::vector<float>* activeBuf  = nullptr;
         const std::vector<float>* activeBufR = nullptr;
+
+        // Per-block audio snapshot (avoids per-sample atomic loads in hot loop)
+        float  blkSliceStart    = 0.0f;
+        float  blkSliceEnd      = 1.0f;
+        bool   blkLoop          = false;
+        bool   blkMuted         = false;
+        float  blkGain          = 0.92f;
     };
 
     std::array<PadSlot, NUM_PADS> pads {};
@@ -169,6 +181,9 @@ public:
         activeBuf = nullptr;
         activeBufR = nullptr;
         audioReadingSlot.store(-1, std::memory_order_seq_cst);
+        mainPlayheadLocal = -1.0f;
+        playheadNorm.store(-1.0f, std::memory_order_relaxed);
+        audioActiveUi.store(false, std::memory_order_relaxed);
         gateEnv = 1.0f;
         gateTarget = 1.0f;
         panPos = 0.5f;
@@ -178,7 +193,10 @@ public:
         {
             pad.active = false;
             pad.playPos = 0.0;
+            pad.cachedPan = -1.0f;
+            pad.muteEnv = pad.muted.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
             pad.peakLocal = 0.0f;
+            pad.playheadLocal = -1.0f;
             pad.declickTailL = pad.declickTailR = pad.lastRawL = pad.lastRawR = 0.0f;
             pad.activeBuf = nullptr;
             pad.activeBufR = nullptr;
@@ -277,6 +295,42 @@ public:
         });
     }
 
+    // Single off-thread decode committed into both deck custom slot and a pad (avoids 2x CPU/RAM)
+    void loadCustomAndPadAsync(int padIdx, const juce::File& file,
+                               std::function<void(bool)> onCompleteOnMessageThread,
+                               bool selectCustomBank = true)
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) { if (onCompleteOnMessageThread) onCompleteOnMessageThread(false); return; }
+        const double sr = atomicSampleRate.load(std::memory_order_acquire);
+        const uint32_t deckGen = deckLoadGen.fetch_add(1, std::memory_order_acq_rel) + 1;
+        const uint32_t padGen  = pads[static_cast<size_t>(padIdx)].loadGen.fetch_add(1, std::memory_order_acq_rel) + 1;
+        auto guard = lifetime;
+        juce::Thread::launch([this, guard, deckGen, padGen, padIdx, file, sr, selectCustomBank, onDone = std::move(onCompleteOnMessageThread)]() mutable {
+            auto loaded = decodeFileOffThread(file, sr);
+            juce::MessageManager::callAsync([this, guard, deckGen, padGen, padIdx, selectCustomBank, sample = std::move(loaded), finish = std::move(onDone)]() mutable {
+                std::unique_lock<std::mutex> ul(guard->mtx);
+                if (!guard->alive)
+                    return;
+                bool ok = false;
+                if (sample && !sample->samples.empty())
+                {
+                    if (deckLoadGen.load(std::memory_order_acquire) == deckGen)
+                    {
+                        commitCustomSampleOnUiThread(sample);
+                        ok = true;
+                    }
+                    if (pads[static_cast<size_t>(padIdx)].loadGen.load(std::memory_order_acquire) == padGen)
+                    {
+                        commitPadCustomSampleOnUiThread(padIdx, sample, selectCustomBank);
+                        ok = true;
+                    }
+                }
+                ul.unlock();
+                if (finish) finish(ok);
+            });
+        });
+    }
+
     bool loadPadCustomFile(int padIdx, const juce::File& file, bool selectCustomBank = true)
     {
         if (padIdx < 0 || padIdx >= NUM_PADS) return false;
@@ -325,13 +379,18 @@ public:
     void stopPad(int padIdx)
     {
         if (padIdx < 0 || padIdx >= NUM_PADS) return;
-        pads[static_cast<size_t>(padIdx)].stopReq.store(true, std::memory_order_release);
+        auto& pad = pads[static_cast<size_t>(padIdx)];
+        pad.queuedTrigger.store(false, std::memory_order_release);
+        pad.stopReq.store(true, std::memory_order_release);
     }
 
     void stopAllPads()
     {
         for (int p = 0; p < NUM_PADS; ++p)
+        {
+            pads[static_cast<size_t>(p)].queuedTrigger.store(false, std::memory_order_release);
             pads[static_cast<size_t>(p)].stopReq.store(true, std::memory_order_release);
+        }
     }
 
     // Audio thread (PANIC): immediately de-click & silence main voice + all 4 pads
@@ -343,7 +402,11 @@ public:
             declickTailR = std::clamp(lastRawR, -1.0f, 1.0f);
         }
         active = false;
+        activeBuf = nullptr;
+        activeBufR = nullptr;
+        audioReadingSlot.store(-1, std::memory_order_seq_cst);
         manualTriggerReq.store(false, std::memory_order_release);
+        mainPlayheadLocal = -1.0f;
         playheadNorm.store(-1.0f, std::memory_order_relaxed);
         for (auto& pad : pads)
         {
@@ -353,12 +416,19 @@ public:
                 pad.declickTailR = pad.lastRawR;
             }
             pad.active = false;
+            pad.activeBuf = nullptr;
+            pad.activeBufR = nullptr;
+            pad.audioReadingSlot.store(-1, std::memory_order_seq_cst);
+            pad.peakLocal = 0.0f;
+            pad.playheadLocal = -1.0f;
             pad.triggerReq.store(false, std::memory_order_release);
             pad.stopReq.store(false, std::memory_order_release);
             pad.queuedTrigger.store(false, std::memory_order_release);
             pad.playing.store(false, std::memory_order_relaxed);
             pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+            pad.peakOut.store(0.0f, std::memory_order_relaxed);
         }
+        audioActiveUi.store(false, std::memory_order_relaxed);
     }
 
     void togglePadPlay(int padIdx)
@@ -395,6 +465,10 @@ public:
                     pad.declickTailL = pad.lastRawL;
                     pad.declickTailR = pad.lastRawR;
                     pad.active = false;
+                    pad.activeBuf = nullptr;
+                    pad.activeBufR = nullptr;
+                    pad.audioReadingSlot.store(-1, std::memory_order_seq_cst);
+                    pad.playheadLocal = -1.0f;
                     pad.playing.store(false, std::memory_order_relaxed);
                     pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
                 }
@@ -451,7 +525,8 @@ public:
     }
 
     // Audio thread: sample-accurate 16th-note trigger for the 4-pad sequencer + live GATE & STUT (runs even when AUTO is OFF!)
-    void onPadSeqStep(int stepInBar, int64_t currentBar = 0, float gateAmt = 0.0f, uint32_t* rngPtr = nullptr) noexcept
+    void onPadSeqStep(int stepInBar, int64_t currentBar = 0, float gateAmt = 0.0f,
+                      uint32_t* rngPtr = nullptr, bool autoChaosOn = false) noexcept
     {
         const int s = stepInBar & 15;
         lastStepIdx.store(s, std::memory_order_relaxed);
@@ -468,11 +543,15 @@ public:
         gateTarget = gateOpen ? 1.0f : (1.0f - gateAmt * 0.92f);
         lastGateOpen.store(gateOpen, std::memory_order_relaxed);
 
-        // Momentary 1/16 STUT works directly on the selected pad even when AUTO is OFF!
+        // Momentary 1/16 STUT: when AUTO is OFF, trigger the selected pad; when AUTO is ON,
+        // onStep() owns the deck stutter so holding STUT never double-triggers pad + deck.
         if (stutterHeld.load(std::memory_order_relaxed))
         {
-            const int sel = std::clamp(selectedPad.load(std::memory_order_relaxed), 0, NUM_PADS - 1);
-            triggerPadAudio(pads[static_cast<size_t>(sel)]);
+            if (!autoChaosOn)
+            {
+                const int sel = std::clamp(selectedPad.load(std::memory_order_relaxed), 0, NUM_PADS - 1);
+                triggerPadAudio(pads[static_cast<size_t>(sel)]);
+            }
             return;
         }
 
@@ -570,6 +649,21 @@ public:
             && pads[static_cast<size_t>(padIdx)].playing.load(std::memory_order_relaxed);
     }
 
+    bool anyPadPlayingUi() const noexcept
+    {
+        for (const auto& pad : pads)
+            if (pad.playing.load(std::memory_order_relaxed)
+                || pad.triggerReq.load(std::memory_order_relaxed)
+                || pad.queuedTrigger.load(std::memory_order_relaxed))
+                return true;
+        return false;
+    }
+
+    bool isPlayingUi() const noexcept
+    {
+        return audioActiveUi.load(std::memory_order_relaxed) || anyPadPlayingUi();
+    }
+
     bool anyPadPlaying() const
     {
         for (const auto& pad : pads)
@@ -619,13 +713,16 @@ private:
 
         const int64_t maxSrcSamples = static_cast<int64_t>(reader->sampleRate * 8.0);
         const int srcLen = static_cast<int>(std::min<int64_t>(reader->lengthInSamples, maxSrcSamples));
-        juce::AudioBuffer<float> tmp(static_cast<int>(reader->numChannels), srcLen);
-        reader->read(&tmp, 0, srcLen, 0, true, true);
+        const int readCh = std::min<int>(2, static_cast<int>(reader->numChannels));
+        juce::AudioBuffer<float> tmp(readCh, srcLen);
+        tmp.clear();
+        if (!reader->read(&tmp, 0, srcLen, 0, true, readCh >= 2))
+            return nullptr;
 
         const double ratio = targetSr / reader->sampleRate;
         const int dstLen = std::max(64, std::min(static_cast<int>(targetSr * 8.0),
                                                  static_cast<int>(std::round(srcLen * ratio))));
-        const bool isStereo = tmp.getNumChannels() >= 2;
+        const bool isStereo = readCh >= 2;
         auto data = std::make_shared<SampleData>();
         data->name = file.getFileNameWithoutExtension().substring(0, 12).toUpperCase();
         data->filePath = file.getFullPathName();
@@ -633,22 +730,32 @@ private:
         data->samples.resize(static_cast<size_t>(dstLen));
         if (isStereo) data->samplesR.resize(static_cast<size_t>(dstLen));
 
-        // Anti-aliased Blackman-windowed sinc resampler (16 taps/wing when SR differs; direct copy when equal).
+        // Adaptive anti-aliased Blackman-windowed sinc resampler (12..64 taps/wing; direct sanitized copy when equal).
         const bool sameSr = std::abs(ratio - 1.0) < 1.0e-6;
-        const double cutoff = std::min(1.0, ratio) * 0.96;
-        constexpr int kHalfTaps = 12;
+        const double minRatio = std::min(1.0, ratio);
+        const double cutoff = minRatio * 0.92;
+        const int kHalfTaps = std::clamp(static_cast<int>(std::ceil(12.0 / std::max(0.05, minRatio))), 12, 64);
         const float* pL = tmp.getReadPointer(0);
         const float* pR = isStereo ? tmp.getReadPointer(1) : nullptr;
 
         auto sincSample = [&](const float* p, double srcIdx) -> float {
+            if (srcIdx < 0.0 || srcIdx >= static_cast<double>(srcLen))
+                return 0.0f;
             if (sameSr)
-                return p[std::clamp(static_cast<int>(std::round(srcIdx)), 0, srcLen - 1)];
+            {
+                const int idx = static_cast<int>(std::round(srcIdx));
+                if (idx < 0 || idx >= srcLen) return 0.0f;
+                const float v = p[idx];
+                return std::isfinite(v) ? v : 0.0f;
+            }
             const int center = static_cast<int>(std::floor(srcIdx));
             double acc = 0.0, wSum = 0.0;
             for (int k = -kHalfTaps; k <= kHalfTaps; ++k)
             {
                 const int idx = center + k;
                 if (idx < 0 || idx >= srcLen) continue;
+                const float raw = p[idx];
+                const double sv = std::isfinite(raw) ? static_cast<double>(raw) : 0.0;
                 const double dx = srcIdx - static_cast<double>(idx);
                 const double u = (dx / static_cast<double>(kHalfTaps + 1));
                 if (std::abs(u) >= 1.0) continue;
@@ -656,7 +763,7 @@ private:
                 const double x = Dsp::PI * cutoff * dx;
                 const double s = (std::abs(x) < 1.0e-9) ? 1.0 : (std::sin(x) / x);
                 const double w = s * win;
-                acc += static_cast<double>(p[idx]) * w;
+                acc += sv * w;
                 wSum += w;
             }
             const float out = (wSum > 1.0e-9) ? static_cast<float>(acc / wSum) : 0.0f;
@@ -741,14 +848,86 @@ public:
     bool hasCustomSample() const { return hasCustom.load(std::memory_order_acquire); }
     bool busFxHasTail() const noexcept
     {
-        return std::abs(busFxL.dcOut) > 5.0e-5f || std::abs(busFxR.dcOut) > 5.0e-5f
-            || std::abs(busFxL.bpBp)  > 5.0e-5f || std::abs(busFxR.bpBp)  > 5.0e-5f;
+        return std::abs(busFxL.dcOut)      > 5.0e-5f || std::abs(busFxR.dcOut)      > 5.0e-5f
+            || std::abs(busFxL.bpBp)       > 5.0e-5f || std::abs(busFxR.bpBp)       > 5.0e-5f
+            || std::abs(busFxL.bpLp)       > 5.0e-5f || std::abs(busFxR.bpLp)       > 5.0e-5f
+            || std::abs(busFxL.hp2State)   > 5.0e-5f || std::abs(busFxR.hp2State)   > 5.0e-5f
+            || std::abs(busFxL.outLpState) > 5.0e-5f || std::abs(busFxR.outLpState) > 5.0e-5f
+            || std::abs(busFxL.srHold)     > 5.0e-5f || std::abs(busFxR.srHold)     > 5.0e-5f;
     }
 
     bool isPlaying() const
     {
         return active || anyPadPlaying() || busFxHasTail()
             || std::abs(declickTailL) > 1.0e-5f || std::abs(declickTailR) > 1.0e-5f;
+    }
+
+    // Audio thread: decay idle pad peak meters cleanly when deck bypasses per-sample render
+    void decayIdleMeters(int numSamples) noexcept
+    {
+        const float factor = (numSamples > 0) ? std::pow(padPeakDecay, static_cast<float>(numSamples)) : 1.0f;
+        for (auto& pad : pads)
+        {
+            if (pad.peakLocal > 1.0e-5f)
+            {
+                pad.peakLocal *= factor;
+                if (pad.peakLocal <= 1.0e-5f) pad.peakLocal = 0.0f;
+                pad.peakOut.store(pad.peakLocal, std::memory_order_relaxed);
+            }
+            if (!pad.active && pad.playheadLocal >= 0.0f)
+            {
+                pad.playheadLocal = -1.0f;
+                pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+            }
+        }
+        if (!active && mainPlayheadLocal >= 0.0f)
+        {
+            mainPlayheadLocal = -1.0f;
+            playheadNorm.store(-1.0f, std::memory_order_relaxed);
+        }
+        audioActiveUi.store(isPlaying(), std::memory_order_relaxed);
+    }
+
+    // Audio thread: snapshot per-block pad/deck atomics once before inner sample loop
+    void beginAudioBlock() noexcept
+    {
+        blkMainLoopMode   = loopMode.load(std::memory_order_relaxed);
+        blkMainSliceStart = static_cast<double>(sliceStartNorm.load(std::memory_order_relaxed));
+        for (auto& pad : pads)
+        {
+            pad.blkSliceStart = std::clamp(pad.sliceStart.load(std::memory_order_relaxed), 0.0f, 0.94f);
+            pad.blkSliceEnd   = std::clamp(pad.sliceEnd.load(std::memory_order_relaxed), 0.05f, 1.0f);
+            pad.blkLoop       = pad.loopEnabled.load(std::memory_order_relaxed);
+            pad.blkMuted      = pad.muted.load(std::memory_order_relaxed);
+            pad.blkGain       = pad.gain.load(std::memory_order_relaxed);
+            const float pSemis = pad.pitchSemis.load(std::memory_order_relaxed);
+            if (std::abs(pSemis - pad.cachedPitchSemis) > 1.0e-4f)
+            {
+                pad.cachedPitchSemis = pSemis;
+                pad.cachedPlayRate   = std::pow(2.0, static_cast<double>(pSemis) / 12.0);
+            }
+            const float pPan = std::clamp(pad.pan.load(std::memory_order_relaxed), 0.0f, 1.0f);
+            if (std::abs(pPan - pad.cachedPan) > 1.0e-5f)
+            {
+                pad.cachedPan  = pPan;
+                pad.cachedPanL = fastSin((1.0f - pPan) * Dsp::HALF_PI_F);
+                pad.cachedPanR = fastSin(pPan * Dsp::HALF_PI_F);
+            }
+        }
+        inAudioBlock = true;
+    }
+
+    // Audio thread: publish UI playhead / meter / active atomics once per block
+    void endAudioBlock() noexcept
+    {
+        inAudioBlock = false;
+        playheadNorm.store(mainPlayheadLocal, std::memory_order_relaxed);
+        for (auto& pad : pads)
+        {
+            pad.playheadNorm.store(pad.playheadLocal, std::memory_order_relaxed);
+            pad.peakOut.store(pad.peakLocal, std::memory_order_relaxed);
+        }
+        audioActiveUi.store(isPlaying(), std::memory_order_relaxed);
     }
 
     static const char* loopModeName(int m)
@@ -793,6 +972,11 @@ public:
                     pad.declickTailR = pad.lastRawR;
                 }
                 pad.active = false;
+                pad.activeBuf = nullptr;
+                pad.activeBufR = nullptr;
+                pad.audioReadingSlot.store(-1, std::memory_order_seq_cst);
+                pad.queuedTrigger.store(false, std::memory_order_release);
+                pad.playheadLocal = -1.0f;
                 pad.playing.store(false, std::memory_order_relaxed);
                 pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
             }
@@ -910,20 +1094,34 @@ public:
 
         float mainL = 0.0f, mainR = 0.0f;
         bool mainOn = false;
+        const int mainLoopMode = inAudioBlock ? blkMainLoopMode : loopMode.load(std::memory_order_relaxed);
+        const double mainSliceStartNorm = inAudioBlock ? blkMainSliceStart : static_cast<double>(sliceStartNorm.load(std::memory_order_relaxed));
         if (active && activeBuf != nullptr && !activeBuf->empty())
         {
             const int len = static_cast<int>(activeBuf->size());
-            const double sStart = static_cast<double>(sliceStartNorm.load(std::memory_order_relaxed)) * static_cast<double>(len - 1);
+            const double sStart = mainSliceStartNorm * static_cast<double>(len - 1);
             const double maxMainPos = static_cast<double>(len - 1);
-            if (playPos < 0.0 || playPos >= static_cast<double>(len))
+            const bool mainOutLow  = reversePlay ? (playPos < 0.0) : (playPos < sStart && mainLoopMode > 0) || (playPos < 0.0);
+            const bool mainOutHigh = (playPos >= static_cast<double>(len));
+            if (mainOutLow || mainOutHigh)
             {
-                if (loopMode.load(std::memory_order_relaxed) > 0)
+                if (mainLoopMode > 0)
                 {
                     const double span = std::max(1.0, maxMainPos - sStart);
                     if (reversePlay)
-                        playPos = maxMainPos - std::fmod(-playPos, span);
+                    {
+                        if (playPos >= static_cast<double>(len))
+                            playPos = maxMainPos;
+                        else
+                            playPos = std::clamp(maxMainPos - std::fmod(std::max(0.0, -playPos), span), sStart, maxMainPos);
+                    }
                     else
-                        playPos = sStart + std::fmod(playPos - static_cast<double>(len), span);
+                    {
+                        if (playPos < sStart)
+                            playPos = sStart;
+                        else
+                            playPos = std::clamp(sStart + std::fmod(std::max(0.0, playPos - static_cast<double>(len)), span), sStart, maxMainPos);
+                    }
                     declickTailL = lastRawL;
                     declickTailR = lastRawR;
                     mainAttackEnv = 0.0f;
@@ -931,7 +1129,11 @@ public:
                 else
                 {
                     active = false;
-                    playheadNorm.store(-1.0f, std::memory_order_relaxed);
+                    activeBuf = nullptr;
+                    activeBufR = nullptr;
+                    audioReadingSlot.store(-1, std::memory_order_seq_cst);
+                    mainPlayheadLocal = -1.0f;
+                    if (!inAudioBlock) playheadNorm.store(-1.0f, std::memory_order_relaxed);
                 }
             }
             if (active)
@@ -947,7 +1149,7 @@ public:
                     sL *= mainAttackEnv;
                     sR *= mainAttackEnv;
                 }
-                if (loopMode.load(std::memory_order_relaxed) == 0)
+                if (mainLoopMode == 0)
                 {
                     const double distToEnd = reversePlay ? playPos : (maxMainPos - playPos);
                     const double span = std::max(1.0, maxMainPos - sStart);
@@ -960,19 +1162,18 @@ public:
                     }
                 }
                 playPos += reversePlay ? -effMainRate : effMainRate;
-                playheadNorm.store(std::clamp(static_cast<float>(playPos) / static_cast<float>(len), 0.0f, 1.0f),
-                                   std::memory_order_relaxed);
+                mainPlayheadLocal = std::clamp(static_cast<float>(playPos) / static_cast<float>(len), 0.0f, 1.0f);
+                if (!inAudioBlock) playheadNorm.store(mainPlayheadLocal, std::memory_order_relaxed);
                 // Equal-power pan applied per-voice BEFORE summing (positive fastSin, zero flutter)
-                const float mPanL = fastSin((1.0f - panPos) * Dsp::HALF_PI_F);
-                const float mPanR = fastSin(panPos * Dsp::HALF_PI_F);
-                mainL = sL * mPanL;
-                mainR = sR * mPanR;
+                mainL = sL * cachedMainPanL;
+                mainR = sR * cachedMainPanR;
                 mainOn = true;
             }
         }
         else
         {
-            playheadNorm.store(-1.0f, std::memory_order_relaxed);
+            mainPlayheadLocal = -1.0f;
+            if (!inAudioBlock) playheadNorm.store(-1.0f, std::memory_order_relaxed);
         }
         if (std::abs(declickTailL) > 1.0e-5f || std::abs(declickTailR) > 1.0e-5f)
         {
@@ -996,19 +1197,30 @@ public:
             if (pad.active && pad.activeBuf != nullptr && !pad.activeBuf->empty())
             {
                 const int len = static_cast<int>(pad.activeBuf->size());
-                const double sStartF = static_cast<double>(std::clamp(pad.sliceStart.load(std::memory_order_relaxed), 0.0f, 0.94f));
-                const double sEndF   = std::max(sStartF + 0.02, static_cast<double>(std::clamp(pad.sliceEnd.load(std::memory_order_relaxed), 0.05f, 1.0f)));
+                const double sStartF = static_cast<double>(inAudioBlock ? pad.blkSliceStart : std::clamp(pad.sliceStart.load(std::memory_order_relaxed), 0.0f, 0.94f));
+                const double sEndF   = std::max(sStartF + 0.02, static_cast<double>(inAudioBlock ? pad.blkSliceEnd : std::clamp(pad.sliceEnd.load(std::memory_order_relaxed), 0.05f, 1.0f)));
+                const bool padLoop   = inAudioBlock ? pad.blkLoop : pad.loopEnabled.load(std::memory_order_relaxed);
                 const double minPos  = sStartF * static_cast<double>(len - 1);
                 const double maxPos  = sEndF   * static_cast<double>(len - 1);
                 const double padSpan = std::max(1.0, maxPos - minPos);
                 if (pad.playPos < minPos || pad.playPos > maxPos)
                 {
-                    if (pad.loopEnabled.load(std::memory_order_relaxed))
+                    if (padLoop)
                     {
                         if (pad.revPlay)
-                            pad.playPos = maxPos - std::fmod(minPos - pad.playPos, padSpan);
+                        {
+                            if (pad.playPos > maxPos)
+                                pad.playPos = maxPos;
+                            else
+                                pad.playPos = std::clamp(maxPos - std::fmod(std::max(0.0, minPos - pad.playPos), padSpan), minPos, maxPos);
+                        }
                         else
-                            pad.playPos = minPos + std::fmod(pad.playPos - maxPos, padSpan);
+                        {
+                            if (pad.playPos < minPos)
+                                pad.playPos = minPos;
+                            else
+                                pad.playPos = std::clamp(minPos + std::fmod(std::max(0.0, pad.playPos - maxPos), padSpan), minPos, maxPos);
+                        }
                         pad.declickTailL = pad.lastRawL;
                         pad.declickTailR = pad.lastRawR;
                         pad.attackEnv = 0.0f;
@@ -1017,17 +1229,31 @@ public:
                     else
                     {
                         pad.active = false;
+                        pad.activeBuf = nullptr;
+                        pad.activeBufR = nullptr;
+                        pad.audioReadingSlot.store(-1, std::memory_order_seq_cst);
+                        pad.playheadLocal = -1.0f;
                         pad.playing.store(false, std::memory_order_relaxed);
-                        pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+                        if (!inAudioBlock) pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
                     }
                 }
                 if (pad.active)
                 {
-                    const float pSemis = pad.pitchSemis.load(std::memory_order_relaxed);
-                    if (std::abs(pSemis - pad.cachedPitchSemis) > 1.0e-4f)
+                    if (!inAudioBlock)
                     {
-                        pad.cachedPitchSemis = pSemis;
-                        pad.cachedPlayRate   = std::pow(2.0, static_cast<double>(pSemis) / 12.0);
+                        const float pSemis = pad.pitchSemis.load(std::memory_order_relaxed);
+                        if (std::abs(pSemis - pad.cachedPitchSemis) > 1.0e-4f)
+                        {
+                            pad.cachedPitchSemis = pSemis;
+                            pad.cachedPlayRate   = std::pow(2.0, static_cast<double>(pSemis) / 12.0);
+                        }
+                        const float pPan = std::clamp(pad.pan.load(std::memory_order_relaxed), 0.0f, 1.0f);
+                        if (std::abs(pPan - pad.cachedPan) > 1.0e-5f)
+                        {
+                            pad.cachedPan  = pPan;
+                            pad.cachedPanL = fastSin((1.0f - pPan) * Dsp::HALF_PI_F);
+                            pad.cachedPanR = fastSin(pPan * Dsp::HALF_PI_F);
+                        }
                     }
                     const double effRate = pad.cachedPlayRate * deckPitchMul * (pad.activeBufSr / sampleRate);
                     const auto* padBufR = (pad.activeBufR && pad.activeBufR->size() == pad.activeBuf->size()) ? pad.activeBufR : nullptr;
@@ -1043,14 +1269,18 @@ public:
                         psL *= pad.decayEnv;
                         psR *= pad.decayEnv;
                         pad.decayEnv *= pad.padDecayCoef;
-                        if (pad.decayEnv < 1.0e-4f && !pad.loopEnabled.load(std::memory_order_relaxed))
+                        if (pad.decayEnv < 1.0e-4f && !padLoop)
                         {
                             pad.active = false;
+                            pad.activeBuf = nullptr;
+                            pad.activeBufR = nullptr;
+                            pad.audioReadingSlot.store(-1, std::memory_order_seq_cst);
+                            pad.playheadLocal = -1.0f;
                             pad.playing.store(false, std::memory_order_relaxed);
-                            pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+                            if (!inAudioBlock) pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
                         }
                     }
-                    if (!pad.loopEnabled.load(std::memory_order_relaxed))
+                    if (!padLoop)
                     {
                         const double distToEnd = pad.revPlay ? (pad.playPos - minPos) : (maxPos - pad.playPos);
                         const double fadeLen = std::min(std::max(16.0, endFadeSamples * effRate), 0.25 * padSpan);
@@ -1062,20 +1292,16 @@ public:
                         }
                     }
                     pad.playPos += pad.revPlay ? -effRate : effRate;
-                    pad.playheadNorm.store(std::clamp(static_cast<float>(pad.playPos) / static_cast<float>(len), 0.0f, 1.0f),
-                                           std::memory_order_relaxed);
-                    if (!pad.muted.load(std::memory_order_relaxed))
-                    {
-                        const float g = pad.gain.load(std::memory_order_relaxed);
-                        psL *= g; psR *= g;
-                    }
-                    else
-                    {
-                        psL = psR = 0.0f;
-                    }
-                    const float pPan = std::clamp(pad.pan.load(std::memory_order_relaxed), 0.0f, 1.0f);
-                    psL *= fastSin((1.0f - pPan) * Dsp::HALF_PI_F);
-                    psR *= fastSin(pPan * Dsp::HALF_PI_F);
+                    pad.playheadLocal = std::clamp(static_cast<float>(pad.playPos) / static_cast<float>(len), 0.0f, 1.0f);
+                    if (!inAudioBlock) pad.playheadNorm.store(pad.playheadLocal, std::memory_order_relaxed);
+                    const bool isMuted = inAudioBlock ? pad.blkMuted : pad.muted.load(std::memory_order_relaxed);
+                    const float muteTarget = isMuted ? 0.0f : 1.0f;
+                    pad.muteEnv = (muteTarget > pad.muteEnv)
+                                      ? std::min(muteTarget, pad.muteEnv + cleanRampStep)
+                                      : std::max(muteTarget, pad.muteEnv - cleanRampStep);
+                    const float g = (inAudioBlock ? pad.blkGain : pad.gain.load(std::memory_order_relaxed)) * pad.muteEnv;
+                    psL *= g * pad.cachedPanL;
+                    psR *= g * pad.cachedPanR;
                     anyPadOn = true;
                 }
             }
@@ -1092,13 +1318,18 @@ public:
             pad.lastRawR = psR;
             const float aPs = std::max(std::abs(psL), std::abs(psR));
             pad.peakLocal = (aPs > pad.peakLocal) ? aPs : (pad.peakLocal * padPeakDecay);
-            pad.peakOut.store(pad.peakLocal, std::memory_order_relaxed);
+            if (!inAudioBlock) pad.peakOut.store(pad.peakLocal, std::memory_order_relaxed);
             padSumL += psL;
             padSumR += psR;
         }
 
         if (!mainOn && !anyPadOn && !busFxHasTail())
+        {
+            smClean = cleanBypass ? 1.0f : 0.0f;
+            if (!inAudioBlock) audioActiveUi.store(false, std::memory_order_relaxed);
             return;
+        }
+        if (!inAudioBlock) audioActiveUi.store(true, std::memory_order_relaxed);
 
         // C1-continuous polyphony soft-clip (zero step discontinuity; replaces old |x|>0.75 jump!)
         if (anyPadOn)
@@ -1362,6 +1593,10 @@ private:
                     other.declickTailL = other.lastRawL;
                     other.declickTailR = other.lastRawR;
                     other.active = false;
+                    other.activeBuf = nullptr;
+                    other.activeBufR = nullptr;
+                    other.audioReadingSlot.store(-1, std::memory_order_seq_cst);
+                    other.playheadLocal = -1.0f;
                     other.playing.store(false, std::memory_order_relaxed);
                     other.playheadNorm.store(-1.0f, std::memory_order_relaxed);
                 }
@@ -1388,8 +1623,10 @@ private:
         }
         pad.attackEnv = 0.0f;
         pad.decayEnv  = 1.0f;
+        pad.muteEnv   = pad.muted.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
         pad.active  = true;
         pad.playing.store(true, std::memory_order_relaxed);
+        audioActiveUi.store(true, std::memory_order_relaxed);
     }
 
     void triggerSlice(int bankIdx, double rate, bool rev, float pan, double startNorm)
@@ -1434,12 +1671,15 @@ private:
         activeBufSr = nextSr;
         playRate = std::clamp(rate, 0.25, 3.0);
         reversePlay = rev;
-        panPos = pan;
+        panPos = std::clamp(pan, 0.0f, 1.0f);
+        cachedMainPanL = fastSin((1.0f - panPos) * Dsp::HALF_PI_F);
+        cachedMainPanR = fastSin(panPos * Dsp::HALF_PI_F);
         const int len = static_cast<int>(activeBuf->size());
         const double sOff = startNorm * static_cast<double>(len - 1);
         playPos = rev ? std::max(0.0, static_cast<double>(len - 2) - sOff) : sOff;
         mainAttackEnv = 0.0f;
         active = true;
+        audioActiveUi.store(true, std::memory_order_relaxed);
     }
 
     void updatePreviewFromActive()
@@ -1612,6 +1852,13 @@ private:
     double playPos = 0.0;
     double playRate = 1.0;
     float  panPos = 0.5f;
+    float  cachedMainPanL = 0.70710678f;
+    float  cachedMainPanR = 0.70710678f;
+    float  mainPlayheadLocal = -1.0f;
+    bool   inAudioBlock = false;
+    int    blkMainLoopMode = 0;
+    double blkMainSliceStart = 0.0;
+    std::atomic<bool> audioActiveUi { false };
 
     uint64_t eucMask = 0xFFFFULL;
     float gateEnv = 1.0f, gateTarget = 1.0f, gateAlpha = 0.01f;

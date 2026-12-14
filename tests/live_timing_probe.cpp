@@ -75,6 +75,7 @@ std::vector<float> renderChaosOnly(int blockSize, int totalSamples)
     {
         p.sequencer.setPattern(ch, 0);
         p.sequencer.setPatternLength(ch, 16);
+        p.sequencer.solo[static_cast<size_t>(ch)].store(false);
     }
     setParam(p, ParamId::CHAOS_ENABLE, 1.0f);
     setParam(p, ParamId::CHAOS_DENSITY, 1.0f);

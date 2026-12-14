@@ -6,7 +6,7 @@ All 8 synth and drum voices (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, `PERC 2`,
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Format](https://img.shields.io/badge/format-VST3%20%7C%20AU%20%7C%20Standalone-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/version-0.9.9--MKII-orange)
+![Version](https://img.shields.io/badge/version-1.0.0--MKII-orange)
 
 ![OldSchoolBox MKII](screenshot.png)
 
@@ -35,9 +35,9 @@ Signal chain:
   --> Master Delay (4-pt Hermite stereo, BPM-synced or free, wet HPF @ 300 Hz, kick-ducked, DUB THROW)
   --> Master Reverb (parallel send Dattorro 1997 plate tank, 18 ms pre-delay, 160 Hz input HPF, 250 Hz wet HPF, kick-ducked)
   --> Master Glue Compressor (70 Hz 2-pole SC HPF, RMS+Peak, NY parallel mix)
-  --> Phase-Coherent M/S Mono-Maker (LR4 Side HPF + AP2 Mid @ 120 Hz) + TIGHT 40 Hz low-cut
+  --> Phase-Coherent M/S Mono-Maker (LR4 Side HPF + AP2 Mid @ 120 Hz) + Momentary KILL SUB (LR4 @ 120 Hz) + TIGHT 40 Hz low-cut
   --> Chaosillator X-Y Pad (DAW-automatable, split SMPL A/B targets, 2x OS Gate, 5 ms mode/target fades)
-  --> Zero-Notch 3-Band LR4 DJ Isolator (LOW/MID/HIGH) + Bipolar WASH (LP/HP) + Momentary KILL SUB (LR4 @ 120 Hz)
+  --> Zero-Notch 3-Band LR4 DJ Isolator (LOW/MID/HIGH) + Bipolar WASH (LP/HP)
   --> Master FX A/B Bypass + Master VOL + 2x OS ADAA Pre-Limiter Clipper (`CLP`)
   --> C1 Soft-Knee Dual-Release True-Peak Limiter (latency-preserving bypass, -3.0..-0.3 dBTP ceiling, -6..+6 dB trim)
   --> Post-Limiter Mono Check + -18 dB Monitor Dim + Output Analyzer (log dB meter, Limiter GR, LUFS-S/M/I, dBTP, PSR, <120 Hz phase, kick-synced 32 ms scope)
@@ -582,7 +582,7 @@ src/
     EuclideanPopup.h       CallOutBox popup for Euclidean rhythm generation
 ```
 
-Source: 63 files, ~28,400 lines of C++ (excluding vendored JUCE).
+Source: 63 files, ~30,000 lines of C++ (excluding vendored JUCE).
 
 ---
 

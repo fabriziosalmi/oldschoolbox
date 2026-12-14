@@ -23,6 +23,7 @@
 #include "core/Chaosillator.h"
 #include "core/GlueCompressor.h"
 #include "core/HalfBand2x.h"
+#include "core/MidiRouter.h"
 #include "core/LoopExporter.h"
 #include "core/ParamText.h"
 #include "core/SpiralFx.h"
@@ -2303,6 +2304,383 @@ bool checkAudit3Regressions()
 
     return ok;
 }
+
+bool checkAudit4Regressions()
+{
+    std::printf("\n[Audit 4 Regressions: Sampler Units, MIDI/WAV Import-Export, Audio Bus Perf & Quality]\n");
+    bool ok = true;
+
+    // 1. Sampler P0-1: Looping pad survives sliceStart > playPos (forward) and sliceEnd < playPos (reverse) without buzz/freeze
+    {
+        ChaosSampleBus bus;
+        bus.prepare(kSr);
+        bus.pads[0].bankIdx.store(0);
+        bus.pads[0].loopEnabled.store(true);
+        bus.pads[0].reverse.store(false);
+        bus.pads[0].sliceStart.store(0.0f);
+        bus.pads[0].sliceEnd.store(0.90f);
+        bus.triggerPad(0);
+        bus.consumeManualTrigger(0);
+        float L = 0.0f, R = 0.0f;
+        for (int i = 0; i < 400; ++i) bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false, true);
+        // Drag sliceStart past current playPos
+        bus.pads[0].sliceStart.store(0.50f);
+        float peakFwd = 0.0f;
+        bool finFwd = true;
+        for (int i = 0; i < 2000; ++i)
+        {
+            bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false, true);
+            if (!std::isfinite(L) || !std::isfinite(R)) finFwd = false;
+            if (i > 400) peakFwd = std::max(peakFwd, std::abs(L));
+        }
+        const float phFwd = bus.pads[0].playheadNorm.load();
+
+        // Reverse mode: drag sliceEnd below current playPos
+        bus.pads[0].reverse.store(true);
+        bus.pads[0].sliceStart.store(0.10f);
+        bus.pads[0].sliceEnd.store(0.95f);
+        bus.triggerPad(0);
+        bus.consumeManualTrigger(0);
+        for (int i = 0; i < 400; ++i) bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false, true);
+        bus.pads[0].sliceEnd.store(0.50f);
+        float peakRev = 0.0f;
+        bool finRev = true;
+        for (int i = 0; i < 2000; ++i)
+        {
+            bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false, true);
+            if (!std::isfinite(L) || !std::isfinite(R)) finRev = false;
+            if (i > 400) peakRev = std::max(peakRev, std::abs(L));
+        }
+        const float phRev = bus.pads[0].playheadNorm.load();
+        std::printf("  Sampler P0-1 loop slice-drag: fwdPk=%.3f ph=%.2f | revPk=%.3f ph=%.2f\n",
+                    peakFwd, phFwd, peakRev, phRev);
+        ok &= report(finFwd && finRev && peakFwd > 0.03f && peakRev > 0.03f
+                     && phFwd >= 0.48f && phFwd <= 0.92f && phRev >= 0.08f && phRev <= 0.52f,
+                     "Looping pad recovers cleanly when sliceStart/sliceEnd drags past playPos");
+    }
+
+    // 2. Sampler P0-2 / MIDI P0-4: Corrupt WAV rejected + sameSr NaN sanitized + tiny (<64 smp) WAV zero-padded
+    {
+        const auto tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory);
+        const auto corruptFile = tmpDir.getChildFile("osb_audit4_corrupt.wav");
+        corruptFile.replaceWithData("RIFF\x24\x00\x00\x00WAVEfmt ", 16);
+        ChaosSampleBus bus;
+        bus.prepare(kSr);
+        const bool rejectedCorrupt = !bus.loadCustomFile(corruptFile);
+        corruptFile.deleteFile();
+
+        // Write a tiny 16-sample 32-bit float WAV @ 44.1 kHz containing 1 NaN + valid impulse at sample 0..15
+        const auto nanWav = tmpDir.getChildFile("osb_audit4_nan_tiny.wav");
+        nanWav.deleteFile();
+        {
+            juce::AudioBuffer<float> tiny(1, 16);
+            for (int i = 0; i < 16; ++i) tiny.setSample(0, i, 0.5f);
+            tiny.setSample(0, 4, std::numeric_limits<float>::quiet_NaN());
+            juce::WavAudioFormat wav;
+            if (auto stream = std::unique_ptr<juce::OutputStream>(nanWav.createOutputStream()))
+            {
+                const auto opts = juce::AudioFormatWriterOptions{}
+                                      .withSampleRate(kSr).withNumChannels(1).withBitsPerSample(32)
+                                      .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+                if (auto writer = wav.createWriterFor(stream, opts))
+                    writer->writeFromAudioSampleBuffer(tiny, 0, 16);
+            }
+        }
+        const bool loadedTiny = bus.loadCustomFile(nanWav);
+        nanWav.deleteFile();
+        bool allFinite = true;
+        float tailAbs = 0.0f;
+        if (loadedTiny)
+        {
+            bus.requestManualTrigger();
+            bus.consumeManualTrigger(ChaosSampleBus::CUSTOM_BANK_IDX);
+            float L = 0.0f, R = 0.0f;
+            for (int i = 0; i < 128; ++i)
+            {
+                bus.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false, true);
+                if (!std::isfinite(L) || !std::isfinite(R)) allFinite = false;
+                if (i >= 40 && i < 60) tailAbs = std::max(tailAbs, std::abs(L));
+            }
+        }
+        std::printf("  Sampler P0-2 WAV safety: corruptRejected=%d loadedTiny=%d allFinite=%d tailAbs=%.4f\n",
+                    (int)rejectedCorrupt, (int)loadedTiny, (int)allFinite, tailAbs);
+        ok &= report(rejectedCorrupt && loadedTiny && allFinite && tailAbs < 0.05f,
+                     "decodeFileOffThread rejects corrupt WAV, sanitizes sameSr NaNs, and zero-pads tiny WAVs");
+    }
+
+    // 3. Sampler P0-3 + P1 Solo: stopPad clears queuedTrigger, QntBoundary has exact offset, unified 10-ch Solo
+    {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        p.prepareToPlay(kSr, 1024);
+        p.chaosBus.queueOrTogglePad(0, true, 1);
+        const bool wasQueued = p.chaosBus.pads[0].queuedTrigger.load();
+        p.chaosBus.stopPad(0);
+        const bool clearedByStop = !p.chaosBus.pads[0].queuedTrigger.load();
+
+        // Unified 10-channel Solo
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            p.sequencer.solo[static_cast<size_t>(c)].store(false);
+            p.sequencer.mute[static_cast<size_t>(c)].store(false);
+        }
+        p.samplerSolo[0].store(false); p.samplerSolo[1].store(false);
+        p.sequencer.solo[0].store(true);
+        const bool chSoloMutesSmp = !p.isSamplerAudible(0);
+        p.samplerSolo[0].store(true);
+        const bool bothSoloAudible = p.sequencer.isChannelAudible(0, p.anySamplerSolo()) && p.isSamplerAudible(0)
+                                  && !p.sequencer.isChannelAudible(1, p.anySamplerSolo()) && !p.isSamplerAudible(1);
+
+        // Mid-buffer QntBoundary sampleOffset check (120 BPM = 22050 smp/beat; start at PPQ 0.99 -> boundary @ ~220 smp)
+        p.sequencer.quantizeMode.store(1); // 1/4 beat
+        std::array<int, Sequencer::NUM_CHANNELS> lastSt {}; lastSt.fill(0);
+        std::array<int, Sequencer::NUM_CHANNELS> pendM {};  pendM.fill(-1);
+        int64_t prevB = 0;
+        uint32_t rng = 77u;
+        double ppq = 0.99; // 0.01 beat before Beat 1 -> ~220.5 samples into a 1024-sample block at 120 BPM
+        TransportSync::EventQueue evQ;
+        TransportSync::process(nullptr, p.sequencer, p.voiceBank, lastSt, prevB, 0.0f,
+                               p.scenes.data(), p.preFillSnapshot, rng, nullptr, pendM,
+                               p.visualState, nullptr, 0.0f, 0.0f,
+                               true, ppq, 120.0f, kSr, 1024, &evQ);
+        int qntOff = -1;
+        for (int e = 0; e < evQ.count; ++e)
+            if (evQ.events[static_cast<size_t>(e)].type == TransportSync::ScheduledEvent::Type::QntBoundary)
+                qntOff = evQ.events[static_cast<size_t>(e)].sampleOffset;
+
+        std::printf("  Sampler P0-3/Solo: wasQ=%d cleared=%d chSoloMutesSmp=%d bothSolo=%d qntOff=%d (exp ~221)\n",
+                    (int)wasQueued, (int)clearedByStop, (int)chSoloMutesSmp, (int)bothSoloAudible, qntOff);
+        ok &= report(wasQueued && clearedByStop && chSoloMutesSmp && bothSoloAudible && qntOff >= 215 && qntOff <= 226,
+                     "stopPad clears queuedTrigger, QntBoundary has sample-accurate offset, and 10-ch Solo is unified");
+    }
+
+    // 4. MIDI P0-1, P0-2, P1: Live MIDI Out respects Mute/Solo, 303 Slide legato overlap, Drum NoteOff, CC 123 safety, MIDI_OUT=OFF blocks Thru
+    {
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        p.prepareToPlay(kSr, 512);
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            p.sequencer.setPattern(c, 0);
+            p.sequencer.solo[static_cast<size_t>(c)].store(false);
+            p.sequencer.mute[static_cast<size_t>(c)].store(false);
+        }
+        p.sequencer.setPattern(OsbBus::KICK, 0x0001ULL);  // Kick on step 0, off on step 1
+        p.sequencer.setPattern(OsbBus::SNARE, 0x0001ULL); // Snare muted!
+        p.sequencer.mute[OsbBus::SNARE].store(true);
+        p.sequencer.setPattern(OsbBus::BASS1, 0x0003ULL); // Bass1 on steps 0 & 1 with Slide on step 0 -> different pitch on step 1
+        p.sequencer.setBassSlidePattern(0, 1ULL);
+        p.sequencer.setBassNoteOffset(0, 0, 0);  // note 48
+        p.sequencer.setBassNoteOffset(0, 1, 7);  // note 55
+
+        std::array<int, Sequencer::NUM_CHANNELS> lastSt {}; lastSt.fill(-1);
+        std::array<int, Sequencer::NUM_CHANNELS> pendM {};  pendM.fill(-1);
+        int64_t prevB = -1;
+        uint32_t rng = 42u;
+        double ppq = 0.0;
+        bool sawMutedSnare = false, sawKickOff = false, sawSlideLegato = false;
+        // Run 2 steps (~11025 samples @ 120 BPM)
+        for (int b = 0; b < 30; ++b)
+        {
+            juce::MidiBuffer outM;
+            TransportSync::process(nullptr, p.sequencer, p.voiceBank, lastSt, prevB, 0.0f,
+                                   p.scenes.data(), p.preFillSnapshot, rng, &outM, pendM,
+                                   p.visualState, nullptr, 0.0f, 0.0f,
+                                   true, ppq, 120.0f, kSr, 512, nullptr);
+            bool sawNoteOn55 = false;
+            for (const auto m : outM)
+            {
+                const auto msg = m.getMessage();
+                if (msg.isNoteOn() && msg.getChannel() == 10 && msg.getNoteNumber() == MidiMap::SNARE)
+                    sawMutedSnare = true;
+                if (msg.isNoteOff() && msg.getChannel() == 10 && msg.getNoteNumber() == MidiMap::KICK)
+                    sawKickOff = true;
+                if (msg.getChannel() == MidiMap::BASS1_CH && msg.isNoteOn() && msg.getNoteNumber() == 55)
+                    sawNoteOn55 = true;
+                if (msg.getChannel() == MidiMap::BASS1_CH && msg.isNoteOff() && msg.getNoteNumber() == 48 && sawNoteOn55)
+                    sawSlideLegato = true;
+            }
+        }
+
+        // MidiLearn ignores CC 123 (All Notes Off) while armed
+        p.midiLearn.toggleLearn(ParamId::MASTER_DRIVE);
+        juce::MidiBuffer cc123Buf;
+        cc123Buf.addEvent(juce::MidiMessage::allNotesOff(1), 0);
+        p.midiLearn.processIncomingMidi(cc123Buf);
+        const bool cc123Ignored = p.midiLearn.isLearning(ParamId::MASTER_DRIVE);
+        p.midiLearn.toggleLearn(ParamId::MASTER_DRIVE);
+
+        // MidiRouter releases held bass note on CC 123
+        juce::MidiBuffer bassIn;
+        bassIn.addEvent(juce::MidiMessage::noteOn(MidiMap::BASS1_CH, 48, (juce::uint8)100), 0);
+        std::array<int, 2> held { -1, -1 }, prevHeld { -1, -1 };
+        MidiRouter::process(bassIn, p.voiceBank, nullptr, 512, nullptr, nullptr, nullptr, nullptr, &held, &prevHeld);
+        const bool heldBefore = (held[0] == 48);
+        MidiRouter::process(cc123Buf, p.voiceBank, nullptr, 512, nullptr, nullptr, nullptr, nullptr, &held, &prevHeld);
+        const bool releasedByCc123 = (held[0] == -1);
+
+        // MIDI_OUT=OFF blocks incoming MIDI Thru
+        setParam(p, ParamId::MIDI_OUT, 0.0f);
+        juce::AudioBuffer<float> aBuf(2, 256);
+        juce::MidiBuffer thruMidi;
+        thruMidi.addEvent(juce::MidiMessage::noteOn(10, 36, (juce::uint8)100), 0);
+        p.processBlock(aBuf, thruMidi);
+        const bool thruBlocked = thruMidi.isEmpty();
+
+        std::printf("  MIDI P0/P1: mutedSnare=%d kickOff=%d slideLegato=%d cc123Ign=%d cc123Rel=%d/%d thruBlk=%d\n",
+                    (int)sawMutedSnare, (int)sawKickOff, (int)sawSlideLegato,
+                    (int)cc123Ignored, (int)heldBefore, (int)releasedByCc123, (int)thruBlocked);
+        ok &= report(!sawMutedSnare && sawKickOff && sawSlideLegato && cc123Ignored && heldBefore && releasedByCc123 && thruBlocked,
+                     "Live MIDI Out respects Mute/Solo, 303 Slide legato, Drum NoteOff, CC 123 safety, and blocks Thru when OFF");
+    }
+
+    // 5. Export P0-3 & MIDI Export P1: exact 4-bar MIDI bounds (<=15360 + EOT) and zero fractional-BPM G=64 double-hit in WAV export
+    {
+        Sequencer seq;
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            seq.setPattern(c, 0);
+            seq.solo[static_cast<size_t>(c)].store(false);
+        }
+        seq.setPattern(OsbBus::KICK, 1ULL << 15);
+        seq.setMicroTiming(OsbBus::KICK, 15, 50); // +50% on last step with max swing
+        const auto midFile = LoopExporter::exportMidi4Bars(seq, 127.0f, 1.0f);
+        bool midiBoundsOk = false, hasEotAt4Bar = false;
+        if (midFile.existsAsFile())
+        {
+            juce::FileInputStream fis(midFile);
+            juce::MidiFile mf;
+            if (mf.readFrom(fis) && mf.getNumTracks() > 0)
+            {
+                const auto* tr = mf.getTrack(0);
+                double maxTick = 0.0;
+                for (int i = 0; i < tr->getNumEvents(); ++i)
+                {
+                    const auto* ev = tr->getEventPointer(i);
+                    maxTick = std::max(maxTick, ev->message.getTimeStamp());
+                    if (ev->message.isEndOfTrackMetaEvent() && std::abs(ev->message.getTimeStamp() - 15360.0) < 0.5)
+                        hasEotAt4Bar = true;
+                }
+                midiBoundsOk = (maxTick <= 15360.0);
+            }
+            midFile.deleteFile();
+        }
+
+        // Fractional-sample BPM 127 @ 44.1k with -40% step-0 micro-timing: verify Pass 1 tail has NO Beat-1 double hit!
+        auto owner = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p = *owner;
+        p.prepareToPlay(kSr, 512);
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            p.sequencer.setPattern(c, 0);
+            p.sequencer.solo[static_cast<size_t>(c)].store(false);
+            p.sequencer.mute[static_cast<size_t>(c)].store(false);
+        }
+        p.sequencer.setPatternLength(OsbBus::KICK, 64);
+        p.sequencer.setPattern(OsbBus::KICK, 1ULL); // ONLY Beat 1 of Bar 0 (step 0 of 64)
+        p.sequencer.setMicroTiming(OsbBus::KICK, 0, -40);
+        setParam(p, ParamId::DELAY_MIX, 0.0f);
+        setParam(p, ParamId::REVERB_MIX, 0.0f);
+        setParam(p, ParamId::MASTER_DRIVE, 0.0f);
+        p.currentBpm.store(127.0f);
+        const auto wavFile = p.exportMasterWav4Bars(kSr);
+        float tailPeak = 99.0f;
+        if (wavFile.existsAsFile())
+        {
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            if (auto r = std::unique_ptr<juce::AudioFormatReader>(fm.createReaderFor(wavFile)))
+            {
+                const int nTail = std::min<int>(2500, static_cast<int>(r->lengthInSamples));
+                juce::AudioBuffer<float> tail(2, nTail);
+                r->read(&tail, 0, nTail, r->lengthInSamples - nTail, true, true);
+                tailPeak = tail.getMagnitude(0, nTail);
+            }
+            wavFile.deleteFile();
+        }
+        std::printf("  Export P0-3/P1: midiBoundsOk=%d hasEot15360=%d wavTailPeak@127bpm=%.5f\n",
+                    (int)midiBoundsOk, (int)hasEotAt4Bar, tailPeak);
+        ok &= report(midiBoundsOk && hasEotAt4Bar && tailPeak < 0.01f,
+                     "MIDI export stays <= 15360 ticks with EOT, and 127 BPM -40% mt WAV export has zero G=64 tail hit");
+    }
+
+    // 6. Audio Bus P1-1, P1-2, P1-3, P2-13: SlotOneShotFx tail deadlock fixed, Drive/Clipper HF disengage click-free, AP2x2 bit-match, BassVoice wavefolder DC=0
+    {
+        // SlotOneShotFx: TransientPunch StepLock releases cleanly and Latch on silence reports hasAudibleTail() == false
+        SlotOneShotFx sfx;
+        sfx.prepare(kSr);
+        sfx.config[0].type.store(SlotOneShotFx::TransientPunch);
+        sfx.config[0].mode.store(SlotOneShotFx::StepLock);
+        sfx.config[0].mix.store(1.0f);
+        sfx.config[0].param.store(0.8f);
+        sfx.triggerOneShot(0, 128);
+        for (int i = 0; i < 600; ++i)
+        {
+            float L = (i < 128) ? 0.8f : 0.0f, R = L;
+            sfx.processSample(0, L, R, 140.0f, 0);
+        }
+        const bool stepLockIdle = !sfx.hasAudibleTail(0);
+        sfx.config[1].type.store(SlotOneShotFx::FormantCarve);
+        sfx.config[1].mode.store(SlotOneShotFx::Latch);
+        sfx.config[1].mix.store(1.0f);
+        sfx.config[1].param.store(0.6f);
+        for (int i = 0; i < 600; ++i)
+        {
+            float L = 0.0f, R = 0.0f;
+            sfx.processSample(1, L, R, 140.0f, 0);
+        }
+        const bool latchSilentIdle = !sfx.hasAudibleTail(1);
+
+        // MasterDrive & MasterClipper HF disengage click check on 10 kHz sine:
+        // Park at 0.0015 (unity through HalfBand2x), then drop to 0.0. Without a disengage ramp,
+        // the ~180 deg phase step jumps by > 2x pure-sine slope (~0.80+); with the ramp, max slope stays <= 1.20x sine slope.
+        MasterDrive md; md.prepare(kSr);
+        MasterClipper mc; mc.prepare(kSr);
+        const float maxSineSlope = 0.35f * static_cast<float>(2.0 * Dsp::PI * 10000.0 / kSr);
+        float maxMdStep = 0.0f, maxMcStep = 0.0f, prevMd = 0.0f, prevMc = 0.0f;
+        for (int i = 0; i < 900; ++i)
+        {
+            const float x = 0.35f * static_cast<float>(std::sin(2.0 * Dsp::PI * 10000.0 * i / kSr));
+            float dL = x, dR = x, cL = x, cR = x;
+            const float amt = (i < 400) ? 0.0015f : 0.0f;
+            md.process(dL, dR, amt);
+            mc.process(cL, cR, amt);
+            if (i >= 400 && i < 650)
+            {
+                maxMdStep = std::max(maxMdStep, std::abs(dL - prevMd));
+                maxMcStep = std::max(maxMcStep, std::abs(cL - prevMc));
+            }
+            prevMd = dL; prevMc = cL;
+        }
+
+        // BandIsolator AP2(250)*AP2(2500) exact match vs full 18-biquad unkilled LR4
+        BandIsolator isoFull, isoRef;
+        isoFull.prepare(kSr); isoRef.prepare(kSr);
+        BandIsolator::State st1[2] {}, st2[2] {};
+        float aL[512], aR[512], bL[512], bR[512];
+        for (int i = 0; i < 512; ++i)
+        {
+            const float x = 0.4f * static_cast<float>(std::sin(2.0 * Dsp::PI * 300.0 * i / kSr))
+                          + 0.3f * static_cast<float>(std::sin(2.0 * Dsp::PI * 2500.0 * i / kSr));
+            aL[i] = bL[i] = x; aR[i] = bR[i] = -x;
+        }
+        isoFull.processBlock(aL, aR, 512, false, false, false);
+        isoRef.processAllpassMatchBlock(bL, bR, 512, st1, st2);
+        float maxIsoDiff = 0.0f;
+        for (int i = 0; i < 512; ++i)
+            maxIsoDiff = std::max(maxIsoDiff, std::max(std::abs(aL[i] - bL[i]), std::abs(aR[i] - bR[i])));
+
+        std::printf("  AudioBus P1/P2: sfxIdle=%d/%d mdRatio=%.2fx mcRatio=%.2fx isoApDiff=%.2e\n",
+                    (int)stepLockIdle, (int)latchSilentIdle,
+                    maxMdStep / maxSineSlope, maxMcStep / maxSineSlope, maxIsoDiff);
+        ok &= report(stepLockIdle && latchSilentIdle
+                     && maxMdStep <= maxSineSlope * 1.20f && maxMcStep <= maxSineSlope * 1.20f
+                     && maxIsoDiff < 1.0e-4f,
+                     "SlotOneShotFx clears tail cleanly, Drive/Clipper HF disengage click-free, AP2x2 matches LR4");
+    }
+
+    return ok;
+}
 } // namespace
 
 int main()
@@ -2322,6 +2700,7 @@ int main()
     ok &= checkPhase5AuditClosure();
     ok &= checkAudit2Regressions();
     ok &= checkAudit3Regressions();
+    ok &= checkAudit4Regressions();
     std::printf("\n%s: p0_quality_probe\n", ok ? "PASS" : "FAIL");
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

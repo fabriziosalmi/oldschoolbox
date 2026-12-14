@@ -12,11 +12,19 @@ class DragExportButton : public juce::TextButton
 public:
     std::function<juce::File()> onGenerateFile;
 
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        dragStarted = false;
+        didExternalDrag = false;
+        juce::TextButton::mouseDown(e);
+    }
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (!dragStarted && e.getDistanceFromDragStart() > 4 && onGenerateFile)
+        if (!dragStarted && e.mods.isLeftButtonDown() && !e.mods.isRightButtonDown()
+            && e.getDistanceFromDragStart() > 4 && onGenerateFile)
         {
             dragStarted = true;
+            didExternalDrag = true;
             const auto f = onGenerateFile();
             if (f.existsAsFile())
                 juce::DragAndDropContainer::performExternalDragDropOfFiles({ f.getFullPathName() }, false, this);
@@ -24,11 +32,19 @@ public:
     }
     void mouseUp(const juce::MouseEvent& e) override
     {
+        const bool suppressClick = didExternalDrag;
         dragStarted = false;
+        didExternalDrag = false;
+        if (suppressClick)
+        {
+            setState(juce::Button::buttonNormal);
+            return;
+        }
         juce::TextButton::mouseUp(e);
     }
 private:
     bool dragStarted = false;
+    bool didExternalDrag = false;
 };
 
 class OldSchoolBoxView : public juce::Component,

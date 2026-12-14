@@ -707,8 +707,20 @@ void ProHudOverlay::paintSamplerPro(juce::Graphics& g)
 
     const int selPadWave = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
     const auto& selPadRef = bus.pads[static_cast<size_t>(selPadWave)];
-    const float startNorm = selPadRef.sliceStart.load(std::memory_order_relaxed);
+    const float startNorm = std::clamp(selPadRef.sliceStart.load(std::memory_order_relaxed), 0.0f, 0.94f);
+    const float endNorm   = std::clamp(selPadRef.sliceEnd.load(std::memory_order_relaxed), startNorm + 0.04f, 1.0f);
     const float sx = x0 + startNorm * innerW;
+    const float exMark = x0 + endNorm * innerW;
+    if (startNorm > 0.005f)
+    {
+        g.setColour(SpaceColours::oledBg().withAlpha(0.50f));
+        g.fillRect(x0, wr.getY() + 6.0f, sx - x0, wr.getHeight() - 12.0f);
+    }
+    if (endNorm < 0.995f)
+    {
+        g.setColour(SpaceColours::oledBg().withAlpha(0.50f));
+        g.fillRect(exMark, wr.getY() + 6.0f, (x0 + innerW) - exMark, wr.getHeight() - 12.0f);
+    }
     g.setColour(SpaceColours::neonYellow);
     g.drawVerticalLine(static_cast<int>(sx), wr.getY() + 6.0f, wr.getBottom() - 6.0f);
     g.setFont(SpaceArt::monoFont(9.5f, true));
@@ -717,6 +729,15 @@ void ProHudOverlay::paintSamplerPro(juce::Graphics& g)
                flipStartLbl ? (static_cast<int>(sx) - 94) : (static_cast<int>(sx) + 4),
                chaosWaveRect.getY() + 6, 90, 16,
                flipStartLbl ? juce::Justification::centredRight : juce::Justification::centredLeft);
+
+    const auto endCol = SpaceColours::themed(SpaceColours::neonOrange);
+    g.setColour(endCol);
+    g.drawVerticalLine(static_cast<int>(exMark), wr.getY() + 6.0f, wr.getBottom() - 6.0f);
+    const bool flipEndLbl = (exMark + 76.0f > wr.getRight());
+    g.drawText("END " + juce::String(static_cast<int>(std::round(endNorm * 100.0f))) + "%",
+               flipEndLbl ? (static_cast<int>(exMark) - 76) : (static_cast<int>(exMark) + 4),
+               chaosWaveRect.getY() + 24, 72, 16,
+               flipEndLbl ? juce::Justification::centredRight : juce::Justification::centredLeft);
 
     const float padPh = selPadRef.playheadNorm.load(std::memory_order_relaxed);
     const float ph = (padPh >= 0.0f) ? padPh : bus.getPlayheadNorm();
@@ -729,7 +750,7 @@ void ProHudOverlay::paintSamplerPro(juce::Graphics& g)
 
     g.setFont(SpaceArt::silkFont(8.5f, true));
     g.setColour(SpaceColours::txtDim());
-    g.drawText("CLICK OR DRAG WAVEFORM TO SET START SLICE & AUDITION",
+    g.drawText("CLICK/DRAG: START  |  SHIFT+CLICK/DRAG: END  & AUDITION",
                chaosWaveRect.getX(), chaosWaveRect.getBottom() - 20, chaosWaveRect.getWidth() - 12, 16,
                juce::Justification::centredRight);
 
@@ -902,14 +923,23 @@ void ProHudOverlay::applyDragAt(const juce::MouseEvent& e, bool isDown)
     {
         const float x0 = static_cast<float>(chaosWaveRect.getX() + 8);
         const float innerW = std::max(1.0f, static_cast<float>(chaosWaveRect.getWidth() - 16));
-        const float norm = std::clamp((static_cast<float>(e.x) - x0) / innerW, 0.0f, 0.94f);
+        const float norm = std::clamp((static_cast<float>(e.x) - x0) / innerW, 0.0f, 1.0f);
         auto& bus = activeBus();
         const int selPad = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
         auto& pad = bus.pads[static_cast<size_t>(selPad)];
-        pad.sliceStart.store(norm, std::memory_order_release);
-        if (pad.sliceEnd.load(std::memory_order_relaxed) < norm + 0.05f)
-            pad.sliceEnd.store(std::min(1.0f, norm + 0.05f), std::memory_order_release);
-        bus.sliceStartNorm.store(norm, std::memory_order_relaxed);
+        if (e.mods.isShiftDown())
+        {
+            const float curStart = pad.sliceStart.load(std::memory_order_relaxed);
+            pad.sliceEnd.store(std::clamp(norm, curStart + 0.04f, 1.0f), std::memory_order_release);
+        }
+        else
+        {
+            const float clampedStart = std::min(norm, 0.94f);
+            pad.sliceStart.store(clampedStart, std::memory_order_release);
+            if (pad.sliceEnd.load(std::memory_order_relaxed) < clampedStart + 0.04f)
+                pad.sliceEnd.store(std::min(1.0f, clampedStart + 0.04f), std::memory_order_release);
+            bus.sliceStartNorm.store(clampedStart, std::memory_order_relaxed);
+        }
         if (isDown)
             bus.triggerPad(selPad);
         repaint();
@@ -1178,9 +1208,32 @@ void ProHudOverlay::mouseDoubleClick(const juce::MouseEvent& e)
 
 void ProHudOverlay::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    if (activeTab != Tab::Seq) return;
     const int delta = (wheel.deltaY > 0.0f) ? 1 : (wheel.deltaY < 0.0f ? -1 : 0);
     if (delta == 0) return;
+
+    if (activeTab == Tab::Sampler && chaosGateRect.contains(e.getPosition()))
+    {
+        auto& bus = activeBus();
+        const float padGap = 10.0f;
+        const float padW = (static_cast<float>(chaosGateRect.getWidth()) - padGap * 3.0f) / 4.0f;
+        const float ex = static_cast<float>(e.x);
+        for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+        {
+            const float px0 = static_cast<float>(chaosGateRect.getX()) + static_cast<float>(p) * (padW + padGap);
+            if (ex >= px0 && ex <= px0 + padW)
+            {
+                if (e.mods.isShiftDown())
+                    bus.adjustPadPitch(p, static_cast<float>(delta));
+                else
+                    bus.adjustPadGain(p, static_cast<float>(delta) * 0.05f);
+                repaint();
+                return;
+            }
+        }
+        return;
+    }
+
+    if (activeTab != Tab::Seq) return;
 
     if (lenBtn.getBounds().contains(e.getPosition()))
     {

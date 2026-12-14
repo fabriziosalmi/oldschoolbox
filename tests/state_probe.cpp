@@ -979,6 +979,9 @@ int main(int argc, char** argv)
             const auto stems10Dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
                                         .getChildFile("osb_stems10_probe");
             stems10Dir.deleteRecursively();
+            // Clear default solo[0] so all 10 stems (Ch 1-8 + Sampler A & B) are unsoloed & audible
+            for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+                pDst->sequencer.solo[static_cast<size_t>(ch)].store(false, std::memory_order_relaxed);
             const int nStems10 = LoopExporter::exportStems4Bars(
                 pDst->sequencer, pDst->apvts, 160.0f, 44100.0, stems10Dir,
                 &pDst->chaosBus, &pDst->chaosBusB, &pDst->beatLfo);
@@ -1063,6 +1066,7 @@ int main(int argc, char** argv)
                 {
                     auto pSmp = std::make_unique<OldSchoolBoxProcessor>();
                     pSmp->prepareToPlay(44100.0, 256);
+                    pSmp->sequencer.solo[0].store(false, std::memory_order_relaxed);
                     pSmp->internalPlay.store(false);
                     pSmp->apvts.getParameter(ParamId::CHAOS_ENABLE)->setValueNotifyingHost(0.0f);
                     pSmp->apvts.getParameter(ParamId::CHAOS_VOL)->setValueNotifyingHost(0.95f);

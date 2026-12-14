@@ -57,6 +57,24 @@ namespace FactoryPresets
         gain /= masterGain;
         if (gain <= 1.0001f) return;
 
+        // Route remaining positive trim through pre-limiter MASTER_LIM_TRIM (-6..+6 dB) instead of
+        // slamming all channel faders to 1.00 — keeps full upward mixing headroom on every strip
+        // and covers +4.7..+7.4 dB presets cleanly without saturating the +3.88 dB fader ceiling.
+        if (auto* limTrim = ranged(ParamId::MASTER_LIM_TRIM))
+        {
+            const float remDb = 20.0f * std::log10(gain);
+            const float curTrim = value(limTrim);
+            const float maxTrim = limTrim->getNormalisableRange().end;
+            const float newTrim = std::min(maxTrim, curTrim + remDb);
+            const float appliedDb = newTrim - curTrim;
+            if (appliedDb > 0.01f)
+            {
+                set(limTrim, newTrim);
+                gain /= std::pow(10.0f, appliedDb / 20.0f);
+                if (gain <= 1.0001f) return;
+            }
+        }
+
         std::array<juce::RangedAudioParameter*, Sequencer::NUM_CHANNELS + 2> levels {};
         for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
             levels[static_cast<size_t>(ch)] = ranged(ParamId::vol(ch));

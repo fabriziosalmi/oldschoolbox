@@ -261,12 +261,26 @@ public:
     {
         if (slot < 0 || slot >= NUM_SLOTS) return false;
         const auto& st = states[static_cast<size_t>(slot)];
+        const int t = st.activeType;
+        const bool tailBearing = (t == DubThrow || t == CombResonator || t == AcidChorus
+                                  || t == BeatRepeat || t == TapeStop);
         return st.oneShotRemSamples > 0
-            || st.wetEnv > 1.0e-5f
             || st.contentHold > 0
             || st.tailPeak > 1.0e-4f
-            || std::abs(st.dcOutL) > 5.0e-5f
-            || std::abs(st.dcOutR) > 5.0e-5f;
+            || st.swapFade < 0.999f
+            || (tailBearing && (std::abs(st.dcOutL) > 5.0e-5f || std::abs(st.dcOutR) > 5.0e-5f));
+    }
+
+    // Block-rate fast-skip check: avoids per-sample atomic loads when slot is completely off & idle
+    bool isSlotIdleOff(int slot) const noexcept
+    {
+        if (slot < 0 || slot >= NUM_SLOTS) return true;
+        const auto& cfg = config[static_cast<size_t>(slot)];
+        const auto& st  = states[static_cast<size_t>(slot)];
+        return cfg.type.load(std::memory_order_relaxed) == Off
+            && st.activeType == Off
+            && st.wetEnv <= 1.0e-5f
+            && !hasAudibleTail(slot);
     }
 
     // Process one stereo sample for slot 0..9 (100% RT-safe, zero allocations)
@@ -347,6 +361,7 @@ public:
         if (!wantActive && st.wetEnv <= 1.0e-5f && st.swapFade >= 0.999f
             && (t == Off || t == TransientPunch || t == FormantCarve || (t == AcidChorus && st.contentHold <= 0)))
         {
+            st.dcOutL = st.dcOutR = st.dcPrevL = st.dcPrevR = 0.0f;
             return;
         }
 

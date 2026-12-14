@@ -226,6 +226,25 @@ public:
                     fR = outGritR;
                 }
             }
+            else if (gritBypassMix > 0.0f)
+            {
+                float u0L = 0.0f, u1L = 0.0f, u0R = 0.0f, u1R = 0.0f;
+                gritUpL.upsample(fL, u0L, u1L);
+                gritUpR.upsample(fR, u0R, u1R);
+                const float outGritL = gritDnL.downsample(u0L, u1L);
+                const float outGritR = gritDnR.downsample(u0R, u1R);
+                gritBypassMix = std::max(0.0f, gritBypassMix - gritRampStep);
+                fL = fL + gritBypassMix * (outGritL - fL);
+                fR = fR + gritBypassMix * (outGritR - fR);
+                if (gritBypassMix <= 0.0f)
+                {
+                    gritUpL.reset(); gritUpR.reset();
+                    gritDnL.reset(); gritDnR.reset();
+                    gritU1L = gritU1R = 0.0;
+                    gritF1L = gritF1R = fastTanhIntegral(0.0);
+                    gritWasActive = false;
+                }
+            }
             else if (gritWasActive)
             {
                 gritUpL.reset(); gritUpR.reset();

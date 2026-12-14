@@ -422,12 +422,18 @@ struct Sequencer
     std::array<std::atomic<bool>, NUM_CHANNELS> solo      {};   // UI thread toggle
     std::array<std::atomic<bool>, NUM_CHANNELS> humanize  {};   // ±15% vel, ±10% prob fudge
 
-    bool isChannelAudible(int ch) const
+    bool anyChannelSolo() const noexcept
     {
-        // If any solo is active, only soloed channels are audible
-        bool anySolo = false;
         for (int i = 0; i < NUM_CHANNELS; ++i)
-            if (solo[chIndex(i)].load(std::memory_order_relaxed)) { anySolo = true; break; }
+            if (solo[chIndex(i)].load(std::memory_order_relaxed))
+                return true;
+        return false;
+    }
+
+    bool isChannelAudible(int ch, bool externalSolo = false) const
+    {
+        // Unified 10-channel solo: if any channel or sampler is soloed, only soloed unmuted strips are audible
+        const bool anySolo = externalSolo || anyChannelSolo();
         if (!validChannel(ch)) return false;
         if (anySolo) return solo[chIndex(ch)].load(std::memory_order_relaxed) && !mute[chIndex(ch)].load(std::memory_order_relaxed);
         return !mute[chIndex(ch)].load(std::memory_order_relaxed);

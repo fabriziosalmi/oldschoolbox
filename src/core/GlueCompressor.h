@@ -43,7 +43,8 @@ public:
     void setAmount(float a)
     {
         const float clamped = std::clamp(a, 0.0f, 1.0f);
-        if (std::abs(clamped - amount) <= 1.0e-5f)
+        const bool crossingBypass = (clamped < 0.001f) != (amount < 0.001f);
+        if (!crossingBypass && std::abs(clamped - amount) <= 5.0e-4f)
             return;
         amount = clamped;
         updateCoeffs();
@@ -102,7 +103,7 @@ public:
 
         lastReductionDb = reductionDb;
         const float netDb = makeupDb - reductionDb;
-        const float gain = (netDb == 0.0f) ? 1.0f : std::pow(10.0f, netDb / 20.0f);
+        const float gain = (std::abs(netDb) < 1.0e-5f) ? 1.0f : std::pow(10.0f, netDb * 0.05f);
         lastGain = gain;
 
         smMix += mixSmoothAlpha * (mix - smMix);

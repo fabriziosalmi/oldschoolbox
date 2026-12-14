@@ -1412,8 +1412,10 @@ void StepGrid::timerCallback()
         lastHudRepaintMs = hudMs;
         anyVisualActivity = true;
     }
-    if (chaosBusRef.isPlaying() || chaosBusBRef.isPlaying())
+    const bool anySmpPlaying = chaosBusRef.isPlayingUi() || chaosBusBRef.isPlayingUi();
+    if (anySmpPlaying || lastAnySamplerPlaying)
         anyVisualActivity = true;
+    lastAnySamplerPlaying = anySmpPlaying;
 
     if (anyVisualActivity)
         repaint();
@@ -2959,7 +2961,7 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
     g.drawHorizontalLine(static_cast<int>(waveR.getCentreY()), waveR.getX() + 2.0f, waveR.getRight() - 2.0f);
 
     const int selPad = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
-    const bool anyPadLit = bus.anyPadPlaying();
+    const bool anyPadLit = bus.anyPadPlayingUi();
 
     constexpr int NP = ChaosSampleBus::PREVIEW_POINTS;
     const float midY = waveR.getCentreY();
@@ -2975,16 +2977,38 @@ void StepGrid::paintChaosScreen(juce::Graphics& g, juce::Rectangle<float> oled)
         g.fillRoundedRectangle(bx, midY - bh * 0.5f, std::max(1.8f, barStep - 1.0f), bh, 1.0f);
     }
 
-    // START marker + playhead on compact waveform
+    // START + END slice markers + shaded trim bounds + playhead on compact waveform
     {
-        const float slNorm = bus.pads[static_cast<size_t>(selPad)].sliceStart.load(std::memory_order_relaxed);
-        const float slX = waveR.getX() + 5.0f + slNorm * (waveR.getWidth() - 10.0f);
+        const float slStart = std::clamp(bus.pads[static_cast<size_t>(selPad)].sliceStart.load(std::memory_order_relaxed), 0.0f, 0.94f);
+        const float slEnd   = std::clamp(bus.pads[static_cast<size_t>(selPad)].sliceEnd.load(std::memory_order_relaxed), slStart + 0.04f, 1.0f);
+        const float innerX  = waveR.getX() + 5.0f;
+        const float innerW  = waveR.getWidth() - 10.0f;
+        const float slX     = innerX + slStart * innerW;
+        const float enX     = innerX + slEnd * innerW;
+        if (slStart > 0.005f)
+        {
+            g.setColour(SpaceColours::oledBg().withAlpha(0.55f));
+            g.fillRect(innerX, waveR.getY() + 2.0f, slX - innerX, waveR.getHeight() - 4.0f);
+        }
+        if (slEnd < 0.995f)
+        {
+            g.setColour(SpaceColours::oledBg().withAlpha(0.55f));
+            g.fillRect(enX, waveR.getY() + 2.0f, (innerX + innerW) - enX, waveR.getHeight() - 4.0f);
+        }
         g.setColour(cyanCol.withAlpha(0.88f));
         g.drawVerticalLine(static_cast<int>(slX), waveR.getY() + 2.0f, waveR.getBottom() - 2.0f);
         g.fillRoundedRectangle(slX, waveR.getY() + 2.0f, 15.0f, 8.0f, 1.5f);
         g.setFont(SpaceArt::monoFont(6.0f, true));
         g.setColour(SpaceColours::oledBg());
         g.drawText("ST", static_cast<int>(slX), static_cast<int>(waveR.getY() + 2), 15, 8, juce::Justification::centred);
+
+        const auto endCol = SpaceColours::themed(SpaceColours::neonOrange);
+        g.setColour(endCol.withAlpha(0.90f));
+        g.drawVerticalLine(static_cast<int>(enX), waveR.getY() + 2.0f, waveR.getBottom() - 2.0f);
+        const float enTagX = std::max(innerX, enX - 15.0f);
+        g.fillRoundedRectangle(enTagX, waveR.getBottom() - 10.0f, 15.0f, 8.0f, 1.5f);
+        g.setColour(SpaceColours::oledBg());
+        g.drawText("EN", static_cast<int>(enTagX), static_cast<int>(waveR.getBottom() - 10), 15, 8, juce::Justification::centred);
     }
     const float padPh = bus.pads[static_cast<size_t>(selPad)].playheadNorm.load(std::memory_order_relaxed);
     const float ph = (padPh >= 0.0f) ? padPh : bus.getPlayheadNorm();
@@ -3735,8 +3759,11 @@ void StepGrid::mouseDown(const juce::MouseEvent& e)
             }
             else
             {
-                pad.sliceStart.store(std::min(normX, 0.94f), std::memory_order_release);
-                bus.sliceStartNorm.store(std::min(normX, 0.94f), std::memory_order_relaxed);
+                const float newStart = std::min(normX, 0.94f);
+                pad.sliceStart.store(newStart, std::memory_order_release);
+                if (pad.sliceEnd.load(std::memory_order_relaxed) < newStart + 0.04f)
+                    pad.sliceEnd.store(std::min(1.0f, newStart + 0.04f), std::memory_order_release);
+                bus.sliceStartNorm.store(newStart, std::memory_order_relaxed);
             }
             bus.triggerPad(selPad);
             repaint();

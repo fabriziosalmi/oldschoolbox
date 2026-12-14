@@ -252,6 +252,7 @@ private:
     juce::Component::SafePointer<juce::CallOutBox> activeCallOut;
     bool occludedByOverlay = false;
     bool lastTimerPlaying = false;
+    bool lastAnySamplerPlaying = false;
     double lastHudRepaintMs = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StepGrid)

@@ -220,6 +220,18 @@ public:
             setEnabled(c, slot, ((mask >> c) & 1u) != 0);
     }
 
+    // Block-rate fast-skip check: avoids per-sample atomic loads when both inserts are off and idle
+    bool isChannelIdleOff(int ch) const noexcept
+    {
+        if (ch < 0 || ch >= NUM_CHANNELS) return true;
+        const size_t ci = static_cast<size_t>(ch);
+        const auto& st = chState[ci];
+        return !fx1On[ci].load(std::memory_order_relaxed)
+            && !fx2On[ci].load(std::memory_order_relaxed)
+            && st.env1 <= 0.0f && st.env2 <= 0.0f
+            && !hasAudibleTail(ch);
+    }
+
     // Audio thread: advance FX1/FX2 toggle ramps while voice & tail are idle so switching
     // an insert ON/OFF during silence settles cleanly before the next transient attack.
     void advanceRampsWhenIdle(int ch, int numSamples) noexcept

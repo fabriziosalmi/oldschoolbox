@@ -144,7 +144,7 @@ struct SidechainDucker
             if (curve == 1)
                 env = relPeak * (1.0f - relPhase);
             else if (curve == 2)
-                env = relPeak * 0.5f * (1.0f + std::cos(3.14159265f * relPhase));
+                env = relPeak * 0.5f * (1.0f + fastSin(Dsp::HALF_PI_F - Dsp::PI_F * relPhase));
             else
                 env = relPeak * (1.0f - relPhase * relPhase); // convex late-snap pumping
             if (relPhase >= 1.0f || env < 1.0e-4f)
@@ -227,6 +227,28 @@ private:
     std::array<std::atomic<int>,  2>             uiBassNotes {};   // init in constructor
     std::array<float, OsbBus::COUNT>             channelVelocity {};
 
+    // Cached APVTS atomic pointers (eliminates string-hash lookups on audio thread)
+    struct CachedParams
+    {
+        std::atomic<float>* tight = nullptr;
+        std::atomic<float>* kickTune = nullptr, *kickDecay = nullptr, *kickPunch = nullptr, *kickPitchEnv = nullptr;
+        std::atomic<float>* kickDrive = nullptr, *kickSub = nullptr, *kickRumble = nullptr;
+        std::atomic<float>* snareTune = nullptr, *snareDecay = nullptr, *snareSnap = nullptr, *snareNoise = nullptr;
+        std::atomic<float>* hatsDecay = nullptr, *hatsTone = nullptr, *hatsBody = nullptr;
+        std::atomic<float>* tomTune = nullptr, *tomDecay = nullptr, *tomPitchEnv = nullptr, *tomAttack = nullptr;
+        std::atomic<float>* perc1Tune = nullptr, *perc1Decay = nullptr, *perc1Detune = nullptr, *perc1Drive = nullptr;
+        std::atomic<float>* perc2Tune = nullptr, *perc2Decay = nullptr, *perc2Noise = nullptr, *perc2Pitch = nullptr;
+        std::atomic<float>* bass1Cutoff = nullptr, *bass1Reso = nullptr, *bass1EnvMod = nullptr, *bass1Decay = nullptr, *bass1Accent = nullptr;
+        std::atomic<float>* bass2Cutoff = nullptr, *bass2Reso = nullptr, *bass2EnvMod = nullptr, *bass2Decay = nullptr, *bass2Accent = nullptr;
+        std::atomic<float>* scGhost = nullptr, *scBass1 = nullptr, *scBass2 = nullptr, *scRelease = nullptr;
+        std::atomic<float>* scHold = nullptr, *scCurve = nullptr, *scSync = nullptr;
+        std::atomic<float>* scFxDepth = nullptr, *scSamplerDepth = nullptr, *scTomDepth = nullptr;
+        std::atomic<float>* scBass1LowBand = nullptr, *scBass2LowBand = nullptr, *scShelfHz = nullptr;
+        juce::RangedAudioParameter* modParam[8][2] {};
+    } pCache;
+
+    static float loadRaw(const std::atomic<float>* p) noexcept { return p ? p->load(std::memory_order_relaxed) : 0.0f; }
+    float moddedCached(int ch, int targetSlot, const std::atomic<float>* rawPtr) const;
     float raw(const char* id) const;
     float modded(int ch, int targetSlot, const char* id) const;
     static bool validBus(int ch) { return ch >= 0 && ch < OsbBus::COUNT; }

@@ -215,8 +215,9 @@ public:
         const float knockAmt = (0.08f + params.punch * 0.16f + params.pitchEnv * 0.06f) * (1.0f - params.sub * 0.18f);
         const float knockSample = fastSinD(knockPhase) * knockEnv * knockAmt;
 
-        // Smooth C1 engage blend over drive in [0, 0.02] prevents the +2.5 dB step jump at drive = 0.001
-        const float driveBlend = std::clamp(drv / 0.02f, 0.0f, 1.0f);
+        // Smooth C1 engage blend over drive in [0, 0.12] prevents the +4.3 dB mid cliff over 0.00 -> 0.02
+        // while keeping all 12 factory presets (lowest KICK_DRIVE = 0.15) 100% bit-identical.
+        const float driveBlend = std::clamp(drv / 0.12f, 0.0f, 1.0f);
 
         auto evalBody = [&](double ph) -> float
         {

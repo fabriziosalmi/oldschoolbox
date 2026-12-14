@@ -165,19 +165,12 @@ public:
         // pull back the metallic ring so they read as lighter taps).
         metallic *= params.body * ringState * (0.70f + 0.30f * vel);
 
-        // Band-passed noise (HP@6kHz + voiced LP@16kHz <=48kHz / 18.5kHz Butterworth >48.5kHz)
+        // Band-passed noise (HP@6kHz + voiced LP@16kHz <=48kHz; >48.5kHz ultrasonic LP runs on combined mix below)
         float raw = noiseGen.tick();
         noiseHpState += noiseHpAlpha * (raw - noiseHpState);
         float hp = (raw - noiseHpState) * noiseHpGain;
         float lpOut = hp;
-        if (useUltraLp)
-        {
-            const float y = uB0 * hp + uZ1;
-            uZ1 = uB1 * hp - uA1 * y + uZ2;
-            uZ2 = uB2 * hp - uA2 * y;
-            lpOut = y;
-        }
-        else
+        if (!useUltraLp)
         {
             noiseLpState += noiseLpAlpha * (hp - noiseLpState);
             lpOut = noiseLpState;
@@ -193,6 +186,15 @@ public:
             cachedDynHpGain  = dynV.gain;
         }
         float mix = metallic + n;
+        // Ultrasonic 18.5 kHz 2-pole Butterworth LP (>48.5 kHz) guards BOTH metallic (6-osc + XOR ring)
+        // and noise so 88.2/96/192 kHz matches 44.1/48 kHz HF bandwidth and fastTanh/TruePeak drive.
+        if (useUltraLp)
+        {
+            const float y = uB0 * mix + uZ1;
+            uZ1 = uB1 * mix - uA1 * y + uZ2;
+            uZ2 = uB2 * mix - uA2 * y;
+            mix = y;
+        }
         hpState += cachedDynHpAlpha * (mix - hpState);
         float hp1 = (mix - hpState) * cachedDynHpGain;
         hpState2 += hpAlpha * (hp1 - hpState2);

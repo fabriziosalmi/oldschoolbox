@@ -19,7 +19,8 @@ struct MidiRouter
                         Sequencer* seq = nullptr, std::atomic<bool>* internalPlay = nullptr,
                         Scenes::Snapshot* preFillSnapshot = nullptr,
                         juce::SpinLock* sceneLock = nullptr,
-                        std::array<int, 2>* heldBassNotes = nullptr)
+                        std::array<int, 2>* heldBassNotes = nullptr,
+                        std::array<int, 2>* prevHeldBassNotes = nullptr)
     {
         const int maxOffset = std::max(0, numSamples - 1);
         for (const auto meta : midi)
@@ -144,6 +145,23 @@ struct MidiRouter
                 continue;
             }
 
+            // Handle MIDI Channel Mode Messages: CC 120 (All Sound Off) / CC 123 (All Notes Off)
+            if (msg.isAllNotesOff() || msg.isAllSoundOff())
+            {
+                auto releaseBass = [&](int bi) {
+                    if (heldBassNotes != nullptr) (*heldBassNotes)[static_cast<size_t>(bi)] = -1;
+                    if (prevHeldBassNotes != nullptr) (*prevHeldBassNotes)[static_cast<size_t>(bi)] = -1;
+                    if (outQueue != nullptr)
+                        outQueue->push({ pos, OsbBus::BASS1 + bi, TransportSync::ScheduledEvent::Type::BassNoteOff, 0.0f, 0, false, false });
+                    else
+                        voices.noteOffBass(bi);
+                };
+                if (ch == MidiMap::BASS1_CH)      releaseBass(0);
+                else if (ch == MidiMap::BASS2_CH) releaseBass(1);
+                else                              { releaseBass(0); releaseBass(1); }
+                continue;
+            }
+
             if (msg.isNoteOn(false))
             {
                 const int   note = msg.getNoteNumber();
@@ -176,7 +194,12 @@ struct MidiRouter
                 {
                     const int bi = (ch == MidiMap::BASS1_CH) ? 0 : 1;
                     if (heldBassNotes != nullptr)
+                    {
+                        const int curHeld = (*heldBassNotes)[static_cast<size_t>(bi)];
+                        if (prevHeldBassNotes != nullptr && curHeld >= 0 && curHeld != note)
+                            (*prevHeldBassNotes)[static_cast<size_t>(bi)] = curHeld;
                         (*heldBassNotes)[static_cast<size_t>(bi)] = note;
+                    }
                     if (outQueue != nullptr)
                         outQueue->push({ pos, OsbBus::BASS1 + bi, TransportSync::ScheduledEvent::Type::MidiBassNoteOn, vel, note, false, false });
                     else
@@ -190,12 +213,27 @@ struct MidiRouter
                 {
                     const int bi = (ch == MidiMap::BASS1_CH) ? 0 : 1;
                     const int note = msg.getNoteNumber();
-                    // Legato safety: ignore stale note-off from an earlier note when a newer note is held
+                    // Legato 2-key release stack: releasing newer note glides back to still-held older note
                     if (heldBassNotes != nullptr)
                     {
                         const int curHeld = (*heldBassNotes)[static_cast<size_t>(bi)];
                         if (curHeld >= 0 && curHeld != note)
+                        {
+                            if (prevHeldBassNotes != nullptr && (*prevHeldBassNotes)[static_cast<size_t>(bi)] == note)
+                                (*prevHeldBassNotes)[static_cast<size_t>(bi)] = -1;
                             continue;
+                        }
+                        if (prevHeldBassNotes != nullptr && (*prevHeldBassNotes)[static_cast<size_t>(bi)] >= 0)
+                        {
+                            const int prevNote = (*prevHeldBassNotes)[static_cast<size_t>(bi)];
+                            (*prevHeldBassNotes)[static_cast<size_t>(bi)] = -1;
+                            (*heldBassNotes)[static_cast<size_t>(bi)] = prevNote;
+                            if (outQueue != nullptr)
+                                outQueue->push({ pos, OsbBus::BASS1 + bi, TransportSync::ScheduledEvent::Type::MidiBassNoteOn, 0.8f, prevNote, false, false });
+                            else
+                                voices.triggerBass(bi, prevNote, 0.8f);
+                            continue;
+                        }
                         (*heldBassNotes)[static_cast<size_t>(bi)] = -1;
                     }
                     if (outQueue != nullptr)
