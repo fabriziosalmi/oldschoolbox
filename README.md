@@ -1,12 +1,12 @@
 # OldSchoolBox MKII
 
 A 16-channel procedural Acid / Free Tekno groovebox (8 synthesized synth/drum channels + dual 4-pad sequenced Sampler A & B decks), built with JUCE 8 as a **cross-platform VST3 / AU plugin and Standalone app (macOS Universal, Windows x64 & ARM64, Linux x86_64 & arm64)**.
-All 8 synth and drum voices (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, `PERC 2`, `BASS`, `ACID`) are synthesized from scratch with 8x2 per-channel header Insert FX, paired with a dual 4x16 pad-sequenced Chaos Sample Bus, SpiralFx dub unit, Chaosillator X-Y pad, 12 Factory Presets led by 7 Free Tekno / Teknival kits, 18 hardware skins + custom `.osbtheme` JSON themes, 3 independent knob styles, 5 Visual FX modes (OFF by default with photosensitivity confirmation), and 10 hardware MIDI controller CC presets.
+All 8 synth and drum voices (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, `PERC 2`, `BASS`, `ACID`) are synthesized from scratch with 8x2 per-channel Insert FX (pre-fader mono saturation/HPF + post-fader stereo time FX) and 10-channel assignable / one-shot FX (`1S`), paired with a dual 4x16 pad-sequenced Chaos Sample Bus (Clean/Duck/Choke/Trim/Antialias), SpiralFx dub unit, DAW-automatable Chaosillator X-Y pad, shaped Sidechain Pro engine, 2x ADAA pre-limiter clipper + true-peak limiter, 12 Factory Presets led by 7 Free Tekno / Teknival kits, 18 hardware skins + custom `.osbtheme` JSON themes, 3 independent knob styles, 5 Visual FX modes (OFF by default with photosensitivity confirmation), and 11 hardware MIDI controller CC presets.
 
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Format](https://img.shields.io/badge/format-VST3%20%7C%20AU%20%7C%20Standalone-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Version](https://img.shields.io/badge/version-0.9.7--MKII-orange)
+![Version](https://img.shields.io/badge/version-0.9.8--MKII-orange)
 
 ![OldSchoolBox MKII](screenshot.png)
 
@@ -16,28 +16,31 @@ All 8 synth and drum voices (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, `PERC 2`,
 
 ## Architecture
 
-OldSchoolBox supports **multi-output routing**: 1 stereo Main bus plus 8 optional per-voice stereo aux buses (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, `PERC 2`, `BASS`, `ACID`) for individual mixing in your DAW, alongside a free-running internal clock (`PLAY`) for Standalone or stopped-DAW jamming.
+OldSchoolBox supports **multi-output routing**: 1 stereo Main bus plus 10 optional latency-aligned stereo aux buses (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, `PERC 2`, `BASS`, `ACID`, `SAMPLER A`, `SAMPLER B`) for individual mixing in your DAW, alongside a free-running internal clock (`PLAY`) for Standalone or stopped-DAW jamming.
 
-The audio engine processes in fixed chunks (max 2048 samples) with per-sample parameter smoothing (~10 ms) and zero heap allocations in `processBlock`.
+The audio engine processes in fixed chunks (max 2048 samples) with 1-sample-accurate sub-block splitting, per-sample parameter smoothing (~10 ms), 120 automatable APVTS parameters, and zero heap allocations in `processBlock`.
 
 Signal chain:
 
 ```
 8x Voice DSP (KICK, SNARE, HATS, TOM, PERC 1, PERC 2, BASS 303, ACID 303)
-  --> 8x2 Per-Channel Header Insert FX (RT-safe, 5 ms anti-click, natural delay/reverb tails)
-  --> Equal-power pan + Mono crossover (< 300 Hz / 150 Hz in TIGHT mode)
-  --> Per-voice aux stereo buses (1..8) + Sum to Main stereo bus
-  --> Master Drive ("Mackie 1202 Redline" 1st-order ADAA ln(cosh(x)) saturation)
-  --> Dual 4x16 Pad-Sequenced Sampler A & B (8 procedural Tekno DNA banks + custom WAV/AIFF, kick-ducked)
-  --> SpiralFx (4-pt Hermite Jet Flanger + 3/16 gated dub delay + fastTanh drive from Perc1/Perc2/Samplers)
+  --> Pre-Fader Mono Insert FX (KICK Over-Clip/HPF180, SNARE Crunch, TOM Tape, BASS/ACID RAT/HPF135)
+  --> Smoothed VOL + Equal-power PAN + Mono crossover (< 300 Hz / 150 Hz in TIGHT mode)
+  --> Post-Fader Stereo Insert FX (SNARE Room, HATS Pan/Phaser, TOM/PERC Delays & Flangers)
+  --> 10-Channel Assignable / One-Shot Per-Slot FX (Step-Lock / Momentary / Latch, 8 algorithms)
+  --> Latency-aligned Aux stereo buses (1..10, including Sampler A/B) + Sum to Main stereo bus
+  --> Dual 4x16 Pad-Sequenced Sampler A & B (8 Tekno DNA banks + 13-tap sinc antialias WAV/AIFF, Clean/Duck/Choke/Trim)
+  --> Master Drive ("Mackie 1202 Redline" 2x OS ADAA, switchable PRE-FX or POST-FX)
+  --> SpiralFx (4-pt Hermite Jet Flanger + 3/16 gated dub delay + 2x ADAA drive from Perc1/Perc2/Samplers)
   --> Master Delay (4-pt Hermite stereo, BPM-synced or free, wet HPF @ 300 Hz, kick-ducked, DUB THROW)
-  --> Master Reverb (Dattorro 1997 modulated figure-8 plate tank, 160 Hz input HPF, 250 Hz wet HPF, kick-ducked)
-  --> Master Glue Compressor (90 Hz SC HPF, RMS+Peak)
-  --> M/S Mono-Maker (LR4 Side HPF @ 120 Hz) + TIGHT 40 Hz low-cut
-  --> Chaosillator X-Y Pad (dual parallel LP+HP SVF, 4-pt Hermite Dub, continuous Crush, 2x OS Gate)
-  --> 3-Band LR4 DJ Isolator (LOW/MID/HIGH) + Bipolar WASH (LP/HP) + Momentary KILL SUB (24 dB/oct HPF @ 120 Hz)
-  --> C1 Soft-Knee Dual-Release True-Peak Limiter (4x FIR true-peak detector, -0.3 dBTP ceiling)
-  --> Output Analyzer (peak/RMS meter, EBU short-term LUFS, true peak, PSR, GR meter, CRT scope, 8-band spectrum)
+  --> Master Reverb (parallel send Dattorro 1997 plate tank, 18 ms pre-delay, 160 Hz input HPF, 250 Hz wet HPF, kick-ducked)
+  --> Master Glue Compressor (70 Hz 2-pole SC HPF, RMS+Peak, NY parallel mix)
+  --> Phase-Coherent M/S Mono-Maker (LR4 Side HPF + AP2 Mid @ 120 Hz) + TIGHT 40 Hz low-cut
+  --> Chaosillator X-Y Pad (DAW-automatable, split SMPL A/B targets, 2x OS Gate, 5 ms mode/target fades)
+  --> Zero-Notch 3-Band LR4 DJ Isolator (LOW/MID/HIGH) + Bipolar WASH (LP/HP) + Momentary KILL SUB (LR4 @ 120 Hz)
+  --> Master FX A/B Bypass + Master VOL + 2x OS ADAA Pre-Limiter Clipper (`CLP`)
+  --> C1 Soft-Knee Dual-Release True-Peak Limiter (latency-preserving bypass, -3.0..-0.3 dBTP ceiling, -6..+6 dB trim)
+  --> Post-Limiter Mono Check + -18 dB Monitor Dim + Output Analyzer (log dB meter, Limiter GR, LUFS-S/M/I, dBTP, PSR, <120 Hz phase, kick-synced 32 ms scope)
 ```
 
 Mute/Solo logic is evaluated per voice before rendering.
@@ -50,12 +53,12 @@ Muted or non-soloed channels still tick their sidechain envelopes to avoid state
 ### Sound System DSP, 8x2 Channel Insert FX & Dual 4x16 Sampler A/B
 - **303 Diode Ladder (18 dB/oct, 4x Oversampled)**: ZDF diode ladder with 96-tap FIR decimator, 4x OS Devil Fish Filter-FM, asymmetric square shaper, sub-bass resonance compensation, phase-reset on non-slid attacks, sample-rate-invariant 18 Hz DC blocker, and `BASS` (sub/offbeat) vs `ACID` (2-pole 135 Hz HPF screaming 303).
 - **Calibrated Analog Drum Voices**: polyphase half-band 2x oversampling on `KICK`, `SNARE`, `HATS`, `TOM`, and `PERC 2`; 808 XOR metallic shimmer on `HATS`; 3rd modal partial on `SNARE`; `1.58x` modal partial on `TOM`; `1.482x` 808 cowbell pair on `PERC 2`; live per-buffer `KICK` parameter refresh (`DRIVE`, `SUB`, `RUMBLE`).
-- **8x2 Per-Channel Header Insert FX**: two icon-only toggle buttons before `LFO` on every channel strip (`KICK`: Over-Clip / 180 Hz Build-Up HPF; `SNARE`: Dub Room / SP-1200 Crunch; `HATS`: Beat Auto-Pan / Metallic Phaser; `TOM`: 3/16 Dub Delay / Tape Drive; `PERC 1` & `PERC 2`: Jet Flanger / 2/3-Beat Dub Delay; `BASS` & `ACID`: RAT Acid Overdrive / 135 Hz Bass HPF), all RT-safe with 5 ms anti-click and natural tail decay.
-- **Dual 4x16 Pad-Sequenced Sampler A & B (`SAMPLER A` / `SAMPLER B`)**: two independent 4-pad decks (`P1..P4`) in `SMPL` with swipe-to-paint 16-step sequencer lanes synced to the master clock, compact 48 px waveform, right-click pad menu, 4-pt Hermite interpolation with 1.5 ms click-free attack/loop fade-in, active per-pad stereo pan, continuous Akai S950 `GRIT`, and live `STUT`, `GATE`, and `PTCH` controls active whether `AUTO` is on or off.
-- **Master Sound System Chain**: 1st-order ADAA `ln(cosh(x))` Mackie 1202 Drive, Jon Dattorro (1997) modulated figure-8 Plate Reverb, 4-pt Hermite Master Delay & SpiralFx, LR4 M/S Mono-Maker (`MONO <120`), Bipolar DJ Isolator (`WASH`), Momentary `KILL SUB`, and C1 soft-knee dual-release `-0.3 dBTP` True-Peak Limiter.
+- **8x2 Per-Channel Insert FX + 10-Channel Assignable One-Shot FX (`1S`)**: pre-fader mono saturation/HPF inserts (`KICK` Over-Clip / HPF 180, `SNARE` Crunch, `TOM` Tape, `BASS`/`ACID` RAT / HPF 135) plus post-fader stereo time FX (`SNARE` Room, `HATS` Pan/Phaser, `TOM`/`PERC` Delays & Flangers), joined by 10 assignable/one-shot FX slots (`BeatRepeat`, `TapeStop`, `DubThrow`, `TransientPunch`, `CombResonator`, `AcidChorus`, `FormantCarve`) with 64-step Step-Lock, Momentary, and Latch modes.
+- **Dual 4x16 Pad-Sequenced Sampler A & B (`SAMPLER A` / `SAMPLER B`)**: two independent 4-pad decks (`P1..P4`) in `SMPL` and `PRO HUD` with swipe-to-paint 16-step sequencer lanes, `CLN` full-range bypass, `DCK` kick ducking, `STP` panic stop, `M`/`S` deck controls, Choke Groups (`OFF`/`A`/`B`), End Trim, 13-tap Blackman-sinc pitch-up antialiasing, `Clear Custom WAV`, Aux Buses 9 and 10, and full Scene `A..D` capture/recall.
+- **Master Sound System & Sidechain Pro Chain**: 2x OS ADAA Mackie 1202 Drive (`PRE`/`PST` FX), parallel Dattorro Plate Reverb with 18 ms pre-delay, 4-pt Hermite Master Delay & SpiralFx, Glue Compressor with 70 Hz 2-pole SC HPF and `NY` parallel mix, Sidechain Pro engine (`SC`: 0.3 ms attack, Hold, 4 curves, BPM Sync, Ghost Kick, configurable low-band shelf, FX/Sampler/Tom depth), phase-coherent LR4+AP2 `MONO <120`, zero-notch 3-band DJ Isolator + `WASH` + `KILL SUB`, 2x ADAA pre-limiter clipper (`CLP`), latency-preserving `LIM` bypass with adjustable Ceiling & Input Trim, `BYP | LIM | MONO | DIM | PNC` header controls, and log dB / Limiter GR / `LUFS-S/M/I/dBTP` metering.
 
 ### DJ, MIDI & Live Performance Controls
-- **10 Built-In Hardware MIDI Controller CC Presets**: open the Settings Gear (`[⚙]`) in the top bar for 1-click controller mappings (`Standard / Generic 16-Knob`, `Novation LaunchControl XL`, `Akai MidiMix`, `Live 303 + Master`, `Korg nanoKONTROL2`, `Akai APC40 MKII`, `Behringer BCR2000`, `Allen & Heath Xone:K2`, `Arturia BeatStep`, `Faderfox EC4 / PC12`). Mappings persist in DAW state and update at 60 Hz even with the plugin window closed. See [`daw-templates/`](daw-templates/README.md) for Ableton Live (`UserConfiguration.txt`) and generic DAW CC maps.
+- **11 Built-In Hardware MIDI Controller CC Presets**: open the Settings Gear (`[⚙]`) in the top bar for 1-click controller mappings (`Standard / Generic 16-Knob`, `Novation LaunchControl XL`, `Akai MidiMix`, `Live 303 + Master`, `Korg nanoKONTROL2`, `Akai APC40 MKII`, `Behringer BCR2000`, `Allen & Heath Xone:K2`, `Arturia BeatStep`, `Faderfox EC4 / PC12`, `MidiCam DJ`). Mappings persist in DAW state and update at 60 Hz even with the plugin window closed. Right-click any knob or vertical volume fader for 1-click MIDI Learn. See [`daw-templates/`](daw-templates/README.md) for Ableton Live (`UserConfiguration.txt`) and generic DAW CC maps.
 - **MIDI Channel 16 Performance Control**: Notes `36..43` toggle Mute (ch `1..8`), `44..51` toggle Solo (ch `1..8`), `52..55` queue Scene `A..D`, `56` toggles Fill, `57` toggles Play/Stop.
 - **12 Factory Presets & User Presets (`.osb`)**: open **`PRESET`** in the top bar for 7 Free Tekno / Teknival presets (`SP23 Tribe 170`, `Mental Tekno 175`, `Acidcore 180`, `Hardtek 185`, `Tribecore 190`, `Jungletek / Raggatek`, `Teknival Dub Wall`) plus 5 classic electronic presets (`Detroit Techno`, `Acid House`, `UK Garage`, `Industrial`, `Minimal`), and save/load full `.osb` snapshots.
 - **Unified Export (`EXPORT>`)**: left-drag `EXPORT>` directly into Ableton, FL Studio, or Bitwig for a seamless 4-bar 24-bit WAV loop, or click `EXPORT>` for WAV Loop, multi-channel Drums + 303 Acid MIDI clip, or all individual 24-bit stereo bus stems.
@@ -231,15 +234,16 @@ Maximum delay buffer: 2 seconds at any sample rate.
 
 ### Reverb (PlateReverb)
 
-Jon Dattorro (1997) modulated figure-8 plate tank with 160 Hz input HPF, 250 Hz wet HPF, kick ducking, and sample-rate-invariant delay lines. `SIZE` maps to tank decay; `VERB` is the wet send into the master bus.
+Jon Dattorro (1997) modulated figure-8 plate tank with 18 ms pre-delay, 160 Hz input HPF, 250 Hz wet HPF, 4-point Hermite tank modulation, kick ducking, and sample-rate-invariant delay lines. Runs as a parallel send so dry transients stay untouched. `SIZE` maps to tank decay; `VERB` is the wet send into the master bus.
 
 ### Compressor (GlueCompressor)
 
-Stereo bus glue compressor with 90 Hz sidechain HPF, RMS+Peak detection, attack from 10 to 4 ms and release from 180 to 120 ms as `COMP` rises. A single `COMP` knob maps to threshold, ratio, and auto makeup gain. Stereo-linked detection keeps the image stable under heavy compression.
+Stereo bus glue compressor with 70 Hz 2-pole sidechain HPF, RMS+Peak detection, attack from 10 to 4 ms and release from 180 to 120 ms as `COMP` rises, and `NY` parallel dry/wet mix. A single `COMP` knob maps to threshold, ratio, and auto makeup gain. Stereo-linked detection keeps the image stable under heavy compression.
 
-### Limiter
+### Pre-Limiter Clipper & True-Peak Limiter
 
-Lookahead true-peak soft limiter (`MasterLimiter`): 1.5 ms lookahead, a 4x oversampled true-peak detector (ITU-R BS.1770 Annex 2 method: polyphase windowed-sinc FIR, 64 taps per phase, with parabolic refinement of each local maximum), C1-continuous 3 dB quadratic soft-knee, dual-stage release (35 ms / 140 ms), and `-0.3 dBTP` ceiling (`0.966` linear). `master_output_probe` drives the EBU Tech 3341 true-peak signals, sines and white noise to +6 dBTP into it at 44.1, 48 and 96 kHz and checks that the output stays at or below -0.30 dBTP; `quality_audit_probe` checks the same on every factory preset, stock and with every level at the top. Latency: 1.5 ms plus 33 samples (99 samples at 44.1 kHz).
+- **Pre-Limiter Clipper (`MasterClipper`, `CLP`):** 2x oversampled ADAA soft-knee transient clipper (bit-transparent at 0%) that shaves peak spikes before the limiter.
+- **Lookahead True-Peak Limiter (`MasterLimiter`, `LIM`):** 1.5 ms lookahead, a 4x oversampled true-peak detector (ITU-R BS.1770 Annex 2 method: polyphase windowed-sinc FIR, 64 taps per phase, with parabolic refinement of each local maximum), C1-continuous 3 dB quadratic soft-knee, dual-stage release (35 ms / 140 ms), latency-preserving bypass, and right-click adjustable Ceiling (`-3.0` to `-0.3 dBTP`) and Input Trim (`-6.0` to `+6.0 dB`). `master_output_probe` drives the EBU Tech 3341 true-peak signals, sines and white noise to +6 dBTP into it at 44.1, 48 and 96 kHz and checks that the output stays at or below -0.30 dBTP; `quality_audit_probe` checks the same on every factory preset, stock and with every level at the top. Latency: 1.5 ms plus 33 samples (99 samples at 44.1 kHz).
 
 ### Output Analyzer
 
@@ -543,13 +547,19 @@ src/
     PatternPresets.h       Factory patterns for auto-variation sets
     Scenes.h               Snapshot struct + capture/apply (4 scenes + FILL)
     FactoryPresets.h       12 factory preset Snapshots (7 Free Tekno/Teknival + 5 Classic)
-    ChannelInsertFx.h      8x2 RT-safe per-channel header Insert FX bank
-    MidiControllerPresets.h 10 built-in hardware MIDI controller CC maps
+    ChannelInsertFx.h      8x2 RT-safe pre-fader mono + post-fader stereo Insert FX bank
+    SlotOneShotFx.h        10-channel assignable & 64-step one-shot per-slot FX engine (8 algorithms)
+    MasterClipper.h        2x oversampled ADAA pre-limiter transient clipper
+    MasterLimiter.h        Lookahead 4x FIR true-peak limiter with latency-preserving bypass
+    BandIsolator.h         Zero-notch 3-band LR4 DJ isolator (250 Hz / 2500 Hz)
+    Chaosillator.h         DAW-automatable X-Y live FX pad with split Sampler A/B routing
+    HalfBand2x.h           4-coef HIIR polyphase half-band 2x oversampler
+    MidiControllerPresets.h 11 built-in hardware MIDI controller CC maps
     Euclidean.h            Bresenham/fractional Euclidean pattern generator
-    PlateReverb.h          Jon Dattorro (1997) modulated figure-8 plate reverb
-    GlueCompressor.h       Single-knob bus glue compressor (65 Hz SC-HPF RMS + Peak)
-    OutputAnalyzer.h       Peak + RMS meter + Phase correlation + 8-band SVF spectrum
-    ChaosSampleBus.h       RT-safe async WAV/AIFF loader + Tekno DNA sample bus
+    PlateReverb.h          Jon Dattorro (1997) modulated plate reverb with 18 ms pre-delay
+    GlueCompressor.h       Single-knob bus glue compressor (70 Hz 2-pole SC-HPF, NY mix)
+    OutputAnalyzer.h       Log dB meter, Limiter GR, EBU LUFS-S/M/I, dBTP, <120 Hz phase, 32 ms scope
+    ChaosSampleBus.h       RT-safe async WAV/AIFF loader + 13-tap sinc antialias Tekno DNA sample bus
     SpiralFx.h             Beat-synced Jet Flanger + 3/16 Gated Dub Delay + Drive
     BeatLfo.h              Per-channel beat-synced 32-bar LFO bank
     LoopExporter.h         Atomic 2-pass seamless 4-bar WAV & MIDI exporter

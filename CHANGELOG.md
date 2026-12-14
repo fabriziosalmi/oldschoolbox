@@ -2,6 +2,25 @@
 
 All notable changes to OldSchoolBox are documented in this file.
 
+## [0.9.8] - 2026-12-14
+
+### Added
+- **10-Channel Assignable & One-Shot Per-Slot FX (`SlotOneShotFx`):** 8 assignable effects (`Off`, `BeatRepeat`, `TapeStop`, `DubThrow`, `TransientPunch`, `CombResonator`, `AcidChorus`, `FormantCarve`) across all 8 synth/drum channels (`[1S]` header button) and Sampler A/B (`[FX]` button), with 3 trigger modes (`Step-Lock`, `Momentary`, `Latch`), 64-step per-channel `fxLockMask` (right-click any step in `SEQ`), Wet Mix and FX Intensity submenus, 5 ms click-free live hot-swap, and full XML state + Scene persistence.
+- **Sidechain Pro Engine (`SC` menu & APVTS params):** 0.3 ms click-free attack, Peak Hold (0 to 80 ms), 4 release curves (`EXP`, `LIN`, `S-CURVE`, `CONVEX`), BPM-synced release (`FREE`, `1/16`, `1/8`, `1/8d`, `1/4`, `1/2`), Ghost Kick toggle (`SC_GHOST`), independent Low-Band vs Full-Band selection for `BASS` and `ACID` with configurable shelf frequency (80 to 320 Hz in `double` precision), plus dedicated kick-ducking depth for Master FX wet returns, Samplers A/B, and Tom/Percs.
+- **Master Unit Upgrades (`MasterClipper`, Header Controls & Log Metering):** 2x oversampled ADAA pre-limiter transient clipper (`CLP`), latency-preserving `LIM` bypass with right-click Ceiling (-3.0 to -0.3 dBTP) and Input Trim (-6.0 to +6.0 dB), `PRE`/`PST` Master Drive routing, Glue Compressor `NY` parallel mix, Master header controls (`BYP | LIM | MONO | DIM | PNC | FX B`), true logarithmic dB L/R metering (-48 to 0 dB), dedicated Limiter GR bar, clickable latched `CLIP` LED, clickable `LUFS-S / LUFS-M / LUFS-I / dBTP` readout, kick-synced 32 ms oscilloscope, and `<120 Hz` low-end phase correlation.
+- **Sampler A/B Pro Controls & Aux 9/10:** Full-range `CLN` bypass (400 Hz HPF + megaphone BP), per-deck `DCK`, `WAV`, `STP`, `M`/`S`, per-pad End Trim (`Shift+Click` on waveform), AD attack/decay, Choke Groups (`OFF`/`A`/`B`), `Clear Custom WAV`, 13-tap Blackman-sinc anti-aliased pitch-up resampling (suppressing +12 st 15 kHz foldover by ~36 dB), DAW Aux Buses 9 and 10 (`SamplerA` and `SamplerB`, latency-aligned with Main Out), and full Sampler A/B capture/recall across Scenes `A..D` and `REVERT`.
+- **Chaosillator APVTS Automation & UI Parity:** DAW-automatable `XY_X`, `XY_Y`, `XY_MIX`, `XY_MODE`, `XY_TARGET`, `XY_HOLD` parameters, split `SMPL A` / `SMPL B` routing targets, `MIX` and `CTR` buttons on the XY screen, 5 ms target-switch fade, and right-click MIDI Learn on all 11 vertical volume faders (Ch 1-8, Sampler A/B, Master).
+- **Audio Chain Quality Gate (`p0_quality_probe`):** 54 automated DSP, phase, aliasing, latency-alignment, export-parity, sidechain, sampler, and one-shot FX assertions added to CI and release workflows.
+
+### Changed
+- **Pre-Fader Mono Insert Saturation/EQ:** `KICK FX1/FX2`, `SNARE FX2`, `TOM FX2`, and `BASS`/`ACID FX1/FX2` run pre-fader on mono audio before channel `VOL`/`PAN` (halving 2x OS CPU and keeping drive threshold independent of fader level, mirrored 1:1 in `LoopExporter::exportStems4Bars`).
+- **Master Reverb Parallel Send & 18 ms Pre-Delay:** `PlateReverb` now runs as a true parallel send with 18 ms pre-delay and 4-point Hermite modulation, preserving dry transient punch.
+- **Bass Velocity Linearity & Preset Trim:** Removed redundant `vel^2` attenuation on `BASS1`/`BASS2` (matching `BassVoice::tick()` linear velocity) and recalibrated `Teknival Dub Wall` trim (+1.2 to +0.2 dB) so all 12 factory presets hold -14 LUFS target and <= -0.85 dBTP ceiling.
+- **Channel Headers & ProHud Parity:** Replaced redundant `SELECT` with `RND`/`C` on Ch 1-8 headers, unified header divider lines on Ch 4-7, enabled mouse-wheel +/-1 step on `LEN` buttons, unified `ProHudOverlay` `SAMPLER PRO` `TRIG`/`BANK`/pad menus with compact `SMPL`, and added `Shift+Click` guard on the top-right randomize easter egg.
+
+### Fixed
+- **P0 Signal-Chain Defects (`e4c2363`):** Fixed `fastSin` sign/range accuracy (`maxErr 0.0011`), C1-smooth `BassVoice` wavefolder and `FirDecimator` stopband (`fc = 19.2 kHz`, -32.8 dB at 22.5 kHz, -78.3 dB at 25 kHz), `HalfBand2x` oversampling across all 6 drum voices + native 2x `HatsVoice` oscillators + click-free `HatsVoice::choke()`, mono-safe `SNARE` room & `HATS` phaser, DC blockers and tail drains across inserts, C1 soft-clip + lock-free stereo WAV resampler in `ChaosSampleBus` (-79.8 dB alias rejection, 0-semitone neutral `0.35` pitch default), zero-notch LR4 `BandIsolator` (-0.01 dB dip during kill ramp), true `GlueCompressor` ratio (3.47:1 with 70 Hz 2-pole SC HPF), phase-coherent `AP2+LR4` `Mono-Maker <120 Hz` (0.000 deg phase error), latency-compensated DAW Aux buses 1-10 and `exportMasterWav4Bars`, and MIDI export root octave (MIDI 48).
+
 ## [0.9.7] - 2026-12-08
 
 ### Changed
