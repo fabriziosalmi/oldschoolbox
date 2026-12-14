@@ -103,7 +103,7 @@ public:
             dl.bufR.assign(static_cast<size_t>(maxDel), 0.0f);
             dl.size = maxDel;
             dl.writePos = 0;
-            dl.smDelay = static_cast<float>(sampleRate * 0.25);
+            dl.smDelay = -1.0f;
         }
 
         // Flanger buffers (~16 ms) for Perc1 (0) and Perc2 (1)
@@ -137,6 +137,7 @@ public:
             std::fill(dl.bufL.begin(), dl.bufL.end(), 0.0f);
             std::fill(dl.bufR.begin(), dl.bufR.end(), 0.0f);
             dl.writePos = 0;
+            dl.smDelay = -1.0f;
             dl.hpL = dl.hpPrevL = dl.hpR = dl.hpPrevR = dl.lpL = dl.lpR = 0.0f;
             dl.tailPeak = 0.0f;
             dl.tailHold = 0;
@@ -217,6 +218,18 @@ public:
     {
         for (int c = 0; c < NUM_CHANNELS; ++c)
             setEnabled(c, slot, ((mask >> c) & 1u) != 0);
+    }
+
+    // Block-rate fast-skip check: avoids per-sample atomic loads when both inserts are off and idle
+    bool isChannelIdleOff(int ch) const noexcept
+    {
+        if (ch < 0 || ch >= NUM_CHANNELS) return true;
+        const size_t ci = static_cast<size_t>(ch);
+        const auto& st = chState[ci];
+        return !fx1On[ci].load(std::memory_order_relaxed)
+            && !fx2On[ci].load(std::memory_order_relaxed)
+            && st.env1 <= 0.0f && st.env2 <= 0.0f
+            && !hasAudibleTail(ch);
     }
 
     // Audio thread: advance FX1/FX2 toggle ramps while voice & tail are idle so switching
@@ -717,7 +730,10 @@ private:
 
         const float targetSmp = std::clamp(static_cast<float>(targetSec * sampleRate),
                                            4.0f, static_cast<float>(dl.size - 4));
-        dl.smDelay += delSmoothAlpha * (targetSmp - dl.smDelay);
+        if (dl.smDelay < 0.0f)
+            dl.smDelay = targetSmp;
+        else
+            dl.smDelay += delSmoothAlpha * (targetSmp - dl.smDelay);
 
         const float dL = readHermite(dl.bufL, dl.writePos, dl.size, dl.smDelay);
         const float dR = readHermite(dl.bufR, dl.writePos, dl.size, dl.smDelay);

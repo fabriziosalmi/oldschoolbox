@@ -24,8 +24,9 @@ namespace ParamText
     struct Spec
     {
         Kind  kind       = Kind::Percent;
-        float driveSlope = 0.0f; // Drive only: pre-shaper gain = 1 + driveSlope * amount
-        int   hzDecimals = 0;    // Hz only: matches the parameter step, so the text is the exact value
+        float driveSlope = 0.0f;  // Drive only: pre-shaper gain = 1 + driveSlope * amount
+        int   hzDecimals = 0;     // Hz only: matches the parameter step, so the text is the exact value
+        bool  defaultMs  = false; // Seconds only: bare numbers default to milliseconds (e.g. SC_HOLD 0..80 ms)
     };
 
     inline Spec specFor(const juce::String& id)
@@ -37,9 +38,11 @@ namespace ParamText
             return { Kind::Hz };          // 1 Hz step
         if (id == BASS1_CUTOFF || id == BASS2_CUTOFF)
             return { Kind::Cutoff };
+        if (id == SC_HOLD)
+            return { Kind::Seconds, 0.0f, 0, true };
         if (id == KICK_DECAY || id == SNARE_DECAY || id == HATS_DECAY || id == TOM_DECAY
             || id == PERC1_DECAY || id == PERC2_DECAY || id == BASS1_DECAY || id == BASS2_DECAY
-            || id == SC_RELEASE || id == SC_HOLD || id == DELAY_TIME)
+            || id == SC_RELEASE || id == DELAY_TIME)
             return { Kind::Seconds };
         if (id == MASTER_LIM_CEIL || id == MASTER_LIM_TRIM)
             return { Kind::Db };
@@ -261,7 +264,9 @@ namespace ParamText
                 if (!p.ok || p.prefix.isNotEmpty()) return fallback;
                 if (p.suffix.startsWith("ms")) return static_cast<float>(p.number / 1000.0);
                 if (p.suffix.startsWith("s"))  return static_cast<float>(p.number);
-                // Bare number: every range here starts at 10 ms, so below 10 it can only mean seconds.
+                // Bare number: sub-second params (SC_HOLD) default to ms; others treat < 10 as seconds.
+                if (s.defaultMs)
+                    return static_cast<float>(p.number / 1000.0);
                 return static_cast<float>(p.number < 10.0 ? p.number : p.number / 1000.0);
             }
             case Kind::Gain:

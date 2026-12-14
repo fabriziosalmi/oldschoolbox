@@ -232,6 +232,7 @@ struct Sequencer
         }
 
         patterns[chIndex(ch)].store(rotMask(getPattern(ch)), std::memory_order_release);
+        fxLockMask[chIndex(ch)].store(rotMask(getFxLockPattern(ch)), std::memory_order_release);
         if (ch >= 6)
         {
             const int bi = ch - 6;
@@ -264,6 +265,7 @@ struct Sequencer
                     return m;
                 };
                 patterns[chIndex(ch)].store(tileMask(pat), std::memory_order_release);
+                fxLockMask[chIndex(ch)].store(tileMask(getFxLockPattern(ch)), std::memory_order_release);
                 for (int s = oldLen; s < clamped; ++s)
                 {
                     const int src = s % oldLen;
@@ -420,12 +422,18 @@ struct Sequencer
     std::array<std::atomic<bool>, NUM_CHANNELS> solo      {};   // UI thread toggle
     std::array<std::atomic<bool>, NUM_CHANNELS> humanize  {};   // ±15% vel, ±10% prob fudge
 
-    bool isChannelAudible(int ch) const
+    bool anyChannelSolo() const noexcept
     {
-        // If any solo is active, only soloed channels are audible
-        bool anySolo = false;
         for (int i = 0; i < NUM_CHANNELS; ++i)
-            if (solo[chIndex(i)].load(std::memory_order_relaxed)) { anySolo = true; break; }
+            if (solo[chIndex(i)].load(std::memory_order_relaxed))
+                return true;
+        return false;
+    }
+
+    bool isChannelAudible(int ch, bool externalSolo = false) const
+    {
+        // Unified 10-channel solo: if any channel or sampler is soloed, only soloed unmuted strips are audible
+        const bool anySolo = externalSolo || anyChannelSolo();
         if (!validChannel(ch)) return false;
         if (anySolo) return solo[chIndex(ch)].load(std::memory_order_relaxed) && !mute[chIndex(ch)].load(std::memory_order_relaxed);
         return !mute[chIndex(ch)].load(std::memory_order_relaxed);
@@ -448,6 +456,7 @@ struct Sequencer
     std::atomic<int>     activeScene  { 0 };
     std::atomic<int>     queuedScene  { -1 };   // -1 = no pending switch
     std::atomic<int64_t> fillStartBar { -1 };   // bar at which FILL begins (-1 = no fill)
+    std::atomic<bool>    fillRestorePending { false }; // retry preFillSnapshot restore if spinlock contended
     // Live DJ quantization: 0 = OFF (immediate), 1 = 1/4 beat, 2 = 1B (bar boundary), 3 = 1/2B (half-bar)
     std::atomic<int>     quantizeMode { 2 };
     // Bitmask of channels with a pending quantized MUTE toggle

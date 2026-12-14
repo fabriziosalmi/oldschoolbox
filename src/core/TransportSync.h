@@ -26,7 +26,7 @@ struct TransportSync
     // Sample-accurate scheduled voice event for zero-allocation sub-block splitting
     struct ScheduledEvent
     {
-        enum class Type : uint8_t { DrumTrigger, BassTrigger, MidiBassNoteOn, BassNoteOff, ChaosStep, FxOneShot };
+        enum class Type : uint8_t { DrumTrigger, BassTrigger, MidiBassNoteOn, BassNoteOff, ChaosStep, FxOneShot, QntBoundary };
         int   sampleOffset = 0;
         int   ch           = 0;
         Type  type         = Type::DrumTrigger;
@@ -83,6 +83,7 @@ struct TransportSync
                 break;
             case ScheduledEvent::Type::ChaosStep:
             case ScheduledEvent::Type::FxOneShot:
+            case ScheduledEvent::Type::QntBoundary:
                 break; // Handled in PluginProcessor sub-block loop where ChaosSampleBus & SlotOneShotFx live
         }
     }
@@ -111,7 +112,9 @@ struct TransportSync
                         const std::array<std::array<ChannelPatternPresets::Slot, ChannelPatternPresets::SLOTS_PER_CH>, Sequencer::NUM_CHANNELS>* quickSlotsPtr = nullptr,
                         void (*onSceneApplied)(void*, int) = nullptr,
                         void*                onSceneCtx = nullptr,
-                        juce::SpinLock*      sceneLock = nullptr)
+                        juce::SpinLock*      sceneLock = nullptr,
+                        int64_t              maxGlobalStepExclusive = -1,
+                        bool                 anySamplerSolo = false)
     {
         bool hostPlaying = false;
         double ppq = 0.0;
@@ -232,7 +235,22 @@ struct TransportSync
         bool sceneSwitchedThisBlock = false;
         if (qntTrigger)
         {
-            seq.qntBoundaryPulse.store(true, std::memory_order_release);
+            if (deferredEvents != nullptr)
+            {
+                int qntOff = 0;
+                if (qntMode > 0 && ppqPerSample > 0.0 && numSamples > 1)
+                {
+                    const double divPpq = (qntMode == 1) ? 1.0 : ((qntMode == 3) ? 2.0 : 4.0);
+                    const double boundPpq = std::ceil(clampedPpqStart / divPpq) * divPpq;
+                    if (boundPpq >= ppqStart && boundPpq < ppqEnd)
+                        qntOff = std::clamp(static_cast<int>(std::llround((boundPpq - ppqStart) / ppqPerSample)), 0, numSamples - 1);
+                }
+                deferredEvents->push({ qntOff, 0, ScheduledEvent::Type::QntBoundary, 0.0f, 0, false, false });
+            }
+            else
+            {
+                seq.qntBoundaryPulse.store(true, std::memory_order_release);
+            }
             // Quantized MUTE toggles (zero mid-kick cuts!)
             const uint8_t mMask = seq.queuedMuteMask.exchange(0, std::memory_order_acq_rel);
             if (mMask != 0)
@@ -333,8 +351,14 @@ struct TransportSync
                         if (!seq.autoVar[idx(ch)].load(std::memory_order_relaxed))
                             seq.setPattern(ch, preFillSnapshot.patterns[ch]);
                     if (sceneLock != nullptr) sceneLock->exit();
+                    seq.fillRestorePending.store(false, std::memory_order_release);
+                    seq.fillStartBar.store(-1, std::memory_order_release);
                 }
-                seq.fillStartBar.store(-1, std::memory_order_release);
+                else
+                {
+                    // Spinlock contended: keep restore pending for next audio block
+                    seq.fillRestorePending.store(true, std::memory_order_release);
+                }
                 applyAutoVariations(seq, currentBar);
             }
             else
@@ -354,20 +378,93 @@ struct TransportSync
             }
         }
 
+        // Retry deferred preFillSnapshot restore if spinlock was previously contended
+        if (seq.fillRestorePending.load(std::memory_order_acquire))
+        {
+            const bool haveLock = (sceneLock == nullptr) || sceneLock->tryEnter();
+            if (haveLock)
+            {
+                for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+                    if (!seq.autoVar[idx(ch)].load(std::memory_order_relaxed))
+                        seq.setPattern(ch, preFillSnapshot.patterns[ch]);
+                if (sceneLock != nullptr) sceneLock->exit();
+                seq.fillRestorePending.store(false, std::memory_order_release);
+                seq.fillStartBar.store(-1, std::memory_order_release);
+            }
+        }
+
+        // ── Sampler A/B master clock (half-open nominal PPQ partition, decoupled from Kick micro-timing) ──
+        if (deferredEvents != nullptr && ppqEnd > ppqStart)
+        {
+            const int64_t gStart = std::max<int64_t>(0, static_cast<int64_t>(std::floor(ppqStart / ppqPerStep)) - 1);
+            int chaosFires = 0;
+            for (int64_t gC = gStart; chaosFires < 8; ++gC)
+            {
+                if (maxGlobalStepExclusive >= 0 && gC >= maxGlobalStepExclusive) break;
+                const int64_t pIdxC = gC >> 1;
+                const bool    isOddC = (gC & 1) != 0;
+                const double nomPpqC = static_cast<double>(pIdxC) * ppqPerPair
+                                     + (isOddC ? swingFactor * ppqPerPair : 0.0);
+                if (nomPpqC >= ppqEnd) break;
+                if (nomPpqC >= ppqStart)
+                {
+                    const int chaosOffset = (ppqPerSample > 0.0 && numSamples > 1)
+                        ? std::clamp(static_cast<int>(std::llround((nomPpqC - ppqStart) / ppqPerSample)),
+                                     0, numSamples - 1)
+                        : 0;
+                    deferredEvents->push({ chaosOffset, 0, ScheduledEvent::Type::ChaosStep,
+                                           0.0f, static_cast<int>(gC & 15), false, false });
+                    ++chaosFires;
+                }
+            }
+        }
+
         // ── Per-channel step lookahead & fire ──
         for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
         {
             const int len = seq.getPatternLength(ch);
 
+            const bool chAudible = seq.isChannelAudible(ch, anySamplerSolo);
+
             // Safety: catch even short 2..8 step DAW loop jumps backwards while permitting -50% micro-timing
             if (lastSteps[idx(ch)] > exactGlobalStep + 1 || lastSteps[idx(ch)] < exactGlobalStep - 64)
+            {
+                if (lastSteps[idx(ch)] >= 0)
+                {
+                    // Loop jump / seek: flush active MIDI note and release bass gate cleanly
+                    if (outMidi && pendingMidiNotes[idx(ch)] >= 0)
+                    {
+                        outMidi->addEvent(juce::MidiMessage::noteOff(midiChForChannel(ch),
+                                          pendingMidiNotes[idx(ch)]), 0);
+                        pendingMidiNotes[idx(ch)] = -1;
+                    }
+                    if (ch >= OsbBus::BASS1)
+                    {
+                        if (deferredEvents != nullptr)
+                            deferredEvents->push({ 0, ch, ScheduledEvent::Type::BassNoteOff, 0.0f, 0, false, false });
+                        else if (voices.isActive(ch))
+                            voices.noteOffBass(ch - OsbBus::BASS1);
+                    }
+                }
                 lastSteps[idx(ch)] = static_cast<int>(exactGlobalStep) - 1;
+            }
+
+            // If channel became muted/unsoloed mid-note, close any hanging outgoing MIDI note immediately
+            if (!chAudible && outMidi && pendingMidiNotes[idx(ch)] >= 0)
+            {
+                outMidi->addEvent(juce::MidiMessage::noteOff(midiChForChannel(ch),
+                                  pendingMidiNotes[idx(ch)]), 0);
+                pendingMidiNotes[idx(ch)] = -1;
+            }
+
+            const int64_t prevStepBeforeBlock = static_cast<int64_t>(lastSteps[idx(ch)]);
 
             // Fire any due steps
             int firesThisBlock = 0;
             while (firesThisBlock < 8)  // safety: at most 8 steps per block per channel
             {
                 const int64_t G = static_cast<int64_t>(lastSteps[idx(ch)]) + 1;
+                if (maxGlobalStepExclusive >= 0 && G >= maxGlobalStepExclusive) break;
                 const int64_t pIdx = G >> 1;
                 const bool    isOdd = (G & 1) != 0;
                 const double nominalPpq = static_cast<double>(pIdx) * ppqPerPair
@@ -392,17 +489,6 @@ struct TransportSync
                 lastSteps[idx(ch)] = static_cast<int>(G);
                 seq.currentSteps[idx(ch)].store(localStep, std::memory_order_release);
                 ++firesThisBlock;
-
-                if (ch == 0 && deferredEvents != nullptr)
-                {
-                    // Decouple Sampler A/B master clock from Kick micro-timing offset (use nominalPpq)
-                    const int chaosOffset = (ppqPerSample > 0.0 && numSamples > 1)
-                        ? std::clamp(static_cast<int>(std::llround((nominalPpq - ppqStart) / ppqPerSample)),
-                                     0, numSamples - 1)
-                        : 0;
-                    deferredEvents->push({ chaosOffset, 0, ScheduledEvent::Type::ChaosStep,
-                                           0.0f, static_cast<int>(G & 15), false, false });
-                }
 
                 // Sample-accurate Elektron-style One-Shot FX Step-Lock trigger
                 if (deferredEvents != nullptr && seq.getFxLock(ch, localStep))
@@ -462,17 +548,7 @@ struct TransportSync
                         else
                         {
                             if (deferredEvents != nullptr)
-                            {
                                 deferredEvents->push({ sampleOffset, ch, ScheduledEvent::Type::DrumTrigger, vel, 0, false, false });
-                                // 1/32 Stutter Roll: inject a half-step subdivision hit inside the buffer
-                                if (rollOverride && rollMode == 3 && ppqPerSample > 0.0)
-                                {
-                                    const int halfStepSamples = static_cast<int>(std::llround(0.125 / ppqPerSample));
-                                    const int subOff = sampleOffset + halfStepSamples;
-                                    if (subOff < numSamples)
-                                        deferredEvents->push({ subOff, ch, ScheduledEvent::Type::DrumTrigger, std::min(1.0f, vel * 0.92f), 0, false, false });
-                                }
-                            }
                             else
                                 voices.trigger(ch, vel);
                             midiNote = midiNoteForDrum(ch);
@@ -481,19 +557,40 @@ struct TransportSync
                         // Visual feedback
                         visualState.noteFire(ch, vel);
 
-                        // ── MIDI out (sample-accurate offset within block) ──
-                        if (outMidi && midiNote >= 0)
+                        // ── MIDI out (sample-accurate offset within block, respects Mute/Solo & 303 Slide legato) ──
+                        if (outMidi && midiNote >= 0 && chAudible)
                         {
                             const int midiCh = midiChForChannel(ch);
-                            // Close previous note on this channel if still pending
-                            if (pendingMidiNotes[idx(ch)] >= 0)
-                                outMidi->addEvent(juce::MidiMessage::noteOff(midiCh,
-                                                  pendingMidiNotes[idx(ch)]), sampleOffset);
+                            const int prevNote = pendingMidiNotes[idx(ch)];
                             const uint8_t vMidi = static_cast<uint8_t>(
                                 std::clamp(static_cast<int>(vel * 127.0f), 1, 127));
-                            outMidi->addEvent(juce::MidiMessage::noteOn(midiCh, midiNote, vMidi), sampleOffset);
+                            bool legatoOverlap = false;
+                            if (ch >= OsbBus::BASS1 && prevNote >= 0 && prevNote != midiNote)
+                            {
+                                const int bi = ch - OsbBus::BASS1;
+                                const int prevLocal = (localStep == 0) ? (len - 1) : (localStep - 1);
+                                legatoOverlap = seq.getBassSlide(bi, prevLocal);
+                            }
+                            if (legatoOverlap)
+                            {
+                                // 303 Slide legato: overlap new NoteOn BEFORE closing previous pitch
+                                outMidi->addEvent(juce::MidiMessage::noteOn(midiCh, midiNote, vMidi), sampleOffset);
+                                outMidi->addEvent(juce::MidiMessage::noteOff(midiCh, prevNote), sampleOffset);
+                            }
+                            else
+                            {
+                                if (prevNote >= 0)
+                                    outMidi->addEvent(juce::MidiMessage::noteOff(midiCh, prevNote), sampleOffset);
+                                outMidi->addEvent(juce::MidiMessage::noteOn(midiCh, midiNote, vMidi), sampleOffset);
+                            }
                             pendingMidiNotes[idx(ch)] = midiNote;
                         }
+                    }
+                    else if (ch < OsbBus::BASS1 && outMidi && pendingMidiNotes[idx(ch)] >= 0)
+                    {
+                        outMidi->addEvent(juce::MidiMessage::noteOff(midiChForChannel(ch),
+                                          pendingMidiNotes[idx(ch)]), sampleOffset);
+                        pendingMidiNotes[idx(ch)] = -1;
                     }
                 }
                 else if (ch >= OsbBus::BASS1)
@@ -513,6 +610,55 @@ struct TransportSync
                             outMidi->addEvent(juce::MidiMessage::noteOff(midiChForChannel(ch),
                                               pendingMidiNotes[idx(ch)]), sampleOffset);
                             pendingMidiNotes[idx(ch)] = -1;
+                        }
+                    }
+                }
+                else if (outMidi && pendingMidiNotes[idx(ch)] >= 0)
+                {
+                    // Close drum note cleanly on off-step so external samplers/DAWs never see hanging notes
+                    outMidi->addEvent(juce::MidiMessage::noteOff(midiChForChannel(ch),
+                                      pendingMidiNotes[idx(ch)]), sampleOffset);
+                    pendingMidiNotes[idx(ch)] = -1;
+                }
+            }
+            // Cross-block 1/32 Stutter Roll (rollMode == 3): fires half-step (+0.125 PPQ) hits
+            // at exact sample offset across ANY DAW buffer size (32..16384 samples).
+            if (deferredEvents != nullptr && ppqPerSample > 0.0 && ppqEnd > ppqStart
+                && seq.fillHeld.load(std::memory_order_relaxed)
+                && seq.fillRollMode.load(std::memory_order_relaxed) == 3
+                && (ch == OsbBus::SNARE || ch == OsbBus::PERC1)
+                && !seq.mute[idx(ch)].load(std::memory_order_relaxed))
+            {
+                const int64_t gMin = std::max<int64_t>(0, prevStepBeforeBlock);
+                const int64_t gMax = static_cast<int64_t>(lastSteps[idx(ch)]);
+                for (int64_t gSub = gMin; gSub <= gMax; ++gSub)
+                {
+                    if (maxGlobalStepExclusive >= 0 && gSub >= maxGlobalStepExclusive) break;
+                    const int64_t pIdxS = gSub >> 1;
+                    const bool    isOddS = (gSub & 1) != 0;
+                    const double nomPpqS = static_cast<double>(pIdxS) * ppqPerPair
+                                         + (isOddS ? swingFactor * ppqPerPair : 0.0);
+                    const double halfPpq = nomPpqS + 0.125;
+                    if (halfPpq >= ppqStart && halfPpq < ppqEnd)
+                    {
+                        const int subOff = (numSamples > 1)
+                            ? std::clamp(static_cast<int>(std::llround((halfPpq - ppqStart) / ppqPerSample)), 0, numSamples - 1)
+                            : 0;
+                        const int locS = static_cast<int>(((gSub % len) + len) % len);
+                        const float subVel = std::min(1.0f, (0.45f + 0.52f * (static_cast<float>(locS & 15) / 15.0f)) * 0.92f);
+                        deferredEvents->push({ subOff, ch, ScheduledEvent::Type::DrumTrigger, subVel, 0, false, false });
+                        if (outMidi && chAudible)
+                        {
+                            const int midiCh = midiChForChannel(ch);
+                            const int dNote = midiNoteForDrum(ch);
+                            if (dNote >= 0)
+                            {
+                                if (pendingMidiNotes[idx(ch)] >= 0)
+                                    outMidi->addEvent(juce::MidiMessage::noteOff(midiCh, pendingMidiNotes[idx(ch)]), subOff);
+                                const uint8_t vMidi = static_cast<uint8_t>(std::clamp(static_cast<int>(subVel * 127.0f), 1, 127));
+                                outMidi->addEvent(juce::MidiMessage::noteOn(midiCh, dNote, vMidi), subOff);
+                                pendingMidiNotes[idx(ch)] = dNote;
+                            }
                         }
                     }
                 }

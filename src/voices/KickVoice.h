@@ -51,6 +51,7 @@ public:
         dec2x.reset();
         driveSmoothAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate)));
         smDrive = params.drive;
+        smRumble = params.rumble;
         ceilAdaaU1 = 0.0;
         ceilAdaaF1 = fastTanhIntegral(0.0);
         // DC blocker — removes asymmetry from drive saturation
@@ -80,6 +81,30 @@ public:
         rumbleEnergy = 0.0f;
     }
 
+    // Zero-allocation RT-safe panic reset (does not call std::vector::assign on audio thread)
+    void reset() noexcept
+    {
+        samplesRemaining = 0;
+        declickTail = lastOut = 0.0f;
+        phase = subPhase = beaterPhase = knockPhase = 0.0;
+        bodyEnv = subEnv = clickEnv = beaterEnv = knockEnv = pitchEnvState = 0.0f;
+        subLpState = clickHpState = clickLpState = splitLpState = outLpState = 0.0f;
+        dcInPrev = dcOut = 0.0f;
+        dec2x.reset();
+        ceilAdaaU1 = 0.0;
+        ceilAdaaF1 = fastTanhIntegral(0.0);
+        for (size_t t = 0; t < NUM_RUMBLE_TAPS; ++t)
+        {
+            std::fill(rumbleBuf[t].begin(), rumbleBuf[t].end(), 0.0f);
+            rumblePos[t] = 0;
+        }
+        rumbleLp1 = rumbleLp2 = rumbleHpState = rumbleHpPrev = 0.0f;
+        rumbleDuck = 1.0f;
+        rumbleEnergy = 0.0f;
+        smDrive = params.drive;
+        smRumble = params.rumble;
+    }
+
     void setParams(const Params& p)
     {
         params.tune     = std::clamp(p.tune, 35.0f, 130.0f);
@@ -107,6 +132,7 @@ public:
         splitLpState     = 0.0f;
         dec2x.reset();
         smDrive          = params.drive;
+        smRumble         = params.rumble;
         ceilAdaaU1       = 0.0;
         ceilAdaaF1       = fastTanhIntegral(0.0);
         clickLpState     = 0.0f;
@@ -189,8 +215,9 @@ public:
         const float knockAmt = (0.08f + params.punch * 0.16f + params.pitchEnv * 0.06f) * (1.0f - params.sub * 0.18f);
         const float knockSample = fastSinD(knockPhase) * knockEnv * knockAmt;
 
-        // Smooth C1 engage blend over drive in [0, 0.02] prevents the +2.5 dB step jump at drive = 0.001
-        const float driveBlend = std::clamp(drv / 0.02f, 0.0f, 1.0f);
+        // Smooth C1 engage blend over drive in [0, 0.12] prevents the +4.3 dB mid cliff over 0.00 -> 0.02
+        // while keeping all 12 factory presets (lowest KICK_DRIVE = 0.15) 100% bit-identical.
+        const float driveBlend = std::clamp(drv / 0.12f, 0.0f, 1.0f);
 
         auto evalBody = [&](double ph) -> float
         {
@@ -310,7 +337,8 @@ public:
             rumbleLp2 += rumbleLpAlpha * (rumbleLp1 - rumbleLp2);
             rumbleHpState = rumbleHpAlpha * (rumbleHpState + rumbleLp2 - rumbleHpPrev);
             rumbleHpPrev = rumbleLp2;
-            const float rOut = fastTanh(rumbleHpState * 1.4f) * rumbleDuck * (0.48f * params.rumble);
+            smRumble += driveSmoothAlpha * (params.rumble - smRumble);
+            const float rOut = fastTanh(rumbleHpState * 1.4f) * rumbleDuck * (0.48f * smRumble);
             rumbleEnergy = rumbleEnergy * rumbleEnergyDecay + std::abs(rumbleLp2) * (1.0f - rumbleEnergyDecay);
             out += rOut;
         }
@@ -422,6 +450,7 @@ private:
     float   rumbleDuck       = 1.0f;
     float   rumbleEnergy     = 0.0f;
     float   rumbleEnergyDecay = 0.999f;
+    float   smRumble         = 0.0f;
 
     // Output LP filter (analog bandwidth limit)
     float   outLpState       = 0.0f;

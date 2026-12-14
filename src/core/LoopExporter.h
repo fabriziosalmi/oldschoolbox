@@ -22,7 +22,7 @@ namespace LoopExporter
     // Applies global swing and per-step micro-timing to match live TransportSync playback.
     inline juce::File exportMidi4Bars(const Sequencer& seq, float bpm, float swing = 0.0f)
     {
-        const double safeBpm = std::clamp(static_cast<double>(bpm), 40.0, 260.0);
+        const double safeBpm = std::clamp(static_cast<double>(bpm), 40.0, 240.0);
         const double safeSwing = std::clamp(static_cast<double>(swing), 0.0, 1.0);
         constexpr int TPQ = 960;
         constexpr double ticksPerStep = TPQ / 4.0; // 16th note = 240 ticks
@@ -49,26 +49,83 @@ namespace LoopExporter
 
                 const double swingTicks = ((g & 1) != 0) ? (safeSwing * 0.5 * ticksPerStep) : 0.0;
                 const double mtTicks    = (static_cast<double>(seq.getMicroTiming(ch, st)) / 100.0) * ticksPerStep;
-                const double startTick  = std::max(0.0, static_cast<double>(g) * ticksPerStep + swingTicks + mtTicks);
+                const double maxEndTick = static_cast<double>(totalSteps) * ticksPerStep;
+                const double startTick  = std::clamp(static_cast<double>(g) * ticksPerStep + swingTicks + mtTicks,
+                                                     0.0, maxEndTick - 2.0);
                 int note = (ch < 6) ? drumNotes[ch] : 36;
                 int vel  = std::clamp(static_cast<int>(seq.getVelocity(ch, st)), 1, 127);
                 double durTicks = ticksPerStep * 0.5;
 
+                auto stepStartTick = [&](int gIdx) -> double {
+                    const int sLoc = gIdx % len;
+                    const double sw = ((gIdx & 1) != 0) ? (safeSwing * 0.5 * ticksPerStep) : 0.0;
+                    const double mt = (static_cast<double>(seq.getMicroTiming(ch, sLoc)) / 100.0) * ticksPerStep;
+                    return std::clamp(static_cast<double>(gIdx) * ticksPerStep + sw + mt, 0.0, maxEndTick - 2.0);
+                };
+                auto bassNoteAt = [&](int biIdx, int sLoc) -> int {
+                    int nVal = 48 + static_cast<int>(seq.getBassNoteOffset(biIdx, sLoc));
+                    if (seq.getBassOctUp(biIdx, sLoc))   nVal += 12;
+                    if (seq.getBassOctDown(biIdx, sLoc)) nVal -= 12;
+                    return std::clamp(nVal, 12, 108);
+                };
+
                 if (ch >= 6)
                 {
                     const int bi = ch - 6;
-                    note = 48 + static_cast<int>(seq.getBassNoteOffset(bi, st)); // matches TransportSync::process (C3 = 48)
-                    if (seq.getBassOctUp(bi, st))   note += 12;
-                    if (seq.getBassOctDown(bi, st)) note -= 12;
-                    note = std::clamp(note, 12, 108);
+                    note = bassNoteAt(bi, st);
                     if (seq.getBassAccent(bi, st)) vel = std::min(127, vel + 44); // matches live +0.35 accent boost
-                    if (seq.getBassSlide(bi, st))  durTicks = ticksPerStep * 1.15; // legato overlap for 303 slide
+                    if (seq.getBassSlide(bi, st))
+                    {
+                        // Follow tied slide chain across consecutive steps/rests until next note or non-slid rest
+                        int gEnd = g + 1;
+                        while (gEnd < totalSteps)
+                        {
+                            const int nSt = gEnd % len;
+                            const bool activeNext = seq.getStep(ch, nSt) && seq.getProbability(ch, nSt) > 0;
+                            if (activeNext)
+                            {
+                                const double nStart = stepStartTick(gEnd);
+                                const int nextNote = bassNoteAt(bi, nSt);
+                                if (nextNote == note)
+                                    durTicks = std::max(1.0, nStart - startTick - 1.0);
+                                else
+                                    durTicks = std::max(ticksPerStep * 0.5, (nStart - startTick) + ticksPerStep * 0.15);
+                                break;
+                            }
+                            if (!seq.getBassSlide(bi, nSt))
+                            {
+                                durTicks = std::max(ticksPerStep * 0.5, stepStartTick(gEnd) - startTick);
+                                break;
+                            }
+                            ++gEnd;
+                        }
+                        if (gEnd >= totalSteps)
+                            durTicks = maxEndTick - startTick;
+                    }
                 }
 
+                // Prevent same-pitch NoteOff from colliding with an early-micro-timed next step on the same channel
+                if (g + 1 < totalSteps)
+                {
+                    const int nSt = (g + 1) % len;
+                    if (seq.getStep(ch, nSt) && seq.getProbability(ch, nSt) > 0)
+                    {
+                        const int nextNote = (ch < 6) ? drumNotes[ch] : bassNoteAt(ch - 6, nSt);
+                        if (nextNote == note)
+                        {
+                            const double nStart = stepStartTick(g + 1);
+                            if (startTick + durTicks >= nStart)
+                                durTicks = std::max(1.0, nStart - startTick - 1.0);
+                        }
+                    }
+                }
+
+                const double endTick = std::clamp(startTick + durTicks, startTick + 1.0, maxEndTick);
                 track.addEvent(juce::MidiMessage::noteOn(midiCh, note, static_cast<juce::uint8>(vel)), startTick);
-                track.addEvent(juce::MidiMessage::noteOff(midiCh, note), startTick + durTicks);
+                track.addEvent(juce::MidiMessage::noteOff(midiCh, note), endTick);
             }
         }
+        track.addEvent(juce::MidiMessage::endOfTrack(), static_cast<double>(totalSteps) * ticksPerStep);
         track.sort();
         track.updateMatchedPairs();
 
@@ -76,15 +133,20 @@ namespace LoopExporter
         mf.setTicksPerQuarterNote(TPQ);
         mf.addTrack(track);
 
+        static std::atomic<uint32_t> exportSeq { 0 };
+        const uint32_t uid = ++exportSeq;
         const auto outFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                                 .getChildFile("OldSchoolBox_4bar_" + juce::String(static_cast<int>(std::round(safeBpm))) + "bpm.mid");
+                                 .getChildFile("OldSchoolBox_4bar_" + juce::String(static_cast<int>(std::round(safeBpm)))
+                                               + "bpm_" + juce::String(uid) + ".mid");
         juce::TemporaryFile tmpOut(outFile);
+        bool writeOk = false;
         if (auto stream = tmpOut.getFile().createOutputStream())
         {
-            mf.writeTo(*stream);
+            writeOk = mf.writeTo(*stream);
             stream->flush();
         }
-        tmpOut.overwriteTargetFileWithTemporary();
+        if (!writeOk || !tmpOut.overwriteTargetFileWithTemporary())
+            return {};
         return outFile;
     }
 
@@ -94,7 +156,7 @@ namespace LoopExporter
                                      float bpm,
                                      double sampleRate = 44100.0)
     {
-        const double safeBpm = std::clamp(static_cast<double>(bpm), 40.0, 260.0);
+        const double safeBpm = std::clamp(static_cast<double>(bpm), 40.0, 240.0);
         const double sr = (sampleRate >= 22050.0) ? sampleRate : 44100.0;
         const int totalSamples = static_cast<int>(std::ceil((16.0 * 60.0 / safeBpm) * sr)); // 4 bars = 16 beats
         constexpr int blockSize = 512;
@@ -108,6 +170,7 @@ namespace LoopExporter
         {
             seq.mute[static_cast<size_t>(ch)].store(srcSeq.mute[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
             seq.solo[static_cast<size_t>(ch)].store(srcSeq.solo[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            seq.autoVar[static_cast<size_t>(ch)].store(srcSeq.autoVar[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
         }
 
         VoiceBank voices(apvts);
@@ -137,21 +200,29 @@ namespace LoopExporter
         juce::AudioBuffer<float> outBuf(2, totalSamples);
         outBuf.clear();
 
-        // 2-Pass Seamless Loop Wrap-Around: pass 0 warms up voice/decay tails so bar 1
-        // starts with natural wrapped tails, and pass 1 is written to the 24-bit WAV!
+        // 2-Pass Seamless Loop Wrap-Around: cap global step strictly < 64 in BOTH Pass 0 and Pass 1
+        // so neither fractional-sample BPMs nor negative step-0 micro-timing ever double-trigger Beat 1.
         juce::AudioBuffer<float> scratch(2, blockSize);
         float tmpL[blockSize], tmpR[blockSize];
         for (int pass = 0; pass < 2; ++pass)
         {
-            int pos = 0;
-            while (pos < totalSamples)
+            if (pass == 1)
             {
-                const int n = std::min(blockSize, totalSamples - pos);
+                ppq = 0.0;
+                lastSteps.fill(-1);
+                prevBar = -1;
+            }
+            const int passLen = totalSamples;
+            int pos = 0;
+            while (pos < passLen)
+            {
+                const int n = std::min(blockSize, passLen - pos);
                 TransportSync::EventQueue evQ;
                 TransportSync::process(nullptr, seq, voices, lastSteps, prevBar, swing,
                                        dummyScenes.data(), snap, rng, nullptr, pendingMidi,
                                        vis, nullptr, 0.0f, 0.0f,
-                                       true, ppq, static_cast<float>(safeBpm), sr, n, &evQ);
+                                       true, ppq, static_cast<float>(safeBpm), sr, n, &evQ,
+                                       nullptr, nullptr, nullptr, nullptr, /*maxGlobalStepExclusive=*/64);
 
                 scratch.clear();
                 float* outL = scratch.getWritePointer(0);
@@ -215,10 +286,14 @@ namespace LoopExporter
             }
         }
 
+        static std::atomic<uint32_t> wavExportSeq { 0 };
+        const uint32_t uid = ++wavExportSeq;
         const auto outFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                                 .getChildFile("OldSchoolBox_4bar_" + juce::String(static_cast<int>(std::round(safeBpm))) + "bpm.wav");
+                                 .getChildFile("OldSchoolBox_4bar_" + juce::String(static_cast<int>(std::round(safeBpm)))
+                                               + "bpm_" + juce::String(uid) + ".wav");
         juce::TemporaryFile tmpOut(outFile);
         juce::WavAudioFormat wav;
+        bool writeOk = false;
         if (auto stream = std::unique_ptr<juce::OutputStream>(tmpOut.getFile().createOutputStream()))
         {
             const auto opts = juce::AudioFormatWriterOptions{}
@@ -226,9 +301,10 @@ namespace LoopExporter
                                   .withNumChannels(2)
                                   .withBitsPerSample(24);
             if (auto writer = wav.createWriterFor(stream, opts))
-                writer->writeFromAudioSampleBuffer(outBuf, 0, totalSamples);
+                writeOk = writer->writeFromAudioSampleBuffer(outBuf, 0, totalSamples);
         }
-        tmpOut.overwriteTargetFileWithTemporary();
+        if (!writeOk || !tmpOut.overwriteTargetFileWithTemporary())
+            return {};
         return outFile;
     }
 
@@ -250,7 +326,7 @@ namespace LoopExporter
         if (!targetDir.isDirectory() && !targetDir.createDirectory())
             return 0;
 
-        const double safeBpm = std::clamp(static_cast<double>(bpm), 40.0, 260.0);
+        const double safeBpm = std::clamp(static_cast<double>(bpm), 40.0, 240.0);
         const double sr = (sampleRate >= 22050.0) ? sampleRate : 44100.0;
         const int totalSamples = static_cast<int>(std::ceil((16.0 * 60.0 / safeBpm) * sr));
         constexpr int blockSize = 512;
@@ -264,6 +340,7 @@ namespace LoopExporter
         {
             seq.mute[static_cast<size_t>(ch)].store(srcSeq.mute[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
             seq.solo[static_cast<size_t>(ch)].store(srcSeq.solo[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            seq.autoVar[static_cast<size_t>(ch)].store(srcSeq.autoVar[static_cast<size_t>(ch)].load(std::memory_order_relaxed), std::memory_order_relaxed);
         }
 
         const bool smpMuteA = srcSamplerMute ? (*srcSamplerMute)[0].load(std::memory_order_relaxed) : false;
@@ -271,8 +348,9 @@ namespace LoopExporter
         const bool smpSoloA = srcSamplerSolo ? (*srcSamplerSolo)[0].load(std::memory_order_relaxed) : false;
         const bool smpSoloB = srcSamplerSolo ? (*srcSamplerSolo)[1].load(std::memory_order_relaxed) : false;
         const bool anySmpSolo = smpSoloA || smpSoloB;
-        const bool smpAudA = anySmpSolo ? smpSoloA : !smpMuteA;
-        const bool smpAudB = anySmpSolo ? smpSoloB : !smpMuteB;
+        const bool anyGlobalSolo = anySmpSolo || seq.anyChannelSolo();
+        const bool smpAudA = anyGlobalSolo ? (smpSoloA && !smpMuteA) : !smpMuteA;
+        const bool smpAudB = anyGlobalSolo ? (smpSoloB && !smpMuteB) : !smpMuteB;
 
         BeatLfoBank lfoCopy;
         if (srcLfo != nullptr)
@@ -292,7 +370,7 @@ namespace LoopExporter
         VoiceBank voices(apvts);
         voices.prepare(sr);
         voices.setActiveBpm(static_cast<float>(safeBpm));
-        voices.setKickAudible(seq.isChannelAudible(OsbBus::KICK) && !anySmpSolo);
+        voices.setKickAudible(seq.isChannelAudible(OsbBus::KICK, anySmpSolo));
         if (srcLfo != nullptr) voices.setLfoBank(&lfoCopy);
 
         ChannelInsertFx fxCopy;
@@ -430,6 +508,8 @@ namespace LoopExporter
         if (renderA) { stemSamplerA.setSize(2, totalSamples); stemSamplerA.clear(); }
         if (renderB) { stemSamplerB.setSize(2, totalSamples); stemSamplerB.clear(); }
 
+        // Cap global step strictly < 64 in BOTH Pass 0 and Pass 1 so neither fractional-sample BPMs
+        // nor negative step-0 micro-timing ever double-trigger Beat 1 at the loop boundary.
         const double ppqPerSmp = safeBpm / (60.0 * sr);
         float tmpL[blockSize], tmpR[blockSize], samplerDuckBuf[blockSize];
         for (int pass = 0; pass < 2; ++pass)
@@ -441,16 +521,18 @@ namespace LoopExporter
                 lastSteps.fill(-1);
                 prevBar = -1;
             }
+            const int passLen = totalSamples;
             int pos = 0;
-            while (pos < totalSamples)
+            while (pos < passLen)
             {
-                const int n = std::min(blockSize, totalSamples - pos);
+                const int n = std::min(blockSize, passLen - pos);
                 const double blockStartPpq = ppq;
                 TransportSync::EventQueue evQ;
                 TransportSync::process(nullptr, seq, voices, lastSteps, prevBar, swing,
                                        dummyScenes.data(), snap, rng, nullptr, pendingMidi,
                                        vis, nullptr, 0.0f, 0.0f,
-                                       true, ppq, static_cast<float>(safeBpm), sr, n, &evQ);
+                                       true, ppq, static_cast<float>(safeBpm), sr, n, &evQ,
+                                       nullptr, nullptr, nullptr, nullptr, /*maxGlobalStepExclusive=*/64, anySmpSolo);
                 if (srcLfo != nullptr) lfoCopy.update(blockStartPpq);
                 busA.consumeManualTrigger(chaosABank);
                 busB.consumeManualTrigger(chaosBBank);
@@ -493,7 +575,7 @@ namespace LoopExporter
 
                     for (int b = 0; b < OsbBus::COUNT; ++b)
                     {
-                        const bool audible = seq.isChannelAudible(b) && !anySmpSolo;
+                        const bool audible = seq.isChannelAudible(b, anySmpSolo);
                         const bool tailAlive = fxCopy.hasAudibleTail(b) || slotFxCopy.hasAudibleTail(b);
                         if (!audible && !tailAlive)
                         {
@@ -508,7 +590,11 @@ namespace LoopExporter
                         if (audible)
                             voices.renderBus(b, tmpL, tmpR, subN, 1.0f);
                         else if (b >= OsbBus::TOM)
-                            voices.renderBus(b, nullptr, nullptr, subN, 0.0f);
+                        {
+                            voices.renderBus(b, tmpL, tmpR, subN, 0.0f);
+                            std::memset(tmpL, 0, static_cast<size_t>(subN) * sizeof(float));
+                            std::memset(tmpR, 0, static_cast<size_t>(subN) * sizeof(float));
+                        }
 
                         const float chVol = audible ? vol[static_cast<size_t>(b)] : 0.0f;
                         const float p  = std::clamp(pan[static_cast<size_t>(b)], 0.0f, 1.0f);
@@ -601,6 +687,7 @@ namespace LoopExporter
             const auto outFile = targetDir.getChildFile(
                 juce::String(stemName) + "_" + juce::String(bpmInt) + "bpm.wav");
             juce::TemporaryFile tmpOut(outFile);
+            bool writeOk = false;
             if (auto stream = std::unique_ptr<juce::OutputStream>(tmpOut.getFile().createOutputStream()))
             {
                 const auto opts = juce::AudioFormatWriterOptions{}
@@ -608,12 +695,10 @@ namespace LoopExporter
                                       .withNumChannels(2)
                                       .withBitsPerSample(24);
                 if (auto writer = wav.createWriterFor(stream, opts))
-                {
-                    writer->writeFromAudioSampleBuffer(buf, 0, totalSamples);
-                    ++written;
-                }
+                    writeOk = writer->writeFromAudioSampleBuffer(buf, 0, totalSamples);
             }
-            tmpOut.overwriteTargetFileWithTemporary();
+            if (writeOk && tmpOut.overwriteTargetFileWithTemporary())
+                ++written;
         };
 
         for (int b = 0; b < OsbBus::COUNT; ++b)

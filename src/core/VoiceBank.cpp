@@ -18,6 +18,90 @@ VoiceBank::VoiceBank(juce::AudioProcessorValueTreeState& a) : apvts(a)
     bass[1].setSubMix(0.0f);
     bass[1].setPhaseReset(false);
     bass[1].setOutputHighPassHz(135.0f);
+
+    // Cache all hot-path APVTS raw pointers & ranged parameters once (zero string hashing on audio thread)
+    auto cacheRaw = [&](const char* id) { return apvts.getRawParameterValue(id); };
+    auto cacheRanged = [&](const char* id) { return dynamic_cast<juce::RangedAudioParameter*>(apvts.getParameter(id)); };
+    pCache.tight          = cacheRaw(ParamId::TIGHT);
+    pCache.kickTune       = cacheRaw(ParamId::KICK_TUNE);
+    pCache.kickDecay      = cacheRaw(ParamId::KICK_DECAY);
+    pCache.kickPunch      = cacheRaw(ParamId::KICK_PUNCH);
+    pCache.kickPitchEnv   = cacheRaw(ParamId::KICK_PITCHENV);
+    pCache.kickDrive      = cacheRaw(ParamId::KICK_DRIVE);
+    pCache.kickSub        = cacheRaw(ParamId::KICK_SUB);
+    pCache.kickRumble     = cacheRaw(ParamId::KICK_RUMBLE);
+    pCache.snareTune      = cacheRaw(ParamId::SNARE_TUNE);
+    pCache.snareDecay     = cacheRaw(ParamId::SNARE_DECAY);
+    pCache.snareSnap      = cacheRaw(ParamId::SNARE_SNAP);
+    pCache.snareNoise     = cacheRaw(ParamId::SNARE_NOISE);
+    pCache.hatsDecay      = cacheRaw(ParamId::HATS_DECAY);
+    pCache.hatsTone       = cacheRaw(ParamId::HATS_TONE);
+    pCache.hatsBody       = cacheRaw(ParamId::HATS_BODY);
+    pCache.tomTune        = cacheRaw(ParamId::TOM_TUNE);
+    pCache.tomDecay       = cacheRaw(ParamId::TOM_DECAY);
+    pCache.tomPitchEnv    = cacheRaw(ParamId::TOM_PITCHENV);
+    pCache.tomAttack      = cacheRaw(ParamId::TOM_ATTACK);
+    pCache.perc1Tune      = cacheRaw(ParamId::PERC1_TUNE);
+    pCache.perc1Decay     = cacheRaw(ParamId::PERC1_DECAY);
+    pCache.perc1Detune    = cacheRaw(ParamId::PERC1_DETUNE);
+    pCache.perc1Drive     = cacheRaw(ParamId::PERC1_DRIVE);
+    pCache.perc2Tune      = cacheRaw(ParamId::PERC2_TUNE);
+    pCache.perc2Decay     = cacheRaw(ParamId::PERC2_DECAY);
+    pCache.perc2Noise     = cacheRaw(ParamId::PERC2_NOISE);
+    pCache.perc2Pitch     = cacheRaw(ParamId::PERC2_PITCH);
+    pCache.bass1Cutoff    = cacheRaw(ParamId::BASS1_CUTOFF);
+    pCache.bass1Reso      = cacheRaw(ParamId::BASS1_RESO);
+    pCache.bass1EnvMod    = cacheRaw(ParamId::BASS1_ENVMOD);
+    pCache.bass1Decay     = cacheRaw(ParamId::BASS1_DECAY);
+    pCache.bass1Accent    = cacheRaw(ParamId::BASS1_ACCENT);
+    pCache.bass2Cutoff    = cacheRaw(ParamId::BASS2_CUTOFF);
+    pCache.bass2Reso      = cacheRaw(ParamId::BASS2_RESO);
+    pCache.bass2EnvMod    = cacheRaw(ParamId::BASS2_ENVMOD);
+    pCache.bass2Decay     = cacheRaw(ParamId::BASS2_DECAY);
+    pCache.bass2Accent    = cacheRaw(ParamId::BASS2_ACCENT);
+    pCache.scGhost        = cacheRaw(ParamId::SC_GHOST);
+    pCache.scBass1        = cacheRaw(ParamId::SC_BASS1);
+    pCache.scBass2        = cacheRaw(ParamId::SC_BASS2);
+    pCache.scRelease      = cacheRaw(ParamId::SC_RELEASE);
+    pCache.scHold         = cacheRaw(ParamId::SC_HOLD);
+    pCache.scCurve        = cacheRaw(ParamId::SC_CURVE);
+    pCache.scSync         = cacheRaw(ParamId::SC_SYNC);
+    pCache.scFxDepth      = cacheRaw(ParamId::SC_FX_DEPTH);
+    pCache.scSamplerDepth = cacheRaw(ParamId::SC_SAMPLER_DEPTH);
+    pCache.scTomDepth     = cacheRaw(ParamId::SC_TOM_DEPTH);
+    pCache.scBass1LowBand = cacheRaw(ParamId::SC_BASS1_LOWBAND);
+    pCache.scBass2LowBand = cacheRaw(ParamId::SC_BASS2_LOWBAND);
+    pCache.scShelfHz      = cacheRaw(ParamId::SC_SHELF_HZ);
+    pCache.modParam[0][0] = cacheRanged(ParamId::KICK_TUNE);
+    pCache.modParam[0][1] = cacheRanged(ParamId::KICK_DECAY);
+    pCache.modParam[1][0] = cacheRanged(ParamId::SNARE_TUNE);
+    pCache.modParam[1][1] = cacheRanged(ParamId::SNARE_SNAP);
+    pCache.modParam[2][0] = cacheRanged(ParamId::HATS_DECAY);
+    pCache.modParam[2][1] = cacheRanged(ParamId::HATS_TONE);
+    pCache.modParam[3][0] = cacheRanged(ParamId::TOM_TUNE);
+    pCache.modParam[3][1] = cacheRanged(ParamId::TOM_DECAY);
+    pCache.modParam[4][0] = cacheRanged(ParamId::PERC1_TUNE);
+    pCache.modParam[4][1] = cacheRanged(ParamId::PERC1_DRIVE);
+    pCache.modParam[5][0] = cacheRanged(ParamId::PERC2_TUNE);
+    pCache.modParam[5][1] = cacheRanged(ParamId::PERC2_PITCH);
+    pCache.modParam[6][0] = cacheRanged(ParamId::BASS1_CUTOFF);
+    pCache.modParam[6][1] = cacheRanged(ParamId::BASS1_RESO);
+    pCache.modParam[7][0] = cacheRanged(ParamId::BASS2_CUTOFF);
+    pCache.modParam[7][1] = cacheRanged(ParamId::BASS2_RESO);
+}
+
+float VoiceBank::moddedCached(int ch, int targetSlot, const std::atomic<float>* rawPtr) const
+{
+    const float v = loadRaw(rawPtr);
+    if (!lfoBank) return v;
+    const float off = lfoBank->getOffsetFor(ch, targetSlot);
+    if (std::abs(off) < 1.0e-5f) return v;
+    if (auto* p = pCache.modParam[ch][targetSlot])
+    {
+        const float norm = std::clamp(p->convertTo0to1(v) + off, 0.0f, 1.0f);
+        return p->convertFrom0to1(norm);
+    }
+    return v;
 }
 
 float VoiceBank::raw(const char* id) const
@@ -103,31 +187,34 @@ void VoiceBank::trigger(int ch, float vel)
     if (validBus(ch))
         channelVelocity[busIndex(ch)] = vel;
     // TIGHT performance macro: tightens all 6 drum decays to 0.62x for instant pre-drop punch!
-    const float tightDec = (raw(ParamId::TIGHT) > 0.5f) ? 0.62f : 1.0f;
+    const float tightDec = (loadRaw(pCache.tight) > 0.5f) ? 0.62f : 1.0f;
     switch (ch)
     {
         case OsbBus::KICK:
-            kick.setParams({ modded(0, 0, ParamId::KICK_TUNE), modded(0, 1, ParamId::KICK_DECAY) * tightDec,
-                             raw(ParamId::KICK_PUNCH), raw(ParamId::KICK_PITCHENV),
-                             raw(ParamId::KICK_DRIVE), raw(ParamId::KICK_SUB),
-                             raw(ParamId::KICK_RUMBLE) });
+            kick.setParams({ moddedCached(0, 0, pCache.kickTune), moddedCached(0, 1, pCache.kickDecay) * tightDec,
+                             loadRaw(pCache.kickPunch), loadRaw(pCache.kickPitchEnv),
+                             loadRaw(pCache.kickDrive), loadRaw(pCache.kickSub),
+                             loadRaw(pCache.kickRumble) });
             kick.trigger(vel);
             kickTriggeredFlag = true;
 
             // Trigger sidechain duckers (respecting Ghost Kick vs Post-Mute Kick toggle)
-            if (raw(ParamId::SC_GHOST) > 0.5f || kickAudible)
+            if (loadRaw(pCache.scGhost) > 0.5f || kickAudible)
             {
-                const float scAmt1   = raw(ParamId::SC_BASS1);
-                const float scAmt2   = raw(ParamId::SC_BASS2);
-                const float scHold   = raw(ParamId::SC_HOLD);
-                const int   scCurve  = static_cast<int>(std::lround(raw(ParamId::SC_CURVE)));
-                const int   scSync   = static_cast<int>(std::lround(raw(ParamId::SC_SYNC)));
+                const float scAmt1   = loadRaw(pCache.scBass1);
+                const float scAmt2   = loadRaw(pCache.scBass2);
+                const float scHold   = loadRaw(pCache.scHold);
+                const int   scCurve  = static_cast<int>(std::lround(loadRaw(pCache.scCurve)));
+                const int   scSync   = static_cast<int>(std::lround(loadRaw(pCache.scSync)));
                 // BPM-synced release divisions: 0=FREE, 1=1/16, 2=1/8, 3=1/8d, 4=1/4, 5=1/2
                 static constexpr float kSyncMul[6] = { 0.0f, 0.25f, 0.50f, 0.75f, 1.0f, 2.0f };
-                const float beatSec  = 60.0f / std::max(20.0f, activeBpm);
-                const float scRel    = (scSync > 0 && scSync < 6)
-                    ? std::clamp(beatSec * kSyncMul[scSync] * 0.45f, 0.015f, 0.80f)
-                    : raw(ParamId::SC_RELEASE);
+                const float beatSec   = 60.0f / std::max(20.0f, activeBpm);
+                // Shaped curves (LIN/S-CURVE/CONVEX) finish recovery in 2.6 * relSec, whereas EXP
+                // decays to ~-20 dB in 2.2 * relSec; scale by 1/2.6 so shaped curves land exactly on-grid.
+                const float syncScale = (scCurve == 0) ? 0.45f : (1.0f / 2.6f);
+                const float scRel     = (scSync > 0 && scSync < 6)
+                    ? std::clamp(beatSec * kSyncMul[scSync] * syncScale, 0.015f, 0.80f)
+                    : loadRaw(pCache.scRelease);
 
                 for (auto& sc : sidechain)
                 {
@@ -138,19 +225,19 @@ void VoiceBank::trigger(int ch, float vel)
                 if (scAmt1 > 0.001f) sidechain[0].trigger(scAmt1);
                 if (scAmt2 > 0.001f) sidechain[1].trigger(scAmt2);
 
-                const float fxDepth = raw(ParamId::SC_FX_DEPTH);
+                const float fxDepth = loadRaw(pCache.scFxDepth);
                 fxDuck.setRelease(storedSampleRate, scRel);
                 fxDuck.setHold(storedSampleRate, scHold * 0.5f);
                 fxDuck.setCurve(scCurve);
                 if (fxDepth > 0.001f) fxDuck.trigger(fxDepth * vel);
 
-                const float smpDepth = raw(ParamId::SC_SAMPLER_DEPTH);
+                const float smpDepth = loadRaw(pCache.scSamplerDepth);
                 samplerDuck.setRelease(storedSampleRate, scRel);
                 samplerDuck.setHold(storedSampleRate, scHold * 0.5f);
                 samplerDuck.setCurve(scCurve);
                 if (smpDepth > 0.001f) samplerDuck.trigger(smpDepth * vel);
 
-                const float tomDepth = raw(ParamId::SC_TOM_DEPTH);
+                const float tomDepth = loadRaw(pCache.scTomDepth);
                 for (auto& td : tomPercDuck)
                 {
                     td.setRelease(storedSampleRate, scRel);
@@ -162,28 +249,28 @@ void VoiceBank::trigger(int ch, float vel)
             break;
 
         case OsbBus::SNARE:
-            snare.setParams({ modded(1, 0, ParamId::SNARE_TUNE), raw(ParamId::SNARE_DECAY) * tightDec,
-                              modded(1, 1, ParamId::SNARE_SNAP), raw(ParamId::SNARE_NOISE) });
+            snare.setParams({ moddedCached(1, 0, pCache.snareTune), loadRaw(pCache.snareDecay) * tightDec,
+                              moddedCached(1, 1, pCache.snareSnap), loadRaw(pCache.snareNoise) });
             snare.trigger(vel); break;
 
         case OsbBus::HAT:
-            hats.setParams({ modded(2, 0, ParamId::HATS_DECAY) * tightDec, modded(2, 1, ParamId::HATS_TONE),
-                             raw(ParamId::HATS_BODY) });
+            hats.setParams({ moddedCached(2, 0, pCache.hatsDecay) * tightDec, moddedCached(2, 1, pCache.hatsTone),
+                             loadRaw(pCache.hatsBody) });
             hats.trigger(vel); break;
 
         case OsbBus::TOM:
-            tom.setParams({ modded(3, 0, ParamId::TOM_TUNE), modded(3, 1, ParamId::TOM_DECAY) * tightDec,
-                            raw(ParamId::TOM_PITCHENV), raw(ParamId::TOM_ATTACK) });
+            tom.setParams({ moddedCached(3, 0, pCache.tomTune), moddedCached(3, 1, pCache.tomDecay) * tightDec,
+                            loadRaw(pCache.tomPitchEnv), loadRaw(pCache.tomAttack) });
             tom.trigger(vel); break;
 
         case OsbBus::PERC1:
-            perc1.setParams({ modded(4, 0, ParamId::PERC1_TUNE), raw(ParamId::PERC1_DECAY) * tightDec,
-                              raw(ParamId::PERC1_DETUNE), modded(4, 1, ParamId::PERC1_DRIVE) });
+            perc1.setParams({ moddedCached(4, 0, pCache.perc1Tune), loadRaw(pCache.perc1Decay) * tightDec,
+                              loadRaw(pCache.perc1Detune), moddedCached(4, 1, pCache.perc1Drive) });
             perc1.trigger(vel); break;
 
         case OsbBus::PERC2:
-            perc2.setParams({ modded(5, 0, ParamId::PERC2_TUNE), raw(ParamId::PERC2_DECAY) * tightDec,
-                              raw(ParamId::PERC2_NOISE), modded(5, 1, ParamId::PERC2_PITCH) });
+            perc2.setParams({ moddedCached(5, 0, pCache.perc2Tune), loadRaw(pCache.perc2Decay) * tightDec,
+                              loadRaw(pCache.perc2Noise), moddedCached(5, 1, pCache.perc2Pitch) });
             perc2.trigger(vel); break;
 
         default: break;
@@ -204,13 +291,13 @@ void VoiceBank::triggerBass303(int idx, int midiNote, float vel, bool slide, boo
 
         // Read and apply 303 params for this bass channel (with BeatLfo modulation!)
         if (idx == 0)
-            bass[0].setParams({ modded(6, 0, ParamId::BASS1_CUTOFF), modded(6, 1, ParamId::BASS1_RESO),
-                                raw(ParamId::BASS1_ENVMOD), raw(ParamId::BASS1_DECAY),
-                                raw(ParamId::BASS1_ACCENT) });
+            bass[0].setParams({ moddedCached(6, 0, pCache.bass1Cutoff), moddedCached(6, 1, pCache.bass1Reso),
+                                loadRaw(pCache.bass1EnvMod), loadRaw(pCache.bass1Decay),
+                                loadRaw(pCache.bass1Accent) });
         else
-            bass[1].setParams({ modded(7, 0, ParamId::BASS2_CUTOFF), modded(7, 1, ParamId::BASS2_RESO),
-                                raw(ParamId::BASS2_ENVMOD), raw(ParamId::BASS2_DECAY),
-                                raw(ParamId::BASS2_ACCENT) });
+            bass[1].setParams({ moddedCached(7, 0, pCache.bass2Cutoff), moddedCached(7, 1, pCache.bass2Reso),
+                                loadRaw(pCache.bass2EnvMod), loadRaw(pCache.bass2Decay),
+                                loadRaw(pCache.bass2Accent) });
 
         bass[bassIndex(idx)].trigger303(midiNote, vel, slide, accent);
     }
@@ -227,7 +314,7 @@ void VoiceBank::panicSilence()
     hats.choke();
     bass[0].noteOff();
     bass[1].noteOff();
-    kick.prepare(storedSampleRate);
+    kick.reset();
     snare.prepare(storedSampleRate);
     tom.prepare(storedSampleRate);
     perc1.prepare(storedSampleRate);
@@ -268,8 +355,8 @@ void VoiceBank::renderBus(int ch, float* L, float* R, int n, float vol)
     const auto tpIdx = isTomPerc ? static_cast<std::size_t>(ch - OsbBus::TOM) : std::size_t {};
     if (isBass)
     {
-        lowBandDuck[sc] = raw(sc == 0 ? ParamId::SC_BASS1_LOWBAND : ParamId::SC_BASS2_LOWBAND) > 0.5f;
-        duckShelf[sc].setFrequency(static_cast<double>(raw(ParamId::SC_SHELF_HZ)));
+        lowBandDuck[sc] = loadRaw(sc == 0 ? pCache.scBass1LowBand : pCache.scBass2LowBand) > 0.5f;
+        duckShelf[sc].setFrequency(static_cast<double>(loadRaw(pCache.scShelfHz)));
     }
     const float lbTarget = (isBass && lowBandDuck[sc]) ? 1.0f : 0.0f;
 
@@ -330,20 +417,20 @@ void VoiceBank::renderBus(int ch, float* L, float* R, int n, float vol)
     // Refresh Kick & Bass params every buffer so live tweaks (RUMBLE/DRIVE/CUTOFF/RESO) & BeatLfo track smoothly
     if (ch == OsbBus::KICK)
     {
-        const float tightDec = (raw(ParamId::TIGHT) > 0.5f) ? 0.62f : 1.0f;
-        kick.setParams({ modded(0, 0, ParamId::KICK_TUNE), modded(0, 1, ParamId::KICK_DECAY) * tightDec,
-                         raw(ParamId::KICK_PUNCH), raw(ParamId::KICK_PITCHENV),
-                         raw(ParamId::KICK_DRIVE), raw(ParamId::KICK_SUB),
-                         raw(ParamId::KICK_RUMBLE) });
+        const float tightDec = (loadRaw(pCache.tight) > 0.5f) ? 0.62f : 1.0f;
+        kick.setParams({ moddedCached(0, 0, pCache.kickTune), moddedCached(0, 1, pCache.kickDecay) * tightDec,
+                         loadRaw(pCache.kickPunch), loadRaw(pCache.kickPitchEnv),
+                         loadRaw(pCache.kickDrive), loadRaw(pCache.kickSub),
+                         loadRaw(pCache.kickRumble) });
     }
     else if (ch == OsbBus::BASS1)
-        bass[0].setParams({ modded(6, 0, ParamId::BASS1_CUTOFF), modded(6, 1, ParamId::BASS1_RESO),
-                            raw(ParamId::BASS1_ENVMOD), raw(ParamId::BASS1_DECAY),
-                            raw(ParamId::BASS1_ACCENT) });
+        bass[0].setParams({ moddedCached(6, 0, pCache.bass1Cutoff), moddedCached(6, 1, pCache.bass1Reso),
+                            loadRaw(pCache.bass1EnvMod), loadRaw(pCache.bass1Decay),
+                            loadRaw(pCache.bass1Accent) });
     else if (ch == OsbBus::BASS2)
-        bass[1].setParams({ modded(7, 0, ParamId::BASS2_CUTOFF), modded(7, 1, ParamId::BASS2_RESO),
-                            raw(ParamId::BASS2_ENVMOD), raw(ParamId::BASS2_DECAY),
-                            raw(ParamId::BASS2_ACCENT) });
+        bass[1].setParams({ moddedCached(7, 0, pCache.bass2Cutoff), moddedCached(7, 1, pCache.bass2Reso),
+                            loadRaw(pCache.bass2EnvMod), loadRaw(pCache.bass2Decay),
+                            loadRaw(pCache.bass2Accent) });
 
     switch (ch)
     {

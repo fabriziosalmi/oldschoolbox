@@ -662,7 +662,7 @@ def ch_voices(doc: Doc) -> None:
         f"{n(round(-20 * math.log10(1 - v('fxduck_amt')), 1))} dB at the peak of the duck. The `SC` menu in the "
         "Master section exposes Sidechain Pro controls: peak hold (0 to 80 ms), four release curves (`EXP`, `LIN`, "
         "`S-CURVE`, `CONVEX`), tempo-synced release (`FREE`, `1/16`, `1/8`, `1/8d`, `1/4`, `1/2`), ghost kick "
-        "(duck even when `KICK` is muted), selectable low-band shelf frequency (`sc_shelf_hz`, 80 to 350 Hz) and "
+        "(duck even when `KICK` is muted), selectable low-band shelf frequency (`sc_shelf_hz`, 80 to 320 Hz) and "
         "independent ducking depths for master FX (`sc_fx_depth`), samplers (`sc_sampler_depth`) and tom/percussion "
         "buses (`sc_tom_depth`).",
         f"$A$ è `sc_bass1` o `sc_bass2` e $v$ la velocity del kick. A velocity massima il segnale wet degli effetti "
@@ -670,7 +670,7 @@ def ch_voices(doc: Doc) -> None:
         "sezione Master espone i controlli Sidechain Pro: peak hold (da 0 a 80 ms), quattro curve di rilascio "
         "(`EXP`, `LIN`, `S-CURVE`, `CONVEX`), rilascio sincronizzato al BPM (`FREE`, `1/16`, `1/8`, `1/8d`, `1/4`, "
         "`1/2`), ghost kick (duck anche con `KICK` in mute), frequenza del low-band shelf selezionabile "
-        "(`sc_shelf_hz`, da 80 a 350 Hz) e profondità indipendenti per effetti master (`sc_fx_depth`), sampler "
+        "(`sc_shelf_hz`, da 80 a 320 Hz) e profondità indipendenti per effetti master (`sc_fx_depth`), sampler "
         "(`sc_sampler_depth`) e bus tom/percussioni (`sc_tom_depth`)."))
 
 
@@ -972,12 +972,12 @@ def ch_strip(doc: Doc) -> None:
     doc.h2("Insert effects (8 x 2) and assignable 1S FX (10 slots)", "Effetti insert (8 x 2) e 1S FX assegnabile (10 slot)")
     doc.p(T(
         "Each strip header has two icon toggles, `FX1` and `FX2`, plus a `[1S]` button before `LFO`. Nonlinear "
-        "saturation inserts (`KICK` FX1/FX2, `TOM` FX1/FX2, `BASS`/`ACID` FX1/FX2) run pre-fader in mono so "
+        "saturation inserts (`KICK` FX1/FX2, `SNARE` FX2, `TOM` FX2, `BASS`/`ACID` FX1/FX2) run pre-fader in mono so "
         "adjusting the channel `VOL` fader never alters their distortion character; stereo/time inserts run "
         "post-fader. All effects ramp over "
         f"{n(v('ramp_s') * 1000)} ms when toggled, and delay and reverb tails ring out naturally after bypass.",
         "L'intestazione di ogni canale ha due toggle a icona, `FX1` e `FX2`, più un pulsante `[1S]` prima di `LFO`. "
-        "Gli insert non lineari di saturazione (`KICK` FX1/FX2, `TOM` FX1/FX2, `BASS`/`ACID` FX1/FX2) girano "
+        "Gli insert non lineari di saturazione (`KICK` FX1/FX2, `SNARE` FX2, `TOM` FX2, `BASS`/`ACID` FX1/FX2) girano "
         "pre-fader in mono così muovere il fader `VOL` non cambia la distorsione; gli insert stereo/temporali girano "
         f"post-fader. Tutti gli effetti entrano con una rampa di {n(v('ramp_s') * 1000)} ms e le code di delay e "
         "riverbero si spengono naturalmente dopo il bypass."))
@@ -1568,11 +1568,13 @@ def ch_host(doc: Doc) -> None:
         for spec, ids in sorted(by_kind.items(), key=lambda kv: kv[0][1]):
             if spec[0] == kind:
                 extra = f" ({T('slope', 'pendenza')} {n(spec[1])})" if kind == "Drive" else ""
-                rows.append([f"`{kind}`{extra}", desc[kind][0], desc[kind][1], collapse(ids)])
+                ex = f"{ht.text('Drive', 1.0, spec[1])}, {ht.text('Drive', 0.0, spec[1])}" if kind == "Drive" else desc[kind][1]
+                rows.append([f"`{kind}`{extra}", desc[kind][0], ex, collapse(ids)])
     rows.append(["`Percent`", desc["Percent"][0], desc["Percent"][1],
                  T("every other float parameter", "ogni altro parametro float")])
+    int_ids = ", ".join(f"`{p.id_str}`" for p in d["params"] if p.unit_kind == "int")
     rows.append(["`Int`, `Bool`", T("whole index; `Off` / `On`", "indice intero; `Off` / `On`"), "`3`, `On`",
-                 T("`delay_sync`, `chaos_bank`, `chaos_b_bank`; switches", "`delay_sync`, `chaos_bank`, `chaos_b_bank`; interruttori")])
+                 T(f"{int_ids}; switches", f"{int_ids}; interruttori")])
     doc.h2("Display kinds", "Tipi di visualizzazione")
     doc.table([T("Kind", "Tipo"), T("Shows", "Mostra"), T("Example", "Esempio"), T("Parameters", "Parametri")], rows,
               [2, 4, 3, 5])

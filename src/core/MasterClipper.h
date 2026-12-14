@@ -14,6 +14,7 @@ public:
     {
         sampleRate = std::max(8000.0, sr);
         actDecay   = static_cast<float>(std::exp(-1.0 / (0.080 * sampleRate))); // 80 ms meter hold
+        bypassRampStep = static_cast<float>(1.0 / (0.001 * sampleRate)); // 1 ms click-free engage
         reset();
     }
 
@@ -25,6 +26,7 @@ public:
         f1L = f1R = fastTanhIntegral(0.0);
         activity  = 0.0f;
         wasActive = false;
+        bypassMix = 0.0f;
     }
 
     // amount in [0, 1]: 0 = bit-transparent bypass, 1 = tight -3.5 dB soft-knee shave + makeup
@@ -32,6 +34,24 @@ public:
     {
         if (amount <= 0.001f)
         {
+            if (bypassMix > 0.0f)
+            {
+                if (!std::isfinite(L)) L = 0.0f;
+                if (!std::isfinite(R)) R = 0.0f;
+                float s0L = 0.0f, s1L = 0.0f, s0R = 0.0f, s1R = 0.0f;
+                upL.upsample(L, s0L, s1L);
+                upR.upsample(R, s0R, s1R);
+                const float outL = dnL.downsample(s0L, s1L);
+                const float outR = dnR.downsample(s0R, s1R);
+                bypassMix = std::max(0.0f, bypassMix - bypassRampStep);
+                L = L + bypassMix * (outL - L);
+                R = R + bypassMix * (outR - R);
+                if (bypassMix <= 0.0f)
+                    reset();
+                else
+                    activity *= actDecay;
+                return;
+            }
             if (wasActive)
             {
                 upL.reset(); upR.reset();
@@ -39,6 +59,7 @@ public:
                 u1L = u1R = 0.0;
                 f1L = f1R = fastTanhIntegral(0.0);
                 wasActive = false;
+                bypassMix = 0.0f;
             }
             activity *= actDecay;
             return;
@@ -76,8 +97,19 @@ public:
             return dn.downsample(y0, y1);
         };
 
-        L = clipChan(L, upL, dnL, u1L, f1L);
-        R = clipChan(R, upR, dnR, u1R, f1R);
+        const float outL = clipChan(L, upL, dnL, u1L, f1L);
+        const float outR = clipChan(R, upR, dnR, u1R, f1R);
+        if (bypassMix < 1.0f)
+        {
+            bypassMix = std::min(1.0f, bypassMix + bypassRampStep);
+            L = L + bypassMix * (outL - L);
+            R = R + bypassMix * (outR - R);
+        }
+        else
+        {
+            L = outL;
+            R = outR;
+        }
 
         // Track transient shave activity (0..1) for CLIP/shave LED feedback
         const float instAct = std::clamp(maxShave * 2.5f * engage, 0.0f, 1.0f);
@@ -89,6 +121,8 @@ public:
 private:
     double     sampleRate = 44100.0;
     float      actDecay   = 0.9997f;
+    float      bypassRampStep = 1.0f / 220.0f;
+    float      bypassMix  = 0.0f;
     float      activity   = 0.0f;
     bool       wasActive  = false;
     HalfBand2x upL, upR, dnL, dnR;

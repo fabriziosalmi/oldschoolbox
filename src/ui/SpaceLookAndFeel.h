@@ -1214,14 +1214,14 @@ public:
             return;
         }
 
-        // Core screen tabs: SEQ / MATRX / MIX / LFO / SMPL / CHAOS / SCOPE
-        if (text == "SEQ" || text == "MATRX" || text == "MATRIX" || text == "MIX" || text == "LFO"
-            || text == "SMPL" || text == "CHAOS" || text == "SCOPE")
+        // Core screen tabs: SEQ / MATRX / MIX / LFO / SMPL / XY / SCOPE
+        const bool isChaosTab = (btn.getComponentID() == "tabChaosXy");
+        const bool isSmplTab  = (btn.getComponentID() == "tabChaos") || (text == "SMPL");
+        if (isChaosTab || isSmplTab || text == "SEQ" || text == "MATRX" || text == "MATRIX"
+            || text == "MIX" || text == "LFO" || text == "SCOPE")
         {
-            const bool isChaosTab = (text == "CHAOS") && (btn.getComponentID() == "tabChaosXy");
-            const bool isSmplTab  = (text == "SMPL")  || ((text == "CHAOS") && (btn.getComponentID() == "tabChaos"));
-            const bool isChLfo    = (text == "LFO")   && (btn.getComponentID() == "chLfo");
-            if ((text != "CHAOS" || isChaosTab || isSmplTab) && !isChLfo)
+            const bool isChLfo = (text == "LFO") && (btn.getComponentID() == "chLfo");
+            if (!isChLfo)
             {
                 juce::Colour col = SpaceColours::neonGreen;
                 if      (text == "MATRX" || text == "MATRIX") col = SpaceColours::neonCyan;
@@ -1951,7 +1951,7 @@ public:
             g.drawText(text, btn.getLocalBounds(), juce::Justification::centred, false);
             return;
         }
-        if (cid == "isoKill" || text == "HI" || text == "MID" || text == "LOW")
+        if (text == "HI" || text == "MID" || text == "LOW")
         {
             g.setFont(SpaceArt::silkFont(7.6f, true));
             g.setColour(toggled ? juce::Colours::white : (hover ? SpaceColours::txtBright() : SpaceColours::txtMid()));
@@ -1962,7 +1962,8 @@ public:
         float fontSize = 9.0f;
         if ((text.length() == 1 && text.containsOnly("ABCD")) || text == "FILL" || text == "TIGHT")
             fontSize = 10.0f;
-        else if (text == "SELECT" || text == "SEQ" || text == "MATRIX" || text == "MIX" || text == "LFO" || text == "SCOPE")
+        else if (text == "SELECT" || text == "SEQ" || text == "MATRIX" || text == "MIX" || text == "LFO" || text == "SCOPE"
+                 || cid == "tabChaos" || cid == "tabChaosXy")
             fontSize = 8.5f;
         else if (text == "MONO <120" || text == "KILL SUB")
             fontSize = 7.8f;
@@ -1995,8 +1996,8 @@ public:
             g.setColour(toggled ? col : (hover ? SpaceColours::txtBright() : SpaceColours::txtDim()));
         }
         else if (text == "SEQ" || text == "MATRIX" || text == "MIX" || text == "SCOPE"
-                 || (text == "LFO" && btn.getComponentID() != "chLfo")
-                 || (text == "CHAOS" && btn.getComponentID() == "tabChaos"))
+                 || (text == "LFO" && cid != "chLfo")
+                 || cid == "tabChaos" || cid == "tabChaosXy")
             g.setColour(toggled ? SpaceColours::txtBright() : (hover ? SpaceColours::txtMid() : SpaceColours::txtDim()));
         else if (text == "CHAOS" || text == "CHAOS ON")
             g.setColour(toggled ? juce::Colours::white : SpaceColours::themed(SpaceColours::neonMagenta).withAlpha(0.90f));

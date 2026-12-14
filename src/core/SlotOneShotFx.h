@@ -131,6 +131,15 @@ public:
         }
     }
 
+    void clearPendingTriggers() noexcept
+    {
+        for (auto& cfg : config)
+        {
+            cfg.manualTriggerBeats.store(0, std::memory_order_release);
+            cfg.held.store(false, std::memory_order_release);
+        }
+    }
+
     // UI thread: trigger a one-shot burst (default 2 steps = 1/8 note) on slot 0..9
     void requestManualOneShot(int slot, int steps = 2)
     {
@@ -153,9 +162,12 @@ public:
             // full stutter repeat actually plays instead of spending 100% of the step in capture.
             const float param = std::clamp(cfg.param.load(std::memory_order_relaxed), 0.0f, 1.0f);
             const double divBeats = (param >= 0.5f) ? 0.125 : 0.25;
+            const int maxXfade = std::max(8, static_cast<int>(0.002 * sampleRate));
             const int sliceLen = std::clamp(static_cast<int>(std::lround(lastBeatSec * divBeats * sampleRate)),
-                                            64, st.grainSize - 2);
+                                            64, std::max(64, st.grainSize - maxXfade - 2));
             effDur = std::max(effDur, sliceLen * 2);
+            if (st.repeatActive && st.wetEnv > 0.05f)
+                st.swapFade = 0.0f; // click-free 5 ms re-entry on consecutive step-lock retrigger
             st.lockedSliceLen = sliceLen;
             st.repeatCapturePos = 0;
             st.repeatPlayPos = 0;
@@ -163,6 +175,8 @@ public:
         }
         else if (t == TapeStop)
         {
+            if (st.tapeActive && st.wetEnv > 0.05f)
+                st.swapFade = 0.0f; // click-free 5 ms re-entry on consecutive step-lock retrigger
             st.tapeSpeed = 1.0;
             // Start strictly 4 samples behind grainWrite so the 4-pt Hermite stencil (i0..i3)
             // never reads unwritten future/stale slots from the ring buffer.
@@ -247,11 +261,26 @@ public:
     {
         if (slot < 0 || slot >= NUM_SLOTS) return false;
         const auto& st = states[static_cast<size_t>(slot)];
+        const int t = st.activeType;
+        const bool tailBearing = (t == DubThrow || t == CombResonator || t == AcidChorus
+                                  || t == BeatRepeat || t == TapeStop);
         return st.oneShotRemSamples > 0
             || st.contentHold > 0
             || st.tailPeak > 1.0e-4f
-            || std::abs(st.dcOutL) > 5.0e-5f
-            || std::abs(st.dcOutR) > 5.0e-5f;
+            || st.swapFade < 0.999f
+            || (tailBearing && (std::abs(st.dcOutL) > 5.0e-5f || std::abs(st.dcOutR) > 5.0e-5f));
+    }
+
+    // Block-rate fast-skip check: avoids per-sample atomic loads when slot is completely off & idle
+    bool isSlotIdleOff(int slot) const noexcept
+    {
+        if (slot < 0 || slot >= NUM_SLOTS) return true;
+        const auto& cfg = config[static_cast<size_t>(slot)];
+        const auto& st  = states[static_cast<size_t>(slot)];
+        return cfg.type.load(std::memory_order_relaxed) == Off
+            && st.activeType == Off
+            && st.wetEnv <= 1.0e-5f
+            && !hasAudibleTail(slot);
     }
 
     // Process one stereo sample for slot 0..9 (100% RT-safe, zero allocations)
@@ -332,6 +361,7 @@ public:
         if (!wantActive && st.wetEnv <= 1.0e-5f && st.swapFade >= 0.999f
             && (t == Off || t == TransientPunch || t == FormantCarve || (t == AcidChorus && st.contentHold <= 0)))
         {
+            st.dcOutL = st.dcOutR = st.dcPrevL = st.dcPrevR = 0.0f;
             return;
         }
 
@@ -347,27 +377,30 @@ public:
             const bool running = wantActive || (st.repeatActive && st.wetEnv > 0.0f);
             if (running)
             {
+                const int maxXfade = std::max(8, static_cast<int>(0.002 * sampleRate));
                 if (!st.repeatActive)
                 {
                     const double divBeats = (st.smParam >= 0.5f) ? 0.125 : 0.25;
                     st.lockedSliceLen = std::clamp(static_cast<int>(std::lround(beatSec * divBeats * sampleRate)),
-                                                   64, st.grainSize - 2);
+                                                   64, std::max(64, st.grainSize - maxXfade - 2));
                     st.repeatCapturePos = 0;
                     st.repeatPlayPos = 0;
                     st.repeatActive = true;
                 }
-                const int sliceLen = std::clamp(st.lockedSliceLen, 64, st.grainSize - 2);
-                const int xfade = std::min(sliceLen / 4, std::max(8, static_cast<int>(0.002 * sampleRate)));
-                if (st.repeatCapturePos < sliceLen)
+                const int sliceLen = std::clamp(st.lockedSliceLen, 64, std::max(64, st.grainSize - maxXfade - 2));
+                const int xfade = std::min(sliceLen / 4, maxXfade);
+                const int capLen = sliceLen + xfade;
+                // Capture sliceLen + xfade samples so wrapping [sliceLen..sliceLen+xfade-1] onto [0..xfade-1]
+                // yields an exact BPM-locked loop period of sliceLen samples (zero -2 ms/repeat drift!).
+                if (st.repeatCapturePos < capLen)
                 {
                     const int cp = st.repeatCapturePos;
                     st.grainL[static_cast<size_t>(cp)] = dryL;
                     st.grainR[static_cast<size_t>(cp)] = dryR;
                     ++st.repeatCapturePos;
-                    // Seamless overlap-fade into grain[0..xfade-1] at the end of capture (zero splice drop!)
-                    if (cp >= sliceLen - xfade)
+                    if (cp >= sliceLen)
                     {
-                        const int k = cp - (sliceLen - xfade);
+                        const int k = cp - sliceLen;
                         const float g = 0.5f - 0.5f * std::cos(Dsp::PI_F * static_cast<float>(k + 1) / static_cast<float>(xfade));
                         fxL = dryL * (1.0f - g) + st.grainL[static_cast<size_t>(k)] * g;
                         fxR = dryR * (1.0f - g) + st.grainR[static_cast<size_t>(k)] * g;
@@ -377,15 +410,15 @@ public:
                         fxL = dryL;
                         fxR = dryR;
                     }
-                    if (st.repeatCapturePos == sliceLen)
+                    if (st.repeatCapturePos == capLen)
                         st.repeatPlayPos = xfade;
                 }
                 else
                 {
-                    const int idx = st.repeatPlayPos % sliceLen;
-                    if (idx >= sliceLen - xfade)
+                    const int idx = st.repeatPlayPos;
+                    if (idx >= sliceLen)
                     {
-                        const int k = idx - (sliceLen - xfade);
+                        const int k = idx - sliceLen;
                         const float g = 0.5f - 0.5f * std::cos(Dsp::PI_F * static_cast<float>(k + 1) / static_cast<float>(xfade));
                         fxL = st.grainL[static_cast<size_t>(idx)] * (1.0f - g) + st.grainL[static_cast<size_t>(k)] * g;
                         fxR = st.grainR[static_cast<size_t>(idx)] * (1.0f - g) + st.grainR[static_cast<size_t>(k)] * g;
@@ -396,7 +429,7 @@ public:
                         fxR = st.grainR[static_cast<size_t>(idx)];
                     }
                     ++st.repeatPlayPos;
-                    if (st.repeatPlayPos >= sliceLen)
+                    if (st.repeatPlayPos >= capLen)
                         st.repeatPlayPos = xfade;
                 }
             }

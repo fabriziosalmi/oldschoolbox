@@ -197,7 +197,10 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                     auto& bus = safeThis->activeSamplerBus();
                     bus.loadPadCustomFileAsync(padIdx, f, [safeThis](bool ok) {
                         if (ok && safeThis != nullptr)
+                        {
+                            safeThis->proHudOverlay.refreshFromExternalChange();
                             safeThis->repaint();
+                        }
                     });
                 }
             });
@@ -338,11 +341,29 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         samplerFxBtn[d].setColour(juce::TextButton::buttonOnColourId, SpaceColours::neonMagenta);
         samplerFxBtn[d].setButtonText("FX");
         samplerFxBtn[d].setTooltip(dName + " Assignable / One-Shot FX (Click: trigger/toggle | Right-Click: pick 8 FX & Mode)");
+        samplerFxBtn[d].onStateChange = [this, d] {
+            const int slot = OsbBus::COUNT + d;
+            auto& cfg = processorRef.slotFx.config[static_cast<size_t>(slot)];
+            if (cfg.mode.load(std::memory_order_relaxed) != SlotOneShotFx::Momentary)
+                return;
+            const bool isDown = samplerFxBtn[d].isDown();
+            if (isDown && cfg.type.load(std::memory_order_relaxed) == SlotOneShotFx::Off)
+            {
+                const int fallbackType = (lastSamplerFxType[static_cast<size_t>(d)] > SlotOneShotFx::Off
+                                          && lastSamplerFxType[static_cast<size_t>(d)] < SlotOneShotFx::TypeCount)
+                    ? lastSamplerFxType[static_cast<size_t>(d)] : static_cast<int>(SlotOneShotFx::DubThrow);
+                cfg.type.store(fallbackType, std::memory_order_release);
+            }
+            cfg.held.store(isDown, std::memory_order_release);
+            repaint();
+        };
         samplerFxBtn[d].onClick = [this, d] {
             const int slot = OsbBus::COUNT + d;
             auto& cfg = processorRef.slotFx.config[static_cast<size_t>(slot)];
             const int curType = cfg.type.load(std::memory_order_relaxed);
             const int curMode = cfg.mode.load(std::memory_order_relaxed);
+            if (curMode == SlotOneShotFx::Momentary)
+                return; // Momentary HOLD is driven directly by onStateChange while pressed
             const int fallbackType = (lastSamplerFxType[static_cast<size_t>(d)] > SlotOneShotFx::Off
                                       && lastSamplerFxType[static_cast<size_t>(d)] < SlotOneShotFx::TypeCount)
                 ? lastSamplerFxType[static_cast<size_t>(d)] : static_cast<int>(SlotOneShotFx::DubThrow);
@@ -375,7 +396,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         samplerFxBtn[d].addMouseListener(this, false);
         addAndMakeVisible(samplerFxBtn[d]);
 
-        samplerStopBtn[d].setComponentID("isoKill");
+        samplerStopBtn[d].setComponentID("compactPill");
+        samplerStopBtn[d].setColour(juce::TextButton::buttonOnColourId, SpaceColours::neonRed);
         samplerStopBtn[d].setButtonText("STP");
         samplerStopBtn[d].setTooltip("Stop all active/looping pads on " + dName + " immediately");
         samplerStopBtn[d].onClick = [this, d] {
@@ -487,19 +509,22 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                     auto& bus = (deck == 1) ? safeThis->processorRef.chaosBusB : safeThis->processorRef.chaosBus;
                     const int padIdx = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
                     const char* bankId = (deck == 1) ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK;
-                    bus.loadPadCustomFileAsync(padIdx, f, [safeThis, bankId, f, deck](bool ok) {
-                        if (ok && safeThis != nullptr)
+                    bus.loadCustomAndPadAsync(padIdx, f, [safeThis, bankId, padIdx, deck, f](bool ok) {
+                        if (safeThis == nullptr) return;
+                        if (ok)
                         {
-                            auto& b2 = (deck == 1) ? safeThis->processorRef.chaosBusB : safeThis->processorRef.chaosBus;
-                            b2.loadCustomFileAsync(f, [safeThis, bankId](bool ok2) {
-                                if (ok2 && safeThis != nullptr)
-                                {
-                                    safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
-                                    safeThis->updateChaosBankLabel();
-                                    safeThis->repaint();
-                                }
-                            });
+                            safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
+                            safeThis->updateChaosBankLabel();
+                            safeThis->proHudOverlay.refreshFromExternalChange();
                             safeThis->repaint();
+                            MusicalUnits::hud().text = "LOADED " + f.getFileName().substring(0, 22).toUpperCase()
+                                + " -> SMP " + (deck == 1 ? "B" : "A") + " P" + juce::String(padIdx + 1);
+                            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+                        }
+                        else
+                        {
+                            MusicalUnits::hud().text = "AUDIO LOAD FAILED: " + f.getFileName().substring(0, 24);
+                            MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
                         }
                     });
                 }
@@ -602,7 +627,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
         addAndMakeVisible(btn);
     };
     wireMasterHeaderToggle(masterFxBypassButton,  "BYP",  "Master FX A/B Bypass (latency-compensated, click-free)",
-                           ParamId::MASTER_FX_BYPASS, masterFxBypassAtt, "isoKill");
+                           ParamId::MASTER_FX_BYPASS, masterFxBypassAtt, "compactPill");
+    masterFxBypassButton.setColour(juce::TextButton::buttonOnColourId, SpaceColours::neonRed);
     wireMasterHeaderToggle(masterLimButton,       "LIM",  "Master True-Peak Limiter ON/OFF (Right-Click: Ceiling & Input Trim)",
                            ParamId::MASTER_LIM_ON, masterLimAtt);
     masterLimButton.setColour(juce::TextButton::buttonOnColourId, SpaceColours::neonGreen);
@@ -614,7 +640,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                            ParamId::MASTER_DIM, masterDimAtt);
     masterDimButton.setColour(juce::TextButton::buttonOnColourId, SpaceColours::neonOrange);
 
-    masterPanicButton.setComponentID("isoKill");
+    masterPanicButton.setComponentID("compactPill");
+    masterPanicButton.setColour(juce::TextButton::buttonOnColourId, SpaceColours::neonRed);
     masterPanicButton.setButtonText("PNC");
     masterPanicButton.setTooltip("PANIC: Kill all active Reverb, Delay, Spiral, Chaosillator tails & Sampler pads");
     masterPanicButton.onClick = [this] {
@@ -932,7 +959,7 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                     const auto& dev = midiInDevices[i];
                     const bool enabled = holder->deviceManager.isMidiInputDeviceEnabled(dev.identifier);
                     if (enabled) ++activeInCount;
-                    midiInMenu.addItem(600 + i, dev.name, true, enabled);
+                    midiInMenu.addItem(1000 + i, dev.name, true, enabled);
                 }
             }
             midiInMenu.addSeparator();
@@ -1012,11 +1039,11 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
             {
                 if (safeThis == nullptr || r == 0) return;
                #if OSB_HAS_STANDALONE_HOLDER
-                if (r >= 600 && r < 600 + midiInDevices.size())
+                if (r >= 1000 && r < 1000 + midiInDevices.size())
                 {
                     if (auto* holder = juce::StandalonePluginHolder::getInstance())
                     {
-                        const auto& dev = midiInDevices[r - 600];
+                        const auto& dev = midiInDevices[r - 1000];
                         const bool enabled = holder->deviceManager.isMidiInputDeviceEnabled(dev.identifier);
                         holder->deviceManager.setMidiInputDeviceEnabled(dev.identifier, !enabled);
                         holder->saveAudioDeviceState();
@@ -1326,6 +1353,40 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
                 else
                 {
                     const auto& preset = FactoryPresets::all()[static_cast<size_t>(result - 2)];
+                    // Reset live solo/mute/autoVar/insert/slotFX/LFO/sampler/spiral overrides so the
+                    // Factory Preset plays its full calibrated mix (not default Kick-only Solo!).
+                    for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+                    {
+                        seq.mute[static_cast<size_t>(ch)].store(false, std::memory_order_relaxed);
+                        seq.solo[static_cast<size_t>(ch)].store(false, std::memory_order_relaxed);
+                        seq.autoVar[static_cast<size_t>(ch)].store(false, std::memory_order_relaxed);
+                    }
+                    safeThis->processorRef.channelFx.setMask(0, 0);
+                    safeThis->processorRef.channelFx.setMask(1, 0);
+                    for (int s = 0; s < SlotOneShotFx::NUM_SLOTS; ++s)
+                    {
+                        auto& cfg = safeThis->processorRef.slotFx.config[static_cast<size_t>(s)];
+                        cfg.type.store(SlotOneShotFx::Off, std::memory_order_release);
+                        cfg.held.store(false, std::memory_order_release);
+                    }
+                    for (int ch = 0; ch < BeatLfoBank::NUM_CH; ++ch)
+                        safeThis->processorRef.beatLfo.channels[BeatLfoBank::idx(ch)].enabled.store(false, std::memory_order_relaxed);
+                    for (int d = 0; d < 2; ++d)
+                    {
+                        safeThis->processorRef.samplerMute[static_cast<size_t>(d)].store(false, std::memory_order_relaxed);
+                        safeThis->processorRef.samplerSolo[static_cast<size_t>(d)].store(false, std::memory_order_relaxed);
+                    }
+                    for (auto* sb : { &safeThis->processorRef.chaosBus, &safeThis->processorRef.chaosBusB })
+                    {
+                        sb->stopAllPads();
+                        sb->loopMode.store(0, std::memory_order_relaxed);
+                        for (int padI = 0; padI < ChaosSampleBus::NUM_PADS; ++padI)
+                        {
+                            sb->pads[static_cast<size_t>(padI)].seqPattern.store(0, std::memory_order_relaxed);
+                            sb->pads[static_cast<size_t>(padI)].loopEnabled.store(false, std::memory_order_relaxed);
+                        }
+                    }
+                    safeThis->processorRef.spiralFx.setLatched(false);
                     Scenes::apply(preset.snapshot, seq);
                     FactoryPresets::applyParams(preset, safeThis->processorRef.apvts);
                 }
@@ -1393,7 +1454,8 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
    #if OSB_HAS_STANDALONE_HOLDER
     if (auto* holder = juce::StandalonePluginHolder::getInstance())
     {
-        // Seed known inputs so startup never overwrites manually disabled ports.
+        // Seed known inputs so startup preserves any manually enabled/disabled ports;
+        // only apply MidiCam preset if MidiCam is already enabled and no CC map exists.
         knownMidiInputs = juce::MidiInput::getAvailableDevices();
         if (autoConnectMidiIn)
         {
@@ -1401,16 +1463,13 @@ OldSchoolBoxView::OldSchoolBoxView(OldSchoolBoxProcessor& p)
             {
                 const bool isMidiCam = d.name.containsIgnoreCase("OldSchoolBox Webcam")
                                     || d.name.containsIgnoreCase("MidiCam");
-                if (isMidiCam)
+                if (isMidiCam && holder->deviceManager.isMidiInputDeviceEnabled(d.identifier)
+                    && processorRef.midiLearn.serializeMappings().isEmpty())
                 {
-                    holder->deviceManager.setMidiInputDeviceEnabled(d.identifier, true);
-                    if (processorRef.midiLearn.serializeMappings().isEmpty())
-                    {
-                        MidiControllerPresets::apply(processorRef.midiLearn,
-                            MidiControllerPresets::PresetId::MidiCamDj);
-                        MusicalUnits::hud().text = "MIDICAM DJ PRESET LOADED (39 CC)";
-                        MusicalUnits::hud().activeParamId.clear();
-                    }
+                    MidiControllerPresets::apply(processorRef.midiLearn,
+                        MidiControllerPresets::PresetId::MidiCamDj);
+                    MusicalUnits::hud().text = "MIDICAM DJ PRESET LOADED (39 CC)";
+                    MusicalUnits::hud().activeParamId.clear();
                 }
             }
         }
@@ -1456,6 +1515,7 @@ void OldSchoolBoxView::toggleProHud(bool open)
 {
     if (open)
         proHudOverlay.setSelectedChannel(stepGrid.getSelectedChannel());
+    stepGrid.setOccludedByOverlay(open);
     proHudOverlay.setVisible(open);
     if (open)
         proHudOverlay.toFront(false);
@@ -1621,15 +1681,23 @@ void OldSchoolBoxView::timerCallback()
     const int cBank = static_cast<int>(processorRef.apvts.getRawParameterValue(ParamId::CHAOS_BANK)->load());
     if (cBank != lastDrawnChaosBank)
     {
+        const bool initialSync = (lastDrawnChaosBank < 0);
         lastDrawnChaosBank = cBank;
-        processorRef.chaosBus.syncPreviewBank(cBank);
+        if (initialSync)
+            processorRef.chaosBus.syncPreviewFromPad(std::clamp(processorRef.chaosBus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1));
+        else
+            processorRef.chaosBus.syncPreviewBank(cBank);
         if (activeSamplerDeck == 0) updateChaosBankLabel();
     }
     const int cBankB = static_cast<int>(processorRef.apvts.getRawParameterValue(ParamId::CHAOS_B_BANK)->load());
     if (cBankB != lastDrawnChaosBBank)
     {
+        const bool initialSync = (lastDrawnChaosBBank < 0);
         lastDrawnChaosBBank = cBankB;
-        processorRef.chaosBusB.syncPreviewBank(cBankB);
+        if (initialSync)
+            processorRef.chaosBusB.syncPreviewFromPad(std::clamp(processorRef.chaosBusB.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1));
+        else
+            processorRef.chaosBusB.syncPreviewBank(cBankB);
         if (activeSamplerDeck == 1) updateChaosBankLabel();
     }
 
@@ -1742,12 +1810,17 @@ void OldSchoolBoxView::timerCallback()
     }
    #endif
     const int pendingParamScene = processorRef.sequencer.pendingParamSceneApply.exchange(-1, std::memory_order_acq_rel);
+    const bool uiSceneSync = processorRef.uiSceneSyncPending.exchange(false, std::memory_order_acq_rel);
     if (pendingParamScene >= 0 && pendingParamScene < Scenes::COUNT)
-    {
         processorRef.applySceneParams(pendingParamScene);
+    if ((pendingParamScene >= 0 && pendingParamScene < Scenes::COUNT) || uiSceneSync)
+    {
+        processorRef.chaosBus.syncPreviewFromPad(std::clamp(processorRef.chaosBus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1));
+        processorRef.chaosBusB.syncPreviewFromPad(std::clamp(processorRef.chaosBusB.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1));
         syncAllGhosts();
         stepGrid.repaint();
         proHudOverlay.refreshFromExternalChange();
+        refreshSceneVisuals();
     }
 
     {
@@ -1792,12 +1865,15 @@ void OldSchoolBoxView::timerCallback()
         juce::String newHint;
         if (auto* under = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse())
         {
-            for (auto* c = under; c != nullptr && c != this; c = c->getParentComponent())
+            if (isParentOf(under))
             {
-                if (auto* tc = dynamic_cast<juce::TooltipClient*>(c))
+                for (auto* c = under; c != nullptr && c != this; c = c->getParentComponent())
                 {
-                    const auto tip = tc->getTooltip();
-                    if (tip.isNotEmpty()) { newHint = tip; break; }
+                    if (auto* tc = dynamic_cast<juce::TooltipClient*>(c))
+                    {
+                        const auto tip = tc->getTooltip();
+                        if (tip.isNotEmpty()) { newHint = tip; break; }
+                    }
                 }
             }
         }
@@ -1841,8 +1917,22 @@ void OldSchoolBoxView::timerCallback()
     }
     else
     {
-        repaint(0, 0, getWidth(), TITLE_H);
-        repaint(0, getHeight() - MASTER_H, getWidth(), MASTER_H);
+        const bool isPlay = processorRef.sequencer.isPlaying.load(std::memory_order_relaxed);
+        const bool viewActive = isPlay
+            || masterMeterL > 0.002f || masterMeterR > 0.002f
+            || masterPeakHoldL > 0.002f || masterPeakHoldR > 0.002f
+            || processorRef.analyzer.getCompGrDb() > 0.05f
+            || processorRef.analyzer.getLimGrDb() > 0.05f
+            || processorRef.analyzer.getClipActivity() > 0.01f
+            || processorRef.chaosBus.isPlaying() || processorRef.chaosBusB.isPlaying()
+            || processorRef.chaosillator.isLiveActive()
+            || midiInFlashTicks > 0 || spiralOn;
+        if (viewActive || lastViewActive)
+        {
+            repaint(0, 0, getWidth(), TITLE_H);
+            repaint(0, getHeight() - MASTER_H, getWidth(), MASTER_H);
+        }
+        lastViewActive = viewActive;
     }
 }
 
@@ -1870,8 +1960,14 @@ void OldSchoolBoxView::showExportMenu()
                         if (safeThis == nullptr) return;
                         auto dst = fc.getResult();
                         if (dst == juce::File{}) return;
+                        if (!dst.hasFileExtension(".wav"))
+                            dst = dst.withFileExtension(".wav");
                         auto tmp = safeThis->processorRef.exportMasterWav4Bars(safeThis->processorRef.getSampleRateSafe());
-                        if (tmp.existsAsFile()) tmp.copyFileTo(dst);
+                        const bool ok = tmp.existsAsFile() && tmp.copyFileTo(dst);
+                        if (tmp.existsAsFile()) tmp.deleteFile();
+                        MusicalUnits::hud().text = ok ? ("SAVED WAV: " + dst.getFileName().substring(0, 26))
+                                                      : "WAV EXPORT FAILED";
+                        MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
                     });
             }
             else if (r == 2)
@@ -1886,11 +1982,17 @@ void OldSchoolBoxView::showExportMenu()
                         if (safeThis == nullptr) return;
                         auto dst = fc.getResult();
                         if (dst == juce::File{}) return;
+                        if (!dst.hasFileExtension(".mid"))
+                            dst = dst.withFileExtension(".mid");
                         auto tmp = LoopExporter::exportMidi4Bars(
                             safeThis->processorRef.sequencer,
                             safeThis->processorRef.currentBpm.load(std::memory_order_relaxed),
                             safeThis->processorRef.apvts.getRawParameterValue(ParamId::SWING)->load());
-                        if (tmp.existsAsFile()) tmp.copyFileTo(dst);
+                        const bool ok = tmp.existsAsFile() && tmp.copyFileTo(dst);
+                        if (tmp.existsAsFile()) tmp.deleteFile();
+                        MusicalUnits::hud().text = ok ? ("SAVED MIDI: " + dst.getFileName().substring(0, 25))
+                                                      : "MIDI EXPORT FAILED";
+                        MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
                     });
             }
             else if (r == 3)
@@ -2132,6 +2234,7 @@ void OldSchoolBoxView::mouseDown(const juce::MouseEvent& e)
             MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
             repaint(pillR.expanded(4));
             stepGrid.repaint();
+            proHudOverlay.refreshFromExternalChange();
             return true;
         };
         if (checkPill(bay.samplerABay, processorRef.chaosBus, 0)) return;
@@ -2198,6 +2301,8 @@ void OldSchoolBoxView::filesDropped(const juce::StringArray& files, int x, int)
 {
     for (const auto& path : files)
     {
+        if (!path.endsWithIgnoreCase(".wav") && !path.endsWithIgnoreCase(".aif") && !path.endsWithIgnoreCase(".aiff"))
+            continue;
         juce::File f(path);
         if (f.existsAsFile())
         {
@@ -2207,23 +2312,24 @@ void OldSchoolBoxView::filesDropped(const juce::StringArray& files, int x, int)
             auto& bus = (deck == 1) ? processorRef.chaosBusB : processorRef.chaosBus;
             const int padIdx = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
             const char* bankId = (deck == 1) ? ParamId::CHAOS_B_BANK : ParamId::CHAOS_BANK;
-            const char* enId   = (deck == 1) ? ParamId::CHAOS_B_ENABLE : ParamId::CHAOS_ENABLE;
             juce::Component::SafePointer<OldSchoolBoxView> safeThis(this);
-            bus.loadPadCustomFileAsync(padIdx, f, [safeThis, bankId, enId, f, deck](bool ok) {
-                if (ok && safeThis != nullptr)
+            bus.loadCustomAndPadAsync(padIdx, f, [safeThis, bankId, padIdx, deck, f](bool ok) {
+                if (safeThis == nullptr) return;
+                if (ok)
                 {
-                    auto& b2 = (deck == 1) ? safeThis->processorRef.chaosBusB : safeThis->processorRef.chaosBus;
-                    b2.loadCustomFileAsync(f, [safeThis, bankId, enId](bool ok2) {
-                        if (ok2 && safeThis != nullptr)
-                        {
-                            safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
-                            safeThis->processorRef.apvts.getParameter(enId)->setValueNotifyingHost(1.0f);
-                            safeThis->updateChaosBankLabel();
-                            safeThis->repaint();
-                        }
-                    });
+                    safeThis->processorRef.apvts.getParameter(bankId)->setValueNotifyingHost(1.0f);
+                    safeThis->updateChaosBankLabel();
                     safeThis->stepGrid.setCoreScreen(StepGrid::CoreScreen::Sampler);
+                    safeThis->proHudOverlay.refreshFromExternalChange();
                     safeThis->repaint();
+                    MusicalUnits::hud().text = "LOADED " + f.getFileName().substring(0, 22).toUpperCase()
+                        + " -> SMP " + (deck == 1 ? "B" : "A") + " P" + juce::String(padIdx + 1);
+                    MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
+                }
+                else
+                {
+                    MusicalUnits::hud().text = "AUDIO LOAD FAILED: " + f.getFileName().substring(0, 24);
+                    MusicalUnits::hud().lastUpdateMs = juce::Time::getMillisecondCounterHiRes();
                 }
             });
             break;
@@ -2300,6 +2406,9 @@ bool OldSchoolBoxView::keyPressed(const juce::KeyPress& key)
     if (code == 't' || code == 'T') { stepGrid.recordTapTempo(); return true; }
     if (code == juce::KeyPress::spaceKey)
     {
+        // Only handle Spacebar in Standalone builds; in VST3/AU hosts pass it through to the DAW transport!
+        if (processorRef.wrapperType != juce::AudioProcessor::wrapperType_Standalone)
+            return false;
         const bool cur = processorRef.internalPlay.load(std::memory_order_acquire);
         processorRef.internalPlay.store(!cur, std::memory_order_release);
         return true;
@@ -3147,8 +3256,11 @@ void OldSchoolBoxView::showSamplerFxMenu(int deckIdx)
             }
             else if (r >= 200 && r < 200 + SlotOneShotFx::ModeCount)
             {
-                c.mode.store(r - 200, std::memory_order_release);
-                MusicalUnits::hud().text = dName + "  MODE: " + SlotOneShotFx::modeName(r - 200);
+                const int newMode = r - 200;
+                if (newMode != SlotOneShotFx::Momentary)
+                    c.held.store(false, std::memory_order_release);
+                c.mode.store(newMode, std::memory_order_release);
+                MusicalUnits::hud().text = dName + "  MODE: " + SlotOneShotFx::modeName(newMode);
             }
             else if (r >= 400 && r < 405)
             {

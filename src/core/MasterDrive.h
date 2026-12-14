@@ -14,8 +14,9 @@ class MasterDrive
 public:
     void prepare(double sr)
     {
-        sampleRate = sr;
-        dcAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 14.0 / std::max(8000.0, sampleRate)));
+        sampleRate = std::max(8000.0, sr);
+        dcAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 14.0 / sampleRate));
+        bypassRampStep = static_cast<float>(1.0 / (0.005 * sampleRate)); // 5 ms click-free engage
         reset();
     }
 
@@ -30,7 +31,12 @@ public:
         chL = {};
         chR = {};
         wasActive = false;
+        bypassMix = 0.0f;
+        cachedAmount = -1.0f;
+        cachedBiasTanh = 0.0f;
     }
+
+    bool isBypassRamping() const noexcept { return bypassMix > 0.0f; }
 
     void process(float& L, float& R, float amount)
     {
@@ -39,22 +45,75 @@ public:
         amount = std::clamp(amount, 0.0f, 1.0f);
         if (amount < 0.001f)
         {
+            if (bypassMix > 0.0f)
+            {
+                // Click-free 5 ms HF phase disengage ramp through HalfBand2x at unity dry
+                const float dryL = L, dryR = R;
+                float u0L = 0.0f, u1L = 0.0f, u0R = 0.0f, u1R = 0.0f;
+                upL.upsample(dryL, u0L, u1L);
+                upR.upsample(dryR, u0R, u1R);
+                const float yL = dnL.downsample(u0L, u1L);
+                const float yR = dnR.downsample(u0R, u1R);
+                dcOutL = (yL - dcPrevL) + dcAlpha * dcOutL; dcPrevL = yL;
+                dcOutR = (yR - dcPrevR) + dcAlpha * dcOutR; dcPrevR = yR;
+                bypassMix = std::max(0.0f, bypassMix - bypassRampStep);
+                L = dryL + bypassMix * (dcOutL - dryL);
+                R = dryR + bypassMix * (dcOutR - dryR);
+                if (bypassMix <= 0.0f)
+                    reset();
+                return;
+            }
             if (wasActive)
                 reset();
             return;
         }
         wasActive = true;
 
-        const float outL = processOversampled(L, upL, dnL, dcPrevL, dcOutL, chL, amount);
-        const float outR = processOversampled(R, upR, dnR, dcPrevR, dcOutR, chR, amount);
-        // Smooth 0..1 crossfade across [0, 0.05] prevents phase-step click when leaving bypass,
-        // while keeping dry/wet blending 100% inside the 2x domain for amount >= 0.05 (zero HF comb notches).
+        // Hoist per-sample shaper constants (eliminates 4x std::tanh(bias*driveGain) per stereo sample)
         const float engage = std::min(1.0f, amount * 20.0f);
-        L = L + engage * (outL - L);
-        R = R + engage * (outR - R);
+        const double driveGain = 1.0 + static_cast<double>(amount) * 7.5;
+        const float wet = (0.20f + amount * 0.68f) * engage;
+        const double bias = static_cast<double>(amount) * 0.065;
+        if (std::abs(amount - cachedAmount) > 1.0e-5f)
+        {
+            cachedAmount   = amount;
+            cachedBiasTanh = static_cast<float>(std::tanh(bias * driveGain));
+        }
+        const ShaperParams sp {
+            amount, engage, driveGain, wet, bias, cachedBiasTanh,
+            1.4 + static_cast<double>(amount) * 3.2,
+            1.0f / (1.0f + amount * 0.42f)
+        };
+
+        const float outL = processOversampled(L, upL, dnL, dcPrevL, dcOutL, chL, sp);
+        const float outR = processOversampled(R, upR, dnR, dcPrevR, dcOutR, chR, sp);
+        // Time-ramped 5 ms engage solely on bypass exit: eliminates cold HalfBand2x step clicks
+        // while reaching bypassMix == 1.0 for every steady amount >= 0.001 (zero static fs/4 comb notch).
+        if (bypassMix < 1.0f)
+        {
+            bypassMix = std::min(1.0f, bypassMix + bypassRampStep);
+            L = L + bypassMix * (outL - L);
+            R = R + bypassMix * (outR - R);
+        }
+        else
+        {
+            L = outL;
+            R = outR;
+        }
     }
 
 private:
+    struct ShaperParams
+    {
+        float  amount;
+        float  engage;
+        double driveGain;
+        float  wet;
+        double bias;
+        float  biasTanh;
+        double biteMul;
+        float  invComp;
+    };
     struct ShaperState
     {
         double prevX = 0.0;
@@ -84,46 +143,36 @@ private:
         return static_cast<float>(y);
     }
 
-    static float saturateMackie(float x, float amount, ShaperState& st) noexcept
+    static float saturateMackie(float x, const ShaperParams& sp, ShaperState& st) noexcept
     {
-        // Smooth 0..1 engagement across amount in [0, 0.05] so engaging drive from 0 never jumps to 20% wet
-        const float engage = std::min(1.0f, amount * 20.0f);
-        const double driveGain = 1.0 + static_cast<double>(amount) * 7.5;
-        const float wet = (0.20f + amount * 0.68f) * engage;
-        const double bias = static_cast<double>(amount) * 0.065;
         const double xd = static_cast<double>(x);
-        const double pre = xd + xd * xd * static_cast<double>(amount) * 0.055 + bias;
-        const float shaped = adaaTanh(pre * driveGain, st.prevX, st.prevAd1)
-                           - static_cast<float>(std::tanh(bias * driveGain));
+        const double pre = xd + xd * xd * static_cast<double>(sp.amount) * 0.055 + sp.bias;
+        const float shaped = adaaTanh(pre * sp.driveGain, st.prevX, st.prevAd1) - sp.biasTanh;
         // Align 0.5-sample ADAA group delay before forming the parallel bite difference,
         // and antialias the bite shaper with first-order ADAA as well.
         const double xMid = 0.5 * (xd + st.prevRawX);
         st.prevRawX = xd;
-        const double biteIn = (static_cast<double>(shaped) - xMid) * (1.4 + static_cast<double>(amount) * 3.2);
+        const double biteIn = (static_cast<double>(shaped) - xMid) * sp.biteMul;
         const float bite = fastTanhAdaa(biteIn, st.biteU1, st.biteF1);
 
-        float y = static_cast<float>(xMid) * (1.0f - wet * 0.50f)
-                + shaped * wet * 0.78f
-                + bite * amount * 0.14f;
+        const float y = static_cast<float>(xMid) * (1.0f - sp.wet * 0.50f)
+                      + shaped * sp.wet * 0.78f
+                      + bite * sp.amount * 0.14f;
 
-        y *= 1.0f / (1.0f + amount * 0.42f);
-        return y;
+        return y * sp.invComp;
     }
 
     float processOversampled(float x, HalfBand2x& up, HalfBand2x& dn,
                              float& dcPrev, float& dcOut,
-                             ShaperState& st, float amount) noexcept
+                             ShaperState& st, const ShaperParams& sp) noexcept
     {
-        const float engage = std::min(1.0f, amount * 20.0f);
         float u0 = 0.0f, u1 = 0.0f;
         up.upsample(x, u0, u1);
 
-        // Blend dry and saturated INSIDE the 2x HalfBand2x domain so both paths share
-        // identical allpass phase (eliminates HF comb notches at low drive amounts).
-        const float s0 = saturateMackie(u0, amount, st);
-        const float s1 = saturateMackie(u1, amount, st);
-        const float y0 = u0 + engage * (s0 - u0);
-        const float y1 = u1 + engage * (s1 - u1);
+        // Dry/wet blending happens inside saturateMackie (in the 2x HalfBand2x domain)
+        // so both paths share identical allpass phase with zero HF comb notches.
+        const float y0 = saturateMackie(u0, sp, st);
+        const float y1 = saturateMackie(u1, sp, st);
         const float y  = dn.downsample(y0, y1);
 
         // Post-saturation DC blocker (~14 Hz)
@@ -134,10 +183,14 @@ private:
 
     double sampleRate = 44100.0;
     float dcAlpha = 0.998f;
+    float bypassRampStep = 1.0f / 220.0f;
+    float bypassMix = 0.0f;
     float dcPrevL = 0.0f, dcPrevR = 0.0f;
     float dcOutL = 0.0f, dcOutR = 0.0f;
     ShaperState chL {}, chR {};
     HalfBand2x upL {}, upR {};
     HalfBand2x dnL {}, dnR {};
+    float cachedAmount = -1.0f;
+    float cachedBiasTanh = 0.0f;
     bool wasActive = false;
 };

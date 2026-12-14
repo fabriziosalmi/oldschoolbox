@@ -95,6 +95,9 @@ private:
     int      noteDragStartVal = 0;
     int      noteDragStep = -1;
     int      lastDrawnPlayStep = -2;
+    bool     lastDrawnPlaying = false;
+    int      lastDrawnSelectedPad = -1;
+    int      lastDrawnPadBank = -1;
     float    lastChaosPlayhead = -2.0f;
     std::array<float, ChaosSampleBus::NUM_PADS> lastPadPlayheads { -2.0f, -2.0f, -2.0f, -2.0f };
     std::array<float, ChaosSampleBus::NUM_PADS> lastPadPeaks     { -1.0f, -1.0f, -1.0f, -1.0f };

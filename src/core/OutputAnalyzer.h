@@ -26,20 +26,26 @@ public:
 
     void prepare(double sr)
     {
+        sr = std::max(8000.0, sr);
         sampleRate = sr;
         peakReleaseCoef = static_cast<float>(std::exp(-1.0 / (0.300 * sr)));   // 300ms peak fall
         rmsCoef         = 1.0f - static_cast<float>(std::exp(-1.0 / (0.030 * sr)));  // 30ms RMS smoothing
         voiceBlockDecay = static_cast<float>(std::exp(-256.0 / (0.180 * sr))); // ~180ms fall per 256-sample block
         corrCoef        = 1.0f - static_cast<float>(std::exp(-1.0 / (0.060 * sr)));  // 60ms phase correlation
 
+        // Cytomic TPT SVF bandpasses (Q = 1.5, unconditionally stable down to 8 kHz SR)
         for (int b = 0; b < NUM_BANDS; ++b)
         {
             const auto idx = bandIndex(b);
-            const float f = bandFreqs[idx];
-            svfG[idx] = 2.0f * std::sin(Dsp::PI_F * f / static_cast<float>(sr));
-            svfDamp[idx] = 1.0f / 1.5f;   // Q = 1.5
-            svfLp[idx] = 0.0f;
-            svfBp[idx] = 0.0f;
+            const double f = std::min(static_cast<double>(bandFreqs[idx]), sr * 0.45);
+            const double g = std::tan(Dsp::PI * f / sr);
+            const double k = 1.0 / 1.5; // Q = 1.5
+            const double a1 = 1.0 / (1.0 + g * (g + k));
+            svfA1[idx] = static_cast<float>(a1);
+            svfA2[idx] = static_cast<float>(g * a1);
+            svfA3[idx] = static_cast<float>(g * g * a1);
+            svfIc1[idx] = 0.0f;
+            svfIc2[idx] = 0.0f;
             bandEnv[idx].store(0.0f, std::memory_order_relaxed);
             bandReleaseCoef[idx] = static_cast<float>(std::exp(-1.0 / (0.150 * sr)));  // 150ms band fall
             bandEnvLocal[idx] = 0.0f;
@@ -251,10 +257,12 @@ public:
         for (int b = 0; b < NUM_BANDS; ++b)
         {
             const auto idx = bandIndex(b);
-            const float hp = mono - svfLp[idx] - svfDamp[idx] * svfBp[idx];
-            svfBp[idx] += svfG[idx] * hp;
-            svfLp[idx] += svfG[idx] * svfBp[idx];
-            const float mag = std::abs(svfBp[idx]);
+            const float v3 = mono - svfIc2[idx];
+            const float v1 = svfA1[idx] * svfIc1[idx] + svfA2[idx] * v3;
+            const float v2 = svfIc2[idx] + svfA2[idx] * svfIc1[idx] + svfA3[idx] * v3;
+            svfIc1[idx] = 2.0f * v1 - svfIc1[idx];
+            svfIc2[idx] = 2.0f * v2 - svfIc2[idx];
+            const float mag = std::abs(v1);
             bandEnvLocal[idx] = mag > bandEnvLocal[idx] ? mag : bandEnvLocal[idx] * bandReleaseCoef[idx];
         }
     }
@@ -420,8 +428,8 @@ private:
     float corrNum = 0.0f, corrDenL = 0.0f, corrDenR = 0.0f;
     float lowLpAlpha = 0.017f, lowLpL = 0.0f, lowLpR = 0.0f;
     float lowCorrNum = 0.0f, lowCorrDenL = 0.0f, lowCorrDenR = 0.0f;
-    float svfLp[NUM_BANDS] {}, svfBp[NUM_BANDS] {};
-    float svfG[NUM_BANDS]  {}, svfDamp[NUM_BANDS] {};
+    float svfIc1[NUM_BANDS] {}, svfIc2[NUM_BANDS] {};
+    float svfA1[NUM_BANDS]  {}, svfA2[NUM_BANDS]  {}, svfA3[NUM_BANDS] {};
     float bandEnvLocal[NUM_BANDS] {};
     float bandReleaseCoef[NUM_BANDS] {};
 

@@ -40,21 +40,21 @@ def diagrams_for(lang: str, data: dict) -> dict[str, str]:
     sig = {
         "title": T("OldSchoolBox MKII signal flow", "Flusso del segnale di OldSchoolBox MKII"),
         "desc": T(
-            "Eight voices pass through volume and pan, a low-frequency mono fold and the insert effects, "
-            "are summed with the two samplers, then run through the master chain in the order drive, "
-            "SpiralFx, delay, reverb, DC blocker, glue compressor, mono-maker, TIGHT, Chaosillator, "
-            "isolator, DJ wash, kill sub, output fader and limiter.",
-            "Otto voci passano da volume e pan, dal mono dei bassi e dagli effetti insert, si sommano ai "
-            "due sampler e attraversano la catena master nell'ordine drive, SpiralFx, delay, riverbero, "
-            "blocco DC, compressore glue, mono-maker, TIGHT, Chaosillator, isolator, DJ wash, kill sub, "
-            "fader di uscita e limiter."),
+            "Eight voices pass through pre-fader mono inserts, volume and pan, a low-frequency mono fold, "
+            "post-fader stereo inserts and 1S FX, are summed with the two samplers, then run through the master "
+            "chain in the order drive (PRE or PST), SpiralFx, delay, reverb, DC blocker, glue compressor, "
+            "mono-maker, TIGHT, Chaosillator, isolator, DJ wash, kill sub, output fader, pre-limiter clipper and limiter.",
+            "Otto voci passano dagli insert mono pre-fader, volume e pan, mono dei bassi, insert stereo post-fader "
+            "e 1S FX, si sommano ai due sampler e attraversano la catena master nell'ordine drive (PRE o PST), "
+            "SpiralFx, delay, riverbero, blocco DC, compressore glue, mono-maker, TIGHT, Chaosillator, isolator, "
+            "DJ wash, kill sub, fader di uscita, clipper pre-limiter e limiter."),
         "band_channel": T("PER CHANNEL (x8)", "PER CANALE (x8)"),
         "band_sum": T("SUM", "SOMMA"),
         "band_master1": T("MASTER CHAIN 1/3", "CATENA MASTER 1/3"),
         "band_master2": T("MASTER CHAIN 2/3", "CATENA MASTER 2/3"),
         "band_master3": T("MASTER CHAIN 3/3", "CATENA MASTER 3/3"),
         "voices": T("8 VOICES", "8 VOCI"), "voices_2": T("KICK to ACID", "da KICK a ACID"),
-        "volpan": T("VOLUME + PAN", "VOLUME + PAN"), "volpan_2": T("equal power", "potenza costante"),
+        "volpan": T("PRE-FX + VOL/PAN", "PRE-FX + VOL/PAN"), "volpan_2": T("mono sat, eq-pwr", "sat mono, eq-pwr"),
         "fold": T("LOW MONO", "BASSI IN MONO"),
         "fold_2": T(f"below {n(xo)} Hz", f"sotto {n(xo)} Hz"), "fold_3": f"TIGHT: {n(xot)} Hz",
         "insert": T("INSERT + 1S FX", "INSERT + 1S FX"), "insert_2": T("2x insert + 1S", "2 insert + 1S"),
@@ -62,7 +62,7 @@ def diagrams_for(lang: str, data: dict) -> dict[str, str]:
         "samplers": T("SAMPLER A + B", "SAMPLER A + B"), "samplers_2": T("4x16 pad grids", "griglie 4x16"),
         "samplers_3": T("kick ducked", "duck dal kick"),
         "main": T("MAIN BUS", "BUS PRINCIPALE"), "main_2": T("voices + samplers", "voci + sampler"),
-        "drive": T("MASTER DRIVE", "DRIVE MASTER"), "drive_2": T("2x OS, ADAA tanh", "2x OS, tanh ADAA"),
+        "drive": T("MASTER DRIVE", "DRIVE MASTER"), "drive_2": T("2x ADAA (PRE/PST)", "2x ADAA (PRE/PST)"),
         "spiral": "SPIRALFX", "spiral_2": T("flanger + delay", "flanger + delay"),
         "delay": T("MASTER DELAY", "DELAY MASTER"), "delay_2": T("free or synced", "libero o sync"),
         "reverb": T("PLATE REVERB", "RIVERBERO PLATE"), "reverb_2": T("wet kick-ducked", "wet duck dal kick"),
@@ -75,8 +75,8 @@ def diagrams_for(lang: str, data: dict) -> dict[str, str]:
         "iso": "ISOLATOR", "iso_2": f"{n(v('iso_lo_hz'))} / {n(v('iso_hi_hz'))} Hz",
         "wash": "DJ WASH", "wash_2": T("LP / HP sweep", "sweep LP / HP"),
         "kill": "KILL SUB", "kill_2": f"LR4 {n(v('lr4_hz'))} Hz",
-        "mvol": T("OUT FADER", "FADER OUT"),
-        "mvol_2": T("up to +1.9 dB", "fino a +1.9 dB"),
+        "mvol": T("OUT + CLP", "OUT + CLP"),
+        "mvol_2": T("+1.9 dB, 2x clip", "+1.9 dB, clip 2x"),
         "limiter": "LIMITER", "limiter_2": T(f"lookahead {n(v('lim_look_s') * 1000)} ms",
                                               f"lookahead {n(v('lim_look_s') * 1000)} ms"),
         "limiter_3": T("ceil -3..-0.3", "tetto -3..-0.3"),

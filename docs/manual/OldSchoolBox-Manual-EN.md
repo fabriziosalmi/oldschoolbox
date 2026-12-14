@@ -1,7 +1,7 @@
 ---
 title: "OldSchoolBox MKII"
 subtitle: "Reference Manual: 8-Channel Procedural Acid and Free Tekno Groovebox"
-version: "0.9.8"
+version: "1.0.0"
 author: "Fabrizio Salmi (fabrizio.salmi@gmail.com)"
 date: "2026-12-14"
 lang: en
@@ -24,7 +24,7 @@ The manual follows the order in which you meet the instrument: signal flow (this
 
 | Specification | Value |
 |----|----------------|
-| Version | `v0.9.8 MKII` |
+| Version | `v1.0.0 MKII` |
 | Plugin formats | VST3, Audio Unit (`aumu Osb0 Fblb` on macOS), Standalone app |
 | Architectures | macOS universal (`arm64` + `x86_64`), Windows (`x64` and `ARM64`, static MSVC runtime), Linux (`x86_64` and `arm64`) |
 | Output buses | 1 stereo main bus (`Main`) + 10 optional stereo aux buses (Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2, SamplerA, SamplerB) |
@@ -55,7 +55,7 @@ The diagram follows the order of the processing code in `PluginProcessor.cpp`; t
 
 ### macOS (Apple Silicon and Intel)
 
-1. Download `OldSchoolBox-v0.9.8-macOS-universal.dmg` (or `.zip`) from GitHub Releases.
+1. Download `OldSchoolBox-v1.0.0-macOS-universal.dmg` (or `.zip`) from GitHub Releases.
 2. Open the DMG and drag `OldSchoolBox.app` into `/Applications`.
 3. Copy `Plugins/OldSchoolBox.vst3` to `~/Library/Audio/Plug-Ins/VST3/`.
 4. Copy `Plugins/OldSchoolBox.component` to `~/Library/Audio/Plug-Ins/Components/`.
@@ -65,13 +65,13 @@ From v0.9.7 the app, the VST3, the AU and the DMG are signed with a Developer ID
 
 ### Windows (x64 and ARM64)
 
-1. Extract `OldSchoolBox-v0.9.8-Windows-x64.zip` (or the `ARM64` zip). The MSVC runtime is linked statically, so no redistributable is needed.
+1. Extract `OldSchoolBox-v1.0.0-Windows-x64.zip` (or the `ARM64` zip). The MSVC runtime is linked statically, so no redistributable is needed.
 2. Run `OldSchoolBox.exe` for Standalone use.
 3. Copy `OldSchoolBox.vst3` into `C:\Program Files\Common Files\VST3\`.
 
 ### Linux (x86_64 and arm64)
 
-1. Extract `OldSchoolBox-v0.9.8-Linux-x86_64.tar.gz` (or the `arm64` archive).
+1. Extract `OldSchoolBox-v1.0.0-Linux-x86_64.tar.gz` (or the `arm64` archive).
 2. Run `./OldSchoolBox` for Standalone use.
 3. Copy `OldSchoolBox.vst3` into `~/.vst3/`.
 
@@ -194,7 +194,7 @@ $$
 \begin{aligned} g_{bass} = 1 - e(t)\ (\texttt{BASS}:\ \text{low-shelf gain at}\ 150\ \mathrm{Hz},\ S = 1),\quad e \to \min(A,\,0.98)\ \text{in}\ 0.3\ \mathrm{ms},\quad \tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to 0.45\,v\ \text{sharing}\ \tau_{rel}\ (\mathrm{sc\_release}/\mathrm{sc\_sync}) \end{aligned}
 $$
 
-$A$ is `sc_bass1` or `sc_bass2` and $v$ the kick velocity. At full velocity the effect wet signal drops by 5.2 dB at the peak of the duck. The `SC` menu in the Master section exposes Sidechain Pro controls: peak hold (0 to 80 ms), four release curves (`EXP`, `LIN`, `S-CURVE`, `CONVEX`), tempo-synced release (`FREE`, `1/16`, `1/8`, `1/8d`, `1/4`, `1/2`), ghost kick (duck even when `KICK` is muted), selectable low-band shelf frequency (`sc_shelf_hz`, 80 to 350 Hz) and independent ducking depths for master FX (`sc_fx_depth`), samplers (`sc_sampler_depth`) and tom/percussion buses (`sc_tom_depth`).
+$A$ is `sc_bass1` or `sc_bass2` and $v$ the kick velocity. At full velocity the effect wet signal drops by 5.2 dB at the peak of the duck. The `SC` menu in the Master section exposes Sidechain Pro controls: peak hold (0 to 80 ms), four release curves (`EXP`, `LIN`, `S-CURVE`, `CONVEX`), tempo-synced release (`FREE`, `1/16`, `1/8`, `1/8d`, `1/4`, `1/2`), ghost kick (duck even when `KICK` is muted), selectable low-band shelf frequency (`sc_shelf_hz`, 80 to 320 Hz) and independent ducking depths for master FX (`sc_fx_depth`), samplers (`sc_sampler_depth`) and tom/percussion buses (`sc_tom_depth`).
 
 ---
 
@@ -377,7 +377,7 @@ In a plugin host all ten aux stereo buses (`Kick` to `Bass2`, plus `SamplerA` an
 
 ## 6.4 Insert effects (8 x 2) and assignable 1S FX (10 slots)
 
-Each strip header has two icon toggles, `FX1` and `FX2`, plus a `[1S]` button before `LFO`. Nonlinear saturation inserts (`KICK` FX1/FX2, `TOM` FX1/FX2, `BASS`/`ACID` FX1/FX2) run pre-fader in mono so adjusting the channel `VOL` fader never alters their distortion character; stereo/time inserts run post-fader. All effects ramp over 5 ms when toggled, and delay and reverb tails ring out naturally after bypass.
+Each strip header has two icon toggles, `FX1` and `FX2`, plus a `[1S]` button before `LFO`. Nonlinear saturation inserts (`KICK` FX1/FX2, `SNARE` FX2, `TOM` FX2, `BASS`/`ACID` FX1/FX2) run pre-fader in mono so adjusting the channel `VOL` fader never alters their distortion character; stereo/time inserts run post-fader. All effects ramp over 5 ms when toggled, and delay and reverb tails ring out naturally after bypass.
 
 | Ch | Channel | FX 1 | FX 2 |
 |----|--------|--------------------|--------------------|
@@ -407,7 +407,7 @@ G = 1 + 7.5\,a \qquad s = \tanh\!\big(G\,(x + 0.055\,a\,x^2 + 0.065\,a)\big) - \
 $$
 
 $$
-y = \frac{x\,(1 - 0.5\,w) + 0.78\,w\,s + 0.14\,a\,\tanh\!\big((s - x)(1.4 + 3.2\,a)\big)}{1 + 0.42\,a}
+y = \frac{x\,(1 - 0.5\,w) + 0.78\,w\,s + 0.14\,a\,\tanh\!\big((s - x)(1 + 7.5\,a)\big)}{1 + 0.42\,a}
 $$
 
 $a$ is `master_drive` (0 to 1). The `PRE` / `PST` switch (`master_drive_post`) routes Master Drive before or after the delay and reverb sends. The gain before the saturator, $G$, is what the host shows: +18.6 dB at full scale. The kick and `PERC 1` drives use the same display law with other slopes (figure below).
@@ -516,14 +516,14 @@ The three-band isolator splits the signal at 250 Hz and 2500 Hz (Linkwitz-Riley)
 `dj_filter` is a bipolar filter on the master: negative values sweep a low-pass down, positive values sweep a high-pass up, and the centre is a bypass. The filter is a 2-pole state-variable filter with a slight resonance that falls as the sweep opens.
 
 $$
-f_{LP} = 18000\,\Big(\tfrac{160}{18000}\Big)^{|w|}\ \ (w < 0) \qquad f_{HP} = 35\cdot 215^{\,w}\ \ (w > 0) \qquad \mathrm{damping} = 1.15 - 0.55\,|w| \qquad \mathrm{mix} = \min(1,\ 12\,|w|)
+f_{LP} = 18000\,\Big(\tfrac{160}{18000}\Big)^{|w|}\ \ (w < 0) \qquad f_{HP} = 35\cdot 215^{\,w}\ \ (w > 0) \qquad \mathrm{damping} = 1.15 - 0.55\,|w| \qquad \mathrm{mix} = \min(1,\ 13\,|w|)
 $$
 
 ![Figure 7. DJ wash cutoff against control position.](diagrams/dj-wash-en.svg)
 
 *Figure 7. DJ wash cutoff against control position.*
 
-$w$ is `dj_filter` (-1 to +1). The host shows `BYPASS` for $|w| \le 0.006$; the high-pass tops out at 7525 Hz. The wet signal fades in over the first 8.3 % of travel so leaving the centre never clicks.
+$w$ is `dj_filter` (-1 to +1). The host shows `BYPASS` for $|w| \le 0.006$; the high-pass tops out at 7525 Hz. The wet signal fades in over the first 7.7 % of travel so leaving the centre never clicks.
 
 `KILL SUB` (key `K`, momentary) crossfades to a 120 Hz 24 dB/oct Linkwitz-Riley (`LR4`, two cascaded Butterworth biquads) high-pass with a 12 ms time constant.
 
@@ -660,16 +660,16 @@ All 120 parameters are exposed to the host as normalised automation lanes. The t
 |--------|----------------|------------|--------------------|
 | `Hz` | frequency with the nearest note name | 60.0 Hz (B1) | `kick_tune`, `snare_tune`, `tom_tune`, `perc1_tune`, `perc2_tune`, `sc_shelf_hz` |
 | `Cutoff` | frequency, Hz below 1 kHz and kHz above | 450 Hz, 8.00 kHz | `bass1_cutoff`, `bass2_cutoff` |
-| `Seconds` | time, ms below 1 s and s above | 450 ms, 2.00 s | `kick_decay`, `snare_decay`, `hats_decay`, `tom_decay`, `perc1_decay`, `perc2_decay`, `bass1_decay`, `bass2_decay`, `sc_release`, `sc_hold`, `delay_time` |
+| `Seconds` | time, ms below 1 s and s above | 450 ms, 2.00 s | `sc_hold`, `kick_decay`, `snare_decay`, `hats_decay`, `tom_decay`, `perc1_decay`, `perc2_decay`, `bass1_decay`, `bass2_decay`, `sc_release`, `delay_time` |
 | `Gain` | linear gain as dB, `-inf dB` at or below 0.0001 | -1.9 dB, +1.9 dB | `chaos_vol`, `chaos_b_vol`, `master_vol`, `vol_0..7` |
 | `Db` | direct decibel value (limiter ceiling and trim) | -0.3 dB, +3.0 dB | `master_lim_ceil`, `master_lim_trim` |
 | `Pan` | left, centre, right in percent | L 60%, C | `pan_0..7` |
 | `DjFilter` | `BYPASS`, or LP / HP with the cutoff | BYPASS, LP 160 Hz, HP 513 Hz | `dj_filter` |
-| `Drive` (slope 5) | pre-shaper gain as dB, `Off` below 0.005 | +18.6 dB, Off | `perc1_drive` |
+| `Drive` (slope 5) | pre-shaper gain as dB, `Off` below 0.005 | +15.6 dB, Off | `perc1_drive` |
 | `Drive` (slope 7.5) | pre-shaper gain as dB, `Off` below 0.005 | +18.6 dB, Off | `master_drive` |
-| `Drive` (slope 11) | pre-shaper gain as dB, `Off` below 0.005 | +18.6 dB, Off | `kick_drive` |
+| `Drive` (slope 11) | pre-shaper gain as dB, `Off` below 0.005 | +21.6 dB, Off | `kick_drive` |
 | `Percent` | value as a percentage of the range | 50% | every other float parameter |
-| `Int`, `Bool` | whole index; `Off` / `On` | `3`, `On` | `delay_sync`, `chaos_bank`, `chaos_b_bank`; switches |
+| `Int`, `Bool` | whole index; `Off` / `On` | `3`, `On` | `sc_curve`, `sc_sync`, `delay_sync`, `chaos_bank`, `chaos_b_bank`, `xy_mode`, `xy_target`; switches |
 
 ## 10.2 Conversions
 

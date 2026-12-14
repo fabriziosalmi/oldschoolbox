@@ -85,10 +85,15 @@ struct FirDecimator
 
     float output() const
     {
+        // Exploit even symmetry of the Blackman-windowed sinc kernel (h[i] == h[TAPS - 1 - i])
+        // to cut multiply count in half (48 FMAs instead of 96 for TAPS=96).
         float acc = 0.0f;
         const int base = pos + TAPS - 1;
-        for (int i = 0; i < TAPS; ++i)
-            acc += h[i] * z[base - i];
+        constexpr int HALF = TAPS / 2;
+        for (int i = 0; i < HALF; ++i)
+            acc += h[i] * (z[base - i] + z[pos + i]);
+        if constexpr ((TAPS & 1) != 0)
+            acc += h[HALF] * z[pos + HALF];
         return acc;
     }
 };

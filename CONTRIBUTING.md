@@ -21,11 +21,21 @@ Run the full test and DSP probe suite after any change:
 
 ```bash
 ./build/state_probe
+./build/toggle_click_probe
+./build/live_timing_probe
 ./build/acid303_probe
 ./build/kick_probe
 ./build/hats_probe
 ./build/aa_probe
 ./build/master_output_probe
+./build/ref303_probe
+./build/quality_audit_probe
+./build/p0_quality_probe
+DYLD_INSERT_LIBRARIES=./build/libmalloc_count.dylib ./build/perf_bench 2 512 44100 1
+python3 scripts/sync_citation.py --check
+python3 scripts/test_sync_citation.py
+python3 scripts/generate_manuals.py
+git diff --exit-code docs/manual/
 ```
 
 ## Releases

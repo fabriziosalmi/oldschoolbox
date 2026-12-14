@@ -44,10 +44,14 @@ jobs:
           ./build/ref303_probe
           ./build/quality_audit_probe
           ./build/p0_quality_probe
-          PERF_OUT=$(DYLD_INSERT_LIBRARIES=build/libmalloc_count.dylib ./build/perf_bench 2 512 44100 0)
+          PERF_OUT=$(DYLD_INSERT_LIBRARIES=build/libmalloc_count.dylib ./build/perf_bench 2 512 44100 1)
           echo "$PERF_OUT"
           echo "$PERF_OUT" | grep -q "allocations inside processBlock: 0"
           echo "$PERF_OUT" | grep -q "malloc/calloc/realloc inside processBlock: 0"
+          CMAKE_VER=$(sed -n 's/^project(OldSchoolBox VERSION \([0-9.]*\))/\1/p' CMakeLists.txt)
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            [ "${GITHUB_REF_NAME}" = "v${CMAKE_VER}" ] || { echo "Tag ${GITHUB_REF_NAME} != CMakeLists.txt v${CMAKE_VER}" >&2; exit 1; }
+          fi
           python3 scripts/sync_citation.py --check
           python3 scripts/test_sync_citation.py
           python3 scripts/generate_manuals.py

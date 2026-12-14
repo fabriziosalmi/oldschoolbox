@@ -116,14 +116,14 @@ public:
         juce::Slider::mouseEnter(e);
         if (paramId.isNotEmpty())
             MusicalUnits::publishHud(hudLabel.isNotEmpty() ? hudLabel : paramId, paramId, getValue());
-        if (auto* p = getParentComponent()) p->repaint();
+        if (auto* p = getParentComponent()) p->repaint(getBounds().expanded(14, 20));
     }
 
     void mouseExit(const juce::MouseEvent& e) override
     {
         isHoveredNow = false;
         juce::Slider::mouseExit(e);
-        if (auto* p = getParentComponent()) p->repaint();
+        if (auto* p = getParentComponent()) p->repaint(getBounds().expanded(14, 20));
     }
 
     void valueChanged() override
@@ -132,7 +132,7 @@ public:
         if ((isMouseOverOrDragging() || isDraggingNow) && paramId.isNotEmpty())
             MusicalUnits::publishHud(hudLabel.isNotEmpty() ? hudLabel : paramId, paramId, getValue());
         if (isDraggingNow)
-            if (auto* p = getParentComponent()) p->repaint();
+            if (auto* p = getParentComponent()) p->repaint(getBounds().expanded(14, 20));
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -168,7 +168,7 @@ public:
 
         setMouseDragSensitivity(e.mods.isShiftDown() ? 650 : 150);
         juce::Slider::mouseDown(e);
-        if (auto* p = getParentComponent()) p->repaint();
+        if (auto* p = getParentComponent()) p->repaint(getBounds().expanded(14, 20));
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
@@ -192,7 +192,7 @@ public:
             repaint();
         }
         setMouseDragSensitivity(150);
-        if (auto* p = getParentComponent()) p->repaint();
+        if (auto* p = getParentComponent()) p->repaint(getBounds().expanded(14, 20));
     }
 
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
@@ -206,7 +206,7 @@ public:
         setValue(juce::jlimit(getMinimum(), getMaximum(), next), juce::sendNotificationSync);
         if (paramId.isNotEmpty())
             MusicalUnits::publishHud(hudLabel.isNotEmpty() ? hudLabel : paramId, paramId, getValue());
-        if (auto* p = getParentComponent()) p->repaint();
+        if (auto* p = getParentComponent()) p->repaint(getBounds().expanded(14, 20));
     }
 
 private:

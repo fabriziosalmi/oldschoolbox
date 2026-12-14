@@ -194,21 +194,26 @@ public:
     void captureSceneParams(int slot)
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
-        {
-            const juce::SpinLock::ScopedLockType sl(sceneDataLock);
-            captureSamplerToScene(slot);
-        }
         auto cleanState = apvts.copyState();
         stripSeqChildren(cleanState);
+        const size_t n = sceneParamEntries.size();
+        std::array<float, 256> normBuf {}, rawBuf {};
+        for (size_t i = 0; i < n; ++i)
+        {
+            normBuf[i] = sceneParamEntries[i].param->getValue();
+            rawBuf[i]  = (sceneParamEntries[i].raw != nullptr)
+                ? sceneParamEntries[i].raw->load(std::memory_order_relaxed)
+                : sceneParamEntries[i].param->convertFrom0to1(normBuf[i]);
+        }
+        const juce::SpinLock::ScopedLockType sl(sceneDataLock);
+        captureSamplerToScene(slot);
         sceneParams[idx(slot)] = std::move(cleanState);
         auto& snap = sceneParamSnapshots[idx(slot)];
         snap.valid.store(false, std::memory_order_release);
-        const size_t n = sceneParamEntries.size();
         for (size_t i = 0; i < n; ++i)
         {
-            snap.normValues[i].store(sceneParamEntries[i].param->getValue(), std::memory_order_relaxed);
-            if (sceneParamEntries[i].raw != nullptr)
-                snap.rawValues[i].store(sceneParamEntries[i].raw->load(std::memory_order_relaxed), std::memory_order_relaxed);
+            snap.normValues[i].store(normBuf[i], std::memory_order_relaxed);
+            snap.rawValues[i].store(rawBuf[i], std::memory_order_relaxed);
         }
         snap.valid.store(true, std::memory_order_release);
     }
@@ -218,10 +223,14 @@ public:
     void rebuildSceneParamSnapshotFromTree(int slot)
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
-        auto& snap = sceneParamSnapshots[idx(slot)];
-        snap.valid.store(false, std::memory_order_release);
-        const auto& vt = sceneParams[idx(slot)];
+        juce::ValueTree vt;
+        {
+            const juce::SpinLock::ScopedLockType sl(sceneDataLock);
+            if (sceneParams[idx(slot)].isValid())
+                vt = sceneParams[idx(slot)].createCopy();
+        }
         const size_t n = sceneParamEntries.size();
+        std::array<float, 256> normBuf {}, rawBuf {};
         for (size_t i = 0; i < n; ++i)
         {
             auto* rp = sceneParamEntries[i].param;
@@ -243,8 +252,16 @@ public:
                     }
                 }
             }
-            snap.normValues[i].store(normVal, std::memory_order_relaxed);
-            snap.rawValues[i].store(rawVal, std::memory_order_relaxed);
+            normBuf[i] = normVal;
+            rawBuf[i]  = rawVal;
+        }
+        const juce::SpinLock::ScopedLockType sl(sceneDataLock);
+        auto& snap = sceneParamSnapshots[idx(slot)];
+        snap.valid.store(false, std::memory_order_release);
+        for (size_t i = 0; i < n; ++i)
+        {
+            snap.normValues[i].store(normBuf[i], std::memory_order_relaxed);
+            snap.rawValues[i].store(rawBuf[i], std::memory_order_relaxed);
         }
         snap.valid.store(true, std::memory_order_release);
     }
@@ -269,27 +286,39 @@ public:
     void applySceneParams(int slot)
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
+        juce::ValueTree cleanState;
         {
             const juce::SpinLock::ScopedLockType sl(sceneDataLock);
             applySamplerFromScene(slot);
+            if (sceneParams[idx(slot)].isValid())
+                cleanState = sceneParams[idx(slot)].createCopy();
         }
-        if (sceneParams[idx(slot)].isValid())
+        if (cleanState.isValid())
         {
-            auto cleanState = sceneParams[idx(slot)].createCopy();
             stripSeqChildren(cleanState);
             apvts.replaceState(cleanState);
-            auto& snap = sceneParamSnapshots[idx(slot)];
-            snap.valid.store(false, std::memory_order_release);
             const size_t n = sceneParamEntries.size();
+            std::array<float, 256> normBuf {}, rawBuf {};
             for (size_t i = 0; i < n; ++i)
             {
-                snap.normValues[i].store(sceneParamEntries[i].param->getValue(), std::memory_order_relaxed);
-                if (sceneParamEntries[i].raw != nullptr)
-                    snap.rawValues[i].store(sceneParamEntries[i].raw->load(std::memory_order_relaxed), std::memory_order_relaxed);
+                normBuf[i] = sceneParamEntries[i].param->getValue();
+                rawBuf[i]  = (sceneParamEntries[i].raw != nullptr)
+                    ? sceneParamEntries[i].raw->load(std::memory_order_relaxed)
+                    : sceneParamEntries[i].param->convertFrom0to1(normBuf[i]);
+            }
+            const juce::SpinLock::ScopedLockType sl(sceneDataLock);
+            auto& snap = sceneParamSnapshots[idx(slot)];
+            snap.valid.store(false, std::memory_order_release);
+            for (size_t i = 0; i < n; ++i)
+            {
+                snap.normValues[i].store(normBuf[i], std::memory_order_relaxed);
+                snap.rawValues[i].store(rawBuf[i], std::memory_order_relaxed);
             }
             snap.valid.store(true, std::memory_order_release);
         }
     }
+
+    std::atomic<bool> uiSceneSyncPending { false };
 
     // Per-instance UI theme & knob style state (#31 & #32 — independent per DAW instance, persisted in XML/.osb)
     std::atomic<int>      instanceThemeIdx  { 0 };   // 0..17 built-in, or -1 for custom .osbtheme JSON
@@ -374,9 +403,11 @@ public:
     bool isSamplerAudible(int deck) const noexcept
     {
         if (deck < 0 || deck > 1) return false;
-        const bool s = samplerSolo[static_cast<size_t>(deck)].load(std::memory_order_relaxed);
-        if (anySamplerSolo()) return s;
-        return !samplerMute[static_cast<size_t>(deck)].load(std::memory_order_relaxed);
+        const bool muted = samplerMute[static_cast<size_t>(deck)].load(std::memory_order_relaxed);
+        const bool anyGlobalSolo = anySamplerSolo() || sequencer.anyChannelSolo();
+        if (anyGlobalSolo)
+            return samplerSolo[static_cast<size_t>(deck)].load(std::memory_order_relaxed) && !muted;
+        return !muted;
     }
 
 private:
@@ -390,13 +421,13 @@ private:
     uint32_t audioRng = 0xC0FFEE42u;  // audio-thread RNG for probability/humanise
     std::array<int, Sequencer::NUM_CHANNELS> pendingMidiNotes;  // currently-on out-MIDI notes per channel
     std::array<int, 2> midiHeldBassNotes { -1, -1 };            // currently-held incoming MIDI bass notes (legato-safe)
+    std::array<int, 2> midiPrevHeldBassNotes { -1, -1 };        // 2-key legato fallback note per bass channel
+    int64_t exportMaxGlobalStep = -1;                           // >= 0 during offline 4-bar export to prevent G=64 wrap
     juce::MidiBuffer outMidiBuffer;                             // pre-allocated in prepareToPlay, zero RT allocs
 
-    // Mono crossover: LP filter states per bus, per channel (L/R)
-    // Below ~300Hz → mono, above → stereo. TIGHT toggle uses a tighter
-    // 150Hz fold + master low-shelf cut.
+    // Mono crossover: single-state side LP filter per bus (below 300/150 Hz -> mono; zero-cost fast-skip when centered)
     struct CrossoverState {
-        float lpL = 0.0f, lpR = 0.0f;
+        float lpSide = 0.0f;
     };
     std::array<CrossoverState, OsbBus::COUNT> crossover {};
     float crossoverAlpha     = 0.04f;   // normal — 300 Hz
@@ -418,12 +449,14 @@ private:
     struct BiquadState { float z1 = 0.0f, z2 = 0.0f; };
     float lr4B0 = 1.0f, lr4B1 = 0.0f, lr4B2 = 0.0f, lr4A1 = 0.0f, lr4A2 = 0.0f;
     BiquadState sideLr4A {}, sideLr4B {};
+    BiquadState midLr4A {}, midLr4B {};
     BiquadState midAp2 {}, sideAp2 {};
     // Phase- and DC-aligned reference path for click-free, zero-notch MASTER_FX_BYPASS A/B
+    // Uses 4-biquad AP2(250)+AP2(2500) instead of 18-biquad full BandIsolator (-78% bypass ref CPU).
     float bypDcPrevL = 0.0f, bypDcOutL = 0.0f;
     float bypDcPrevR = 0.0f, bypDcOutR = 0.0f;
     BiquadState bypAp2L {}, bypAp2R {};
-    BandIsolator bypBandIsolator;
+    BandIsolator::State bypIsoAp1[2] {}, bypIsoAp2[2] {};
 
     // Master Reverb wet HPF @ 250 Hz + Master Delay smooth 12 dB/oct HPF @ 300 Hz & 6 kHz damping
     float delHp1L = 0.0f, delHp1PrevL = 0.0f, delHp2L = 0.0f, delHp2PrevL = 0.0f;
@@ -447,17 +480,36 @@ private:
     std::array<float, OsbBus::COUNT> cachedPanR {};
     std::array<std::atomic<float>*, OsbBus::COUNT> volParams {};
     std::array<std::atomic<float>*, OsbBus::COUNT> panParams {};
+    // Cached hot-path APVTS raw pointers (zero string-hash lookups in processBlock)
+    struct CachedProcParams
+    {
+        std::atomic<float>* swing = nullptr, *midiOut = nullptr, *autoEnable = nullptr, *autoMut = nullptr, *autoDrift = nullptr;
+        std::atomic<float>* chaosEnable = nullptr, *chaosBank = nullptr, *chaosDens = nullptr, *chaosGate = nullptr;
+        std::atomic<float>* chaosGrit = nullptr, *chaosPitch = nullptr, *chaosVol = nullptr, *chaosClean = nullptr, *chaosDuck = nullptr;
+        std::atomic<float>* chaosBEnable = nullptr, *chaosBBank = nullptr, *chaosBDens = nullptr, *chaosBGate = nullptr;
+        std::atomic<float>* chaosBGrit = nullptr, *chaosBPitch = nullptr, *chaosBVol = nullptr, *chaosBClean = nullptr, *chaosBDuck = nullptr;
+        std::atomic<float>* monoSub = nullptr, *dubThrow = nullptr, *tight = nullptr;
+        std::atomic<float>* masterDrive = nullptr, *delayFb = nullptr, *delayMix = nullptr, *delaySync = nullptr, *delayTime = nullptr;
+        std::atomic<float>* reverbSize = nullptr, *reverbMix = nullptr, *compAmt = nullptr, *spiralDrive = nullptr;
+        std::atomic<float>* compMix = nullptr, *drivePost = nullptr, *fxBypass = nullptr, *masterClip = nullptr;
+        std::atomic<float>* limOn = nullptr, *limCeil = nullptr, *limTrim = nullptr, *monoCheck = nullptr, *dim = nullptr;
+        std::atomic<float>* xyX = nullptr, *xyY = nullptr, *xyMix = nullptr, *xyMode = nullptr, *xyTarget = nullptr, *xyHold = nullptr;
+        std::atomic<float>* isoKillLow = nullptr, *isoKillMid = nullptr, *isoKillHigh = nullptr;
+        std::atomic<float>* djFilter = nullptr, *masterVol = nullptr;
+    } procParams;
+    static float loadParam(const std::atomic<float>* p) noexcept { return p ? p->load(std::memory_order_relaxed) : 0.0f; }
     // Click-free on/off: linear ~5 ms gain ramps for channel mute/solo and the
     // TIGHT / MONO<120 master switches (filters always run so their state is warm).
     std::array<float, OsbBus::COUNT> smAudible {};
     std::array<float, 2> smSamplerAudible { 1.0f, 1.0f };
+    std::array<float, 2> smChaosVol { 0.85f, 0.85f };
     float smTight = 0.0f, smMonoSub = 0.0f;
     float smMasterFxBypass = 0.0f, smMonoCheck = 0.0f, smDim = 0.0f;
     float toggleRampStep = 1.0f / 220.0f;
-    // Last-seen APVTS values for bidirectional DAW-automation <-> XY pad sync (0 RT allocs)
-    float lastApvtsXyX = 0.5f, lastApvtsXyY = 0.5f, lastApvtsXyMix = 1.0f;
-    int   lastApvtsXyMode = 0, lastApvtsXyTarget = 0, lastActiveXyTarget = 0;
-    bool  lastApvtsXyHold = false;
+    // Last-seen APVTS values for bidirectional DAW-automation <-> XY pad sync (atomic, 0 RT allocs)
+    std::atomic<float> lastApvtsXyX { 0.5f }, lastApvtsXyY { 0.5f }, lastApvtsXyMix { 1.0f };
+    std::atomic<int>   lastApvtsXyMode { 0 }, lastApvtsXyTarget { 0 }, lastActiveXyTarget { 0 };
+    std::atomic<bool>  lastApvtsXyHold { false };
     float delaySmoothCoeff = 0.0004f, delayThrowAlpha = 0.0045f;
 
     // Master Bipolar DJ Isolator ("WASH") — 2-pole SVF per channel (LP < 0, bypass 0, HP > 0)
@@ -466,16 +518,16 @@ private:
     float cachedDjVal = 0.0f, cachedDjA1 = 0.0f, cachedDjA2 = 0.0f, cachedDjA3 = 0.0f;
     float cachedDjK = 1.0f, cachedDjMix = 0.0f;
     bool  cachedDjIsHp = false, cachedDjValid = false;
-    // Momentary KILL SUB (true LR4 24 dB/oct HPF @ 120 Hz with 12 ms clickless crossfade)
-    BiquadState killLr4LA {}, killLr4LB {}, killLr4RA {}, killLr4RB {};
+    // Momentary KILL SUB (phase-coherent LR4 24 dB/oct HPF @ 120 Hz inside AP2(120) stage, 12 ms clickless fade)
     float smKillSub = 0.0f, killFadeAlpha = 0.002f;
 
-    // Sample-accurate latency alignment for DAW Multi-Out Aux Buses 1..8 (matches MasterLimiter lookahead)
+    // Sample-accurate latency alignment for DAW Multi-Out Aux Buses 1..10 (matches MasterLimiter lookahead)
     struct AuxDelayLine
     {
         std::vector<float> bufL, bufR;
         int pos = 0;
         int delaySamples = 0;
+        int drainRem = 0;
         void prepare(int d)
         {
             delaySamples = std::max(0, d);
@@ -483,14 +535,28 @@ private:
             bufL.assign(static_cast<size_t>(sz), 0.0f);
             bufR.assign(static_cast<size_t>(sz), 0.0f);
             pos = 0;
+            drainRem = 0;
         }
+        void reset() noexcept
+        {
+            std::fill(bufL.begin(), bufL.end(), 0.0f);
+            std::fill(bufR.begin(), bufR.end(), 0.0f);
+            pos = 0;
+            drainRem = 0;
+        }
+        bool needsDrain() const noexcept { return delaySamples > 0 && drainRem > 0; }
         inline void process(float& L, float& R) noexcept
         {
             if (delaySamples <= 0) return;
+            const float inL = L, inR = R;
+            if (std::abs(inL) > 1.0e-6f || std::abs(inR) > 1.0e-6f)
+                drainRem = delaySamples;
+            else if (drainRem > 0)
+                --drainRem;
             const float outL = bufL[static_cast<size_t>(pos)];
             const float outR = bufR[static_cast<size_t>(pos)];
-            bufL[static_cast<size_t>(pos)] = L;
-            bufR[static_cast<size_t>(pos)] = R;
+            bufL[static_cast<size_t>(pos)] = inL;
+            bufR[static_cast<size_t>(pos)] = inR;
             if (++pos >= delaySamples) pos = 0;
             L = outL;
             R = outR;
@@ -512,14 +578,23 @@ private:
     };
     DelayState delay {};
 
-    // Headless-safe 60 Hz flush of incoming MIDI CC values to APVTS (works even with editor closed)
+    // Headless-safe 60 Hz flush of incoming MIDI CC values & quantized Scene APVTS sync (works with editor closed)
     struct MidiFlushTimer : juce::Timer
     {
-        MidiLearnManager& mgr;
-        explicit MidiFlushTimer(MidiLearnManager& m) : mgr(m) {}
+        OldSchoolBoxProcessor& proc;
+        explicit MidiFlushTimer(OldSchoolBoxProcessor& p) : proc(p) {}
         ~MidiFlushTimer() override { stopTimer(); }
-        void timerCallback() override { mgr.flushToParameters(); }
-    } midiFlushTimer { midiLearn };
+        void timerCallback() override
+        {
+            proc.midiLearn.flushToParameters();
+            const int pendingScene = proc.sequencer.pendingParamSceneApply.exchange(-1, std::memory_order_acq_rel);
+            if (pendingScene >= 0 && pendingScene < Scenes::COUNT)
+            {
+                proc.applySceneParams(pendingScene);
+                proc.uiSceneSyncPending.store(true, std::memory_order_release);
+            }
+        }
+    } midiFlushTimer { *this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OldSchoolBoxProcessor)
 };

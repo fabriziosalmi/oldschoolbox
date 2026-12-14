@@ -141,6 +141,7 @@ public:
         sendEnv = 0.0f;
         dubTailPeak = 0.0f;
         dubTailHoldSamples = 0;
+        dubContentHold = 0;
         smX = 0.5f;
         smY = 0.5f;
         smWetScale = std::clamp(wetScale.load(std::memory_order_relaxed), 0.0f, 1.0f);
@@ -152,18 +153,20 @@ public:
         resetFilterAndFxStates();
     }
 
-    void processBlock(float* L, float* R, int numSamples, float bpm, double startPpq)
+    void processBlock(float* L, float* R, int numSamples, float bpm, double startPpq,
+                      bool isTransportPlaying = true)
     {
         const bool want = isLiveActive();
         const int  reqMode = std::clamp(mode.load(std::memory_order_relaxed), 0, ModeCount - 1);
         const int  curMode = (activeMode < 0) ? reqMode : activeMode;
-        const bool dubTailAlive = (curMode == ModeDub && (dubTailPeak > 0.0005f || dubTailHoldSamples > 0));
+        const bool dubTailAlive = (curMode == ModeDub && (dubTailPeak > 0.0005f || dubTailHoldSamples > 0 || dubContentHold > 0));
 
         if (!want && wetMix <= 0.0f && !dubTailAlive)
             return;
 
         const float tx = std::clamp(padX.load(std::memory_order_relaxed), 0.0f, 1.0f);
         const float ty = std::clamp(padY.load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const float targetMixAmt = std::clamp(wetScale.load(std::memory_order_relaxed), 0.0f, 1.0f);
 
         // Rising edge from idle (wetMix == 0): snap XY to finger position & clear stale SVF/ADAA states
         if (want && wetMix <= 0.0f && !dubTailAlive)
@@ -172,15 +175,17 @@ public:
             smY = ty;
             activeMode = reqMode;
             modeFade = 1.0f;
+            freeGatePpq = startPpq;
             resetFilterAndFxStates();
         }
         else if (activeMode < 0)
         {
             activeMode = reqMode;
             modeFade = 1.0f;
+            freeGatePpq = startPpq;
             resetFilterAndFxStates();
         }
-        const bool transportFrozen = (std::abs(startPpq - lastStartPpq) < 1.0e-12 && startPpq < 1.0e-9);
+        const bool transportFrozen = !isTransportPlaying || (std::abs(startPpq - lastStartPpq) < 1.0e-12);
         lastStartPpq = startPpq;
         const float srF = static_cast<float>(sampleRate);
         const float safeBpm = std::clamp(bpm, 40.0f, 240.0f);
@@ -241,6 +246,10 @@ public:
             return ((c3 * f + c2) * f + c1) * f + c0;
         };
 
+        float dubMulCached   = 0.125f * std::pow(4.0f, smX);
+        float crushSrCached  = std::min(1.0f, std::pow(0.035f, smX) * crushRateRatio);
+        float crushStepsCached = std::pow(2.0f, (16.0f - smX * 12.2f) - 1.0f);
+
         if (activeMode == ModeFilter)      updateFilterCoeffs(smX, smY);
         else if (activeMode == ModeCrush)  updateCrushCoeffs(smY);
 
@@ -267,7 +276,7 @@ public:
             }
             const int m = activeMode;
 
-            const bool keepWet = want || (m == ModeDub && (dubTailPeak > 0.0005f || dubTailHoldSamples > 0));
+            const bool keepWet = want || (m == ModeDub && (dubTailPeak > 0.0005f || dubTailHoldSamples > 0 || dubContentHold > 0));
             wetMix  = keepWet ? std::min(1.0f, wetMix + rampStep) : std::max(0.0f, wetMix - rampStep);
             sendEnv = want    ? std::min(1.0f, sendEnv + rampStep) : std::max(0.0f, sendEnv - rampStep);
 
@@ -277,7 +286,13 @@ public:
             if ((i & 3) == 0)
             {
                 if (m == ModeFilter)     updateFilterCoeffs(smX, smY);
-                else if (m == ModeCrush) updateCrushCoeffs(smY);
+                else if (m == ModeDub)   dubMulCached = 0.125f * std::pow(4.0f, smX);
+                else if (m == ModeCrush)
+                {
+                    updateCrushCoeffs(smY);
+                    crushSrCached    = std::min(1.0f, std::pow(0.035f, smX) * crushRateRatio);
+                    crushStepsCached = std::pow(2.0f, (16.0f - smX * 12.2f) - 1.0f);
+                }
             }
 
             float fxL = dryL;
@@ -314,8 +329,7 @@ public:
             else if (m == ModeDub)
             {
                 // 4-pt Hermite Tape Dub Delay: 1/32 .. 1/2 beat, 45 ms tape glide, 250 Hz HPF + 5.5 kHz LPF in loop
-                const float mul = 0.125f * std::pow(4.0f, smX); // 1/32 -> 1/2 beat smoothly
-                const float targetDel = std::clamp(static_cast<float>(beatSec * mul * sampleRate),
+                const float targetDel = std::clamp(static_cast<float>(beatSec * dubMulCached * sampleRate),
                                                    4.0f, static_cast<float>(delaySize - 4));
                 if (smDelaySmp < 0.0f)
                     smDelaySmp = targetDel; // snap on first entry (no pitch dive)
@@ -335,9 +349,15 @@ public:
                 dubLpL += dubLpAlpha * (dubHpL - dubLpL);
                 dubLpR += dubLpAlpha * (dubHpR - dubLpR);
 
-                delayL[static_cast<size_t>(delayWrite)] = fastTanh(dubLpL * 1.15f) * 0.92f;
-                delayR[static_cast<size_t>(delayWrite)] = fastTanh(dubLpR * 1.15f) * 0.92f;
+                const float wrL = fastTanh(dubLpL * 1.15f) * 0.92f;
+                const float wrR = fastTanh(dubLpR * 1.15f) * 0.92f;
+                delayL[static_cast<size_t>(delayWrite)] = wrL;
+                delayR[static_cast<size_t>(delayWrite)] = wrR;
                 if (++delayWrite >= delaySize) delayWrite = 0;
+                if (std::max(std::abs(wrL), std::abs(wrR)) > 1.0e-4f)
+                    dubContentHold = static_cast<int>(smDelaySmp) + 8;
+                else if (dubContentHold > 0)
+                    --dubContentHold;
 
                 blockDubPeak = std::max(blockDubPeak, std::max(std::abs(dL), std::abs(dR)));
                 // DC-block wet return only so dry sub-bass stays 100% phase-untouched
@@ -352,13 +372,11 @@ public:
             {
                 // Continuous fractional SR decimator (zero integer step jumps!) + continuous bit-depth reduction
                 // Hold rate 44.1 kHz -> 1.54 kHz (0.035 x 44.1 kHz) at every host rate
-                const float srStep = std::min(1.0f, std::pow(0.035f, smX) * crushRateRatio);
-                crushPhase += srStep;
+                crushPhase += crushSrCached;
                 if (crushPhase >= 1.0f)
                 {
                     crushPhase -= std::floor(crushPhase);
-                    const float bits  = 16.0f - smX * 12.2f; // 16-bit -> 3.8-bit continuously
-                    const float steps = std::pow(2.0f, bits - 1.0f);
+                    const float steps = crushStepsCached;
                     crushHoldL = std::round(dryL * steps) / steps;
                     crushHoldR = std::round(dryR * steps) / steps;
                 }
@@ -415,7 +433,6 @@ public:
             fxL = std::isfinite(fxL) ? (2.5f * fastTanh(fxL * 0.4f)) : 0.0f;
             fxR = std::isfinite(fxR) ? (2.5f * fastTanh(fxR * 0.4f)) : 0.0f;
 
-            const float targetMixAmt = std::clamp(wetScale.load(std::memory_order_relaxed), 0.0f, 1.0f);
             smWetScale += smAlpha * (targetMixAmt - smWetScale);
             const float effWet = wetMix * modeFade * targetFade * smWetScale;
             L[i] = dryL + effWet * (fxL - dryL);
@@ -436,6 +453,7 @@ public:
         {
             dubTailPeak = 0.0f;
             dubTailHoldSamples = 0;
+            dubContentHold = 0;
         }
     }
 
@@ -465,6 +483,7 @@ private:
         dcPrevL = dcOutL = dcPrevR = dcOutR = 0.0f;
         dubTailPeak = 0.0f;
         dubTailHoldSamples = 0;
+        dubContentHold = 0;
         smDelaySmp = -1.0f;
         std::fill(delayL.begin(), delayL.end(), 0.0f);
         std::fill(delayR.begin(), delayR.end(), 0.0f);
@@ -487,6 +506,7 @@ private:
     float  sendEnv = 0.0f;
     float  dubTailPeak = 0.0f;
     int    dubTailHoldSamples = 0;
+    int    dubContentHold = 0;
     float  smX = 0.5f, smY = 0.5f, smWetScale = 1.0f;
     float  smDelaySmp = 5512.0f;
     int    activeMode = -1;
