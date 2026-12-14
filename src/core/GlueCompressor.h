@@ -4,19 +4,18 @@
 
 // Stereo "glue" bus compressor.
 // Single AMOUNT knob maps to threshold/ratio/makeup with a soft knee.
-// Uses a 2-pole Butterworth 90 Hz sidechain HPF (12 dB/oct, SSL/API thrust style)
-// so sub-50/60 Hz kick fundamentals never pump hats/303, plus parallel NY wet/dry blend
-// to preserve punchy micro-transients.
+// Uses a 2-pole Butterworth 70 Hz sidechain HPF (12 dB/oct, SSL/API thrust style)
+// so sub-50 Hz rumble never pumps hats/303 while gluing 55-90 Hz kick punch, plus
+// parallel NY wet/dry blend to preserve punchy micro-transients.
 class GlueCompressor
 {
 public:
     void prepare(double sr)
     {
         sampleRate      = std::max(8000.0, sr);
-        envelope        = 0.0f;
-        rmsState        = 0.0f;
-        lastReductionDb = 0.0f;
-        lastAppliedDb   = 0.0f;
+        mixSmoothAlpha  = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate)));
+        smMix           = mix;
+        resetDetector();
 
         // 2-pole Butterworth HPF @ 70 Hz (Q = 0.7071, 12 dB/oct) for both RMS and Peak sidechain detectors
         // Rejects <50 Hz sub-rumble while still gluing 55-90 Hz Tekno kick punch cleanly.
@@ -30,8 +29,6 @@ public:
         scB2 = scB0;
         scA1 = static_cast<float>((-2.0 * cosW) / a0);
         scA2 = static_cast<float>((1.0 - alpha) / a0);
-        scL = {};
-        scR = {};
 
         updateCoeffs();
     }
@@ -39,7 +36,7 @@ public:
     void setAmount(float a)
     {
         const float clamped = std::clamp(a, 0.0f, 1.0f);
-        if (std::abs(clamped - amount) <= 1.0e-7f)
+        if (std::abs(clamped - amount) <= 1.0e-5f)
             return;
         amount = clamped;
         updateCoeffs();
@@ -53,12 +50,21 @@ public:
 
     void process(float& L, float& R)
     {
-        if (amount < 0.001f) return;
+        if (amount < 0.001f)
+        {
+            if (wasActive)
+            {
+                resetDetector();
+                wasActive = false;
+            }
+            return;
+        }
+        wasActive = true;
         if (!std::isfinite(L)) L = 0.0f;
         if (!std::isfinite(R)) R = 0.0f;
 
-        // 90 Hz 2-pole Butterworth Sidechain HPF on BOTH RMS and Peak detectors
-        // (keeps 40-60 Hz sub-kick energy from pumping hats/303 via peak bypass).
+        // 70 Hz 2-pole Butterworth Sidechain HPF on BOTH RMS and Peak detectors
+        // (keeps <50 Hz sub-rumble from pumping hats/303 via peak bypass).
         const float hpL = tickScBiquad(L, scL);
         const float hpR = tickScBiquad(R, scR);
 
@@ -91,12 +97,13 @@ public:
         const float netDb = makeupDb - reductionDb;
         const float gain = std::pow(10.0f, netDb / 20.0f);
 
+        smMix += mixSmoothAlpha * (mix - smMix);
         const float wetL = L * gain;
         const float wetR = R * gain;
-        L = L + mix * (wetL - L);
-        R = R + mix * (wetR - R);
-        lastAppliedDb = (mix >= 1.0f) ? (reductionDb - makeupDb)
-                                      : -20.0f * std::log10(std::max(1.0e-6f, 1.0f + mix * (gain - 1.0f)));
+        L = L + smMix * (wetL - L);
+        R = R + smMix * (wetR - R);
+        lastAppliedDb = (smMix >= 0.9999f) ? (reductionDb - makeupDb)
+                                           : -20.0f * std::log10(std::max(1.0e-6f, 1.0f + smMix * (gain - 1.0f)));
     }
 
     // Reduction from the gain computer, before the makeup.
@@ -122,6 +129,16 @@ private:
         return y;
     }
 
+    void resetDetector() noexcept
+    {
+        envelope        = 0.0f;
+        rmsState        = 0.0f;
+        lastReductionDb = 0.0f;
+        lastAppliedDb   = 0.0f;
+        scL = {};
+        scR = {};
+    }
+
     double sampleRate      = 44100.0;
     float  envelope        = 0.0f;
     float  rmsState        = 0.0f;
@@ -130,6 +147,9 @@ private:
     float  rmsCoeff        = 0.999f;
     float  amount          = 0.0f;
     float  mix             = 1.0f;
+    float  smMix           = 1.0f;
+    float  mixSmoothAlpha  = 0.0045f;
+    bool   wasActive       = false;
     float  lastReductionDb = 0.0f;
     float  lastAppliedDb   = 0.0f;
     float  scB0 = 1.0f, scB1 = 0.0f, scB2 = 0.0f, scA1 = 0.0f, scA2 = 0.0f;
@@ -138,7 +158,7 @@ private:
     float  kneeDb          = 5.0f;
     float  halfKnee        = 2.5f;
     float  kneeLowLin      = 0.375f;
-    float  ratioFactor     = 1.0f - 1.0f / 1.30f;
+    float  ratioFactor     = 0.0f;
     float  makeupDb        = 0.0f;
 
     void updateCoeffs()
@@ -154,7 +174,9 @@ private:
         kneeDb      = 5.0f + amount * 5.0f;
         halfKnee    = kneeDb * 0.5f;
         kneeLowLin  = std::pow(10.0f, (thresholdDb - halfKnee) / 20.0f);
-        ratioFactor = 1.0f - 1.0f / ratio;
+        // Smooth C1 engage over amount in [0, 0.05] eliminates the +1.4 dB step click crossing 0.001
+        const float engage = std::min(1.0f, amount * 20.0f);
+        ratioFactor = (1.0f - 1.0f / ratio) * engage;
         makeupDb    = 0.0f; // unity makeup: 100% honest compression ratio, zero sub-peak boost
     }
 };

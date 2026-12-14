@@ -29,7 +29,6 @@ public:
             stAp2a[c]  = stAp2b[c]  = stAp2c[c]   = stAp2d[c]   = {};
         }
         gLow = gMid = gHigh = 1.0f;
-        wetMix = 0.0f;
     }
 
     void processBlock(float* L, float* R, int numSamples, bool killLow, bool killMid, bool killHigh)
@@ -44,8 +43,8 @@ public:
             gMid  = stepTowards(gMid,  tMid);
             gHigh = stepTowards(gHigh, tHigh);
 
-            const float inL = L[i];
-            const float inR = R[i];
+            const float inL = std::isfinite(L[i]) ? L[i] : 0.0f;
+            const float inR = std::isfinite(R[i]) ? R[i] : 0.0f;
 
             // LR4 crossover (flat 0 dB unity allpass when gLow = gMid = gHigh = 1.0).
             // Never crossfade raw dry with allpass-rotated isoL (which creates -inf dB
@@ -66,8 +65,16 @@ public:
             const float highL = runBiquad(runBiquad(hi1L, hp2, stHigh2a[0]), hp2, stHigh2b[0]);
             const float highR = runBiquad(runBiquad(hi1R, hp2, stHigh2a[1]), hp2, stHigh2b[1]);
 
-            L[i] = lowL * gLow + midL * gMid + highL * gHigh;
-            R[i] = lowR * gLow + midR * gMid + highR * gHigh;
+            float outL = lowL * gLow + midL * gMid + highL * gHigh;
+            float outR = lowR * gLow + midR * gMid + highR * gHigh;
+            if (!std::isfinite(outL) || !std::isfinite(outR))
+            {
+                reset();
+                outL = 0.0f;
+                outR = 0.0f;
+            }
+            L[i] = outL;
+            R[i] = outR;
         }
     }
 
@@ -77,7 +84,7 @@ private:
 
     double sampleRate = 44100.0;
     float  rampStep   = 1.0f / 220.0f;
-    float  gLow = 1.0f, gMid = 1.0f, gHigh = 1.0f, wetMix = 0.0f;
+    float  gLow = 1.0f, gMid = 1.0f, gHigh = 1.0f;
 
     Coeffs lp1 {}, hp1 {}, lp2 {}, hp2 {};
     State  stLow1a[2] {}, stLow1b[2] {}, stHigh1a[2] {}, stHigh1b[2] {};

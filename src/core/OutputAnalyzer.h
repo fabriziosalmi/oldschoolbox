@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cmath>
+#include "../voices/DspConstants.h"
 #include "TruePeak.h"
 
 // Output meter (peak + RMS, atomic for UI) + 8-band spectrum analyzer.
@@ -35,7 +36,7 @@ public:
         {
             const auto idx = bandIndex(b);
             const float f = bandFreqs[idx];
-            svfG[idx] = 2.0f * std::sin(static_cast<float>(M_PI) * f / static_cast<float>(sr));
+            svfG[idx] = 2.0f * std::sin(Dsp::PI_F * f / static_cast<float>(sr));
             svfDamp[idx] = 1.0f / 1.5f;   // Q = 1.5
             svfLp[idx] = 0.0f;
             svfBp[idx] = 0.0f;
@@ -62,7 +63,7 @@ public:
         clipActOut.store(0.0f, std::memory_order_relaxed);
         corrNum = corrDenL = corrDenR = 0.0f;
         phaseCorrOut.store(1.0f, std::memory_order_relaxed);
-        lowLpAlpha = 1.0f - static_cast<float>(std::exp(-2.0 * M_PI * 120.0 / std::max(8000.0, sr)));
+        lowLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 120.0 / std::max(8000.0, sr)));
         lowLpL = lowLpR = 0.0f;
         lowCorrNum = lowCorrDenL = lowCorrDenR = 0.0f;
         lowPhaseCorrOut.store(1.0f, std::memory_order_relaxed);
@@ -72,7 +73,7 @@ public:
             const double fs = std::max(8000.0, sr);
             // Stage 1: pre-filter high-shelf (+4 dB, f0=1681.97445 Hz, Q=0.707175237)
             const double G = std::pow(10.0, 4.0 / 20.0);
-            const double K1 = std::tan(M_PI * 1681.974450955533 / fs);
+            const double K1 = std::tan(Dsp::PI * 1681.974450955533 / fs);
             const double Vh = G;
             const double Vb = std::pow(G, 0.4996667741545416);
             const double Q1 = 0.7071752369554196;
@@ -84,7 +85,7 @@ public:
             k1A2 = static_cast<float>((1.0 - K1 / Q1 + K1 * K1) / a0_1);
 
             // Stage 2: RLB high-pass (f0=38.13547 Hz, Q=0.500327037)
-            const double K2 = std::tan(M_PI * 38.13547087602444 / fs);
+            const double K2 = std::tan(Dsp::PI * 38.13547087602444 / fs);
             const double Q2 = 0.5003270373238773;
             const double a0_2 = 1.0 + K2 / Q2 + K2 * K2;
             k2B0 = static_cast<float>(1.0 / a0_2);

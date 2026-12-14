@@ -81,7 +81,10 @@ public:
     {
         sampleRate = std::max(8000.0, sr);
         rampStep   = static_cast<float>(1.0 / std::max(1.0, 0.005 * sampleRate)); // 5 ms anti-click ramp
+        paramSmoothAlpha = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate))); // 5 ms param/mix smoother
+        delSmoothAlpha   = 1.0f - static_cast<float>(std::exp(-1.0 / (0.020 * sampleRate))); // 20 ms dub delay smoother
         dcAlpha    = static_cast<float>(std::exp(-Dsp::TWO_PI * 18.0 / sampleRate));
+        hp120Alpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 120.0 / sampleRate));
         hp280Alpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 280.0 / sampleRate));
         lp5500Alpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 5500.0 / sampleRate));
         combDampAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 7500.0 / sampleRate));
@@ -91,8 +94,9 @@ public:
         slowEnvRel = 1.0f - static_cast<float>(std::exp(-1.0 / (0.080  * sampleRate)));
         tailDecay  = static_cast<float>(std::exp(-1.0 / (0.025 * sampleRate)));
 
-        const int dubLen   = std::max(64, static_cast<int>(std::ceil(sampleRate * 0.85)) + 8);
-        const int grainLen = std::max(64, static_cast<int>(std::ceil(sampleRate * 0.35)) + 8);
+        // DubThrow covers 3/16 down to 40 BPM (0.5625 s) with generous margin; BeatRepeat covers 1/16 down to 40 BPM (0.375 s)
+        const int dubLen   = std::max(64, static_cast<int>(std::ceil(sampleRate * 1.20)) + 8);
+        const int grainLen = std::max(64, static_cast<int>(std::ceil(sampleRate * 0.50)) + 8);
 
         for (auto& st : states)
         {
@@ -109,36 +113,21 @@ public:
 
     void resetStates()
     {
-        for (auto& st : states)
+        for (size_t i = 0; i < states.size(); ++i)
         {
-            std::fill(st.dubL.begin(), st.dubL.end(), 0.0f);
-            std::fill(st.dubR.begin(), st.dubR.end(), 0.0f);
-            std::fill(st.grainL.begin(), st.grainL.end(), 0.0f);
-            std::fill(st.grainR.begin(), st.grainR.end(), 0.0f);
-            st.dubWrite = 0;
-            st.grainWrite = 0;
-            st.dubHpL = st.dubHpPrevL = st.dubHpR = st.dubHpPrevR = 0.0f;
-            st.dubLpL = st.dubLpR = 0.0f;
-            st.combDampL = st.combDampR = 0.0f;
-            st.dcPrevL = st.dcOutL = st.dcPrevR = st.dcOutR = 0.0f;
-            st.svfL = {};
-            st.svfR = {};
-            st.adaaU1L = st.adaaU1R = 0.0;
-            st.adaaF1L = st.adaaF1R = fastTanhIntegral(0.0);
-            st.fastEnv = st.slowEnv = 0.0f;
-            st.repeatCapturePos = 0;
-            st.repeatPlayPos = 0;
-            st.repeatActive = false;
-            st.tapeSpeed = 1.0;
-            st.tapeReadPos = 0.0;
-            st.tapeActive = false;
-            st.chorusPhase = 0.0f;
+            auto& st = states[i];
+            clearSlotDspState(st);
             st.oneShotRemSamples = 0;
             st.wetEnv = 0.0f;
             st.swapFade = 1.0f;
             st.activeType = Off;
-            st.tailPeak = 0.0f;
-            st.contentHold = 0;
+            st.smMix   = std::clamp(config[i].mix.load(std::memory_order_relaxed), 0.0f, 1.0f);
+            st.smParam = std::clamp(config[i].param.load(std::memory_order_relaxed), 0.0f, 1.0f);
+            st.smDubDelay  = -1.0f;
+            st.smCombDelay = -1.0f;
+            st.cachedCombParam = -1.0f;
+            st.cachedCombScale = -1;
+            st.cachedFormantParam = -1.0f;
         }
     }
 
@@ -154,11 +143,20 @@ public:
     {
         if (slot < 0 || slot >= NUM_SLOTS) return;
         auto& st = states[static_cast<size_t>(slot)];
-        const int t = config[static_cast<size_t>(slot)].type.load(std::memory_order_relaxed);
+        const auto& cfg = config[static_cast<size_t>(slot)];
+        const int t = cfg.type.load(std::memory_order_relaxed);
         if (t == Off) return;
-        st.oneShotRemSamples = std::max(st.oneShotRemSamples, std::max(64, durationSamples));
+        int effDur = std::max(64, durationSamples);
         if (t == BeatRepeat)
         {
+            // Ensure a 1/16 step-lock always lasts at least 2x the captured slice so at least one
+            // full stutter repeat actually plays instead of spending 100% of the step in capture.
+            const float param = std::clamp(cfg.param.load(std::memory_order_relaxed), 0.0f, 1.0f);
+            const double divBeats = (param >= 0.5f) ? 0.125 : 0.25;
+            const int sliceLen = std::clamp(static_cast<int>(std::lround(lastBeatSec * divBeats * sampleRate)),
+                                            64, st.grainSize - 2);
+            effDur = std::max(effDur, sliceLen * 2);
+            st.lockedSliceLen = sliceLen;
             st.repeatCapturePos = 0;
             st.repeatPlayPos = 0;
             st.repeatActive = true;
@@ -166,15 +164,20 @@ public:
         else if (t == TapeStop)
         {
             st.tapeSpeed = 1.0;
-            st.tapeReadPos = static_cast<double>(st.grainWrite);
+            // Start strictly 4 samples behind grainWrite so the 4-pt Hermite stencil (i0..i3)
+            // never reads unwritten future/stale slots from the ring buffer.
+            st.tapeReadPos = static_cast<double>((st.grainWrite - 4 + st.grainSize) % st.grainSize);
             st.tapeActive = true;
         }
+        st.oneShotRemSamples = std::max(st.oneShotRemSamples, effDur);
     }
 
     // Audio thread: consume pending UI manual one-shot clicks once per block
     void consumeUiTriggers(float bpm) noexcept
     {
-        const double stepSec = 15.0 / static_cast<double>(std::clamp(bpm, 40.0f, 240.0f));
+        const float safeBpm = std::clamp(bpm, 40.0f, 240.0f);
+        lastBeatSec = 60.0 / static_cast<double>(safeBpm);
+        const double stepSec = 15.0 / static_cast<double>(safeBpm);
         for (int s = 0; s < NUM_SLOTS; ++s)
         {
             const int reqSteps = config[static_cast<size_t>(s)].manualTriggerBeats.exchange(0, std::memory_order_acquire);
@@ -184,6 +187,54 @@ public:
                 triggerOneShot(s, durSmp);
             }
         }
+    }
+
+    // Audio thread: advance mode/type/mix/param ramps while a voice is silent so toggling
+    // Latch or FX type on an idle slot settles cleanly before the next note attack.
+    void advanceRampsWhenIdle(int slot, int numSamples) noexcept
+    {
+        if (slot < 0 || slot >= NUM_SLOTS || numSamples <= 0) return;
+        const auto& cfg = config[static_cast<size_t>(slot)];
+        auto& st = states[static_cast<size_t>(slot)];
+
+        const int reqType = std::clamp(cfg.type.load(std::memory_order_relaxed), 0, TypeCount - 1);
+        const int mode    = std::clamp(cfg.mode.load(std::memory_order_relaxed), 0, ModeCount - 1);
+        const float mix   = std::clamp(cfg.mix.load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const float param = std::clamp(cfg.param.load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const bool held   = cfg.held.load(std::memory_order_relaxed);
+
+        const float delta = rampStep * static_cast<float>(numSamples);
+        if (reqType != st.activeType)
+        {
+            st.swapFade -= delta;
+            if (st.swapFade <= 0.0f)
+            {
+                clearSlotDspState(st);
+                st.activeType = reqType;
+                st.swapFade = std::min(1.0f, -st.swapFade);
+            }
+        }
+        else if (st.swapFade < 1.0f)
+        {
+            st.swapFade = std::min(1.0f, st.swapFade + delta);
+        }
+
+        if (st.oneShotRemSamples > 0)
+            st.oneShotRemSamples = std::max(0, st.oneShotRemSamples - numSamples);
+
+        const bool wantActive = (st.activeType != Off)
+            && ((mode == Latch) || held || st.oneShotRemSamples > 0);
+        const float envTarget = wantActive ? 1.0f : 0.0f;
+        st.wetEnv = (envTarget > st.wetEnv) ? std::min(envTarget, st.wetEnv + delta)
+                                            : std::max(envTarget, st.wetEnv - delta);
+        if (!wantActive && st.wetEnv <= 0.0f)
+        {
+            st.repeatActive = false;
+            st.tapeActive = false;
+            st.tapeSpeed = 1.0;
+        }
+        st.smMix = mix;
+        st.smParam = param;
     }
 
     bool isSlotConfigured(int slot) const noexcept
@@ -228,11 +279,19 @@ public:
         // 5 ms click-free hot-swap state machine on live FX type change
         if (reqType != st.activeType)
         {
-            st.swapFade = std::max(0.0f, st.swapFade - rampStep);
-            if (st.swapFade <= 0.0f)
+            if (st.activeType == Off && st.wetEnv <= 1.0e-5f)
             {
-                clearSlotDspState(st);
                 st.activeType = reqType;
+                st.swapFade = 1.0f;
+            }
+            else
+            {
+                st.swapFade = std::max(0.0f, st.swapFade - rampStep);
+                if (st.swapFade <= 0.0f)
+                {
+                    clearSlotDspState(st);
+                    st.activeType = reqType;
+                }
             }
         }
         else if (st.swapFade < 1.0f)
@@ -240,15 +299,16 @@ public:
             st.swapFade = std::min(1.0f, st.swapFade + rampStep);
         }
 
+        st.smMix   += paramSmoothAlpha * (mix   - st.smMix);
+        st.smParam += paramSmoothAlpha * (param - st.smParam);
+
         // Determine live engage gate based on TriggerMode
         bool wantActive = false;
         if (st.activeType != Off)
         {
             if (mode == Latch)
                 wantActive = true;
-            else if (mode == Momentary)
-                wantActive = held || st.oneShotRemSamples > 0;
-            else // StepLock
+            else
                 wantActive = held || st.oneShotRemSamples > 0;
         }
         if (st.oneShotRemSamples > 0)
@@ -258,78 +318,108 @@ public:
         st.wetEnv = (envTarget > st.wetEnv) ? std::min(envTarget, st.wetEnv + rampStep)
                                             : std::max(envTarget, st.wetEnv - rampStep);
 
-        // Keep grain ring buffer continuously fed for instant TapeStop / BeatRepeat capture
-        if (st.activeType == TapeStop)
+        const int t = st.activeType;
+
+        // Keep grain ring buffer continuously fed for instant TapeStop capture
+        if (t == TapeStop)
         {
             st.grainL[static_cast<size_t>(st.grainWrite)] = dryL;
             st.grainR[static_cast<size_t>(st.grainWrite)] = dryR;
             if (++st.grainWrite >= st.grainSize) st.grainWrite = 0;
         }
 
+        // Fast bypass for stateless / non-tail FX when fully gated off and idle
+        if (!wantActive && st.wetEnv <= 1.0e-5f && st.swapFade >= 0.999f
+            && (t == Off || t == TransientPunch || t == FormantCarve || (t == AcidChorus && st.contentHold <= 0)))
+        {
+            return;
+        }
+
         const float safeBpm = std::clamp(bpm, 40.0f, 240.0f);
         const double beatSec = 60.0 / static_cast<double>(safeBpm);
+        lastBeatSec = beatSec;
 
         float fxL = dryL, fxR = dryR;
-        const int t = st.activeType;
 
         if (t == BeatRepeat)
         {
-            // BPM-synced 1/16 (param < 0.5) or 1/32 (param >= 0.5) stutter loop with 3 ms cosine crossfade
-            const double divBeats = (param >= 0.5f) ? 0.125 : 0.25;
-            const int sliceLen = std::clamp(static_cast<int>(std::lround(beatSec * divBeats * sampleRate)),
-                                            64, st.grainSize - 2);
-            if (wantActive)
+            // Keep rendering during the 5 ms release fade (wetEnv > 0) so release crossfades cleanly to dry!
+            const bool running = wantActive || (st.repeatActive && st.wetEnv > 0.0f);
+            if (running)
             {
                 if (!st.repeatActive)
                 {
+                    const double divBeats = (st.smParam >= 0.5f) ? 0.125 : 0.25;
+                    st.lockedSliceLen = std::clamp(static_cast<int>(std::lround(beatSec * divBeats * sampleRate)),
+                                                   64, st.grainSize - 2);
                     st.repeatCapturePos = 0;
                     st.repeatPlayPos = 0;
                     st.repeatActive = true;
                 }
+                const int sliceLen = std::clamp(st.lockedSliceLen, 64, st.grainSize - 2);
+                const int xfade = std::min(sliceLen / 4, std::max(8, static_cast<int>(0.002 * sampleRate)));
                 if (st.repeatCapturePos < sliceLen)
                 {
-                    st.grainL[static_cast<size_t>(st.repeatCapturePos)] = dryL;
-                    st.grainR[static_cast<size_t>(st.repeatCapturePos)] = dryR;
+                    const int cp = st.repeatCapturePos;
+                    st.grainL[static_cast<size_t>(cp)] = dryL;
+                    st.grainR[static_cast<size_t>(cp)] = dryR;
                     ++st.repeatCapturePos;
-                    fxL = dryL;
-                    fxR = dryR;
+                    // Seamless overlap-fade into grain[0..xfade-1] at the end of capture (zero splice drop!)
+                    if (cp >= sliceLen - xfade)
+                    {
+                        const int k = cp - (sliceLen - xfade);
+                        const float g = 0.5f - 0.5f * std::cos(Dsp::PI_F * static_cast<float>(k + 1) / static_cast<float>(xfade));
+                        fxL = dryL * (1.0f - g) + st.grainL[static_cast<size_t>(k)] * g;
+                        fxR = dryR * (1.0f - g) + st.grainR[static_cast<size_t>(k)] * g;
+                    }
+                    else
+                    {
+                        fxL = dryL;
+                        fxR = dryR;
+                    }
+                    if (st.repeatCapturePos == sliceLen)
+                        st.repeatPlayPos = xfade;
                 }
                 else
                 {
                     const int idx = st.repeatPlayPos % sliceLen;
-                    fxL = st.grainL[static_cast<size_t>(idx)];
-                    fxR = st.grainR[static_cast<size_t>(idx)];
-                    // 2 ms edge cosine taper avoids splice clicks at arbitrary grain loops
-                    const int xfade = std::min(sliceLen / 4, std::max(8, static_cast<int>(0.002 * sampleRate)));
-                    if (idx < xfade)
+                    if (idx >= sliceLen - xfade)
                     {
-                        const float g = 0.5f - 0.5f * std::cos(Dsp::PI_F * static_cast<float>(idx) / static_cast<float>(xfade));
-                        fxL *= g; fxR *= g;
+                        const int k = idx - (sliceLen - xfade);
+                        const float g = 0.5f - 0.5f * std::cos(Dsp::PI_F * static_cast<float>(k + 1) / static_cast<float>(xfade));
+                        fxL = st.grainL[static_cast<size_t>(idx)] * (1.0f - g) + st.grainL[static_cast<size_t>(k)] * g;
+                        fxR = st.grainR[static_cast<size_t>(idx)] * (1.0f - g) + st.grainR[static_cast<size_t>(k)] * g;
                     }
-                    else if (idx >= sliceLen - xfade)
+                    else
                     {
-                        const float g = 0.5f - 0.5f * std::cos(Dsp::PI_F * static_cast<float>(sliceLen - 1 - idx) / static_cast<float>(xfade));
-                        fxL *= g; fxR *= g;
+                        fxL = st.grainL[static_cast<size_t>(idx)];
+                        fxR = st.grainR[static_cast<size_t>(idx)];
                     }
-                    st.repeatPlayPos = (st.repeatPlayPos + 1) % sliceLen;
+                    ++st.repeatPlayPos;
+                    if (st.repeatPlayPos >= sliceLen)
+                        st.repeatPlayPos = xfade;
                 }
             }
-            else
+            if (!wantActive && st.wetEnv <= 0.0f)
             {
                 st.repeatActive = false;
             }
         }
         else if (t == TapeStop)
         {
-            if (wantActive)
+            // Keep rendering during the 5 ms release ramp so releasing TapeStop never clicks back to dry!
+            const bool running = wantActive || (st.tapeActive && st.wetEnv > 0.0f);
+            if (running)
             {
                 if (!st.tapeActive)
                 {
                     st.tapeSpeed = 1.0;
-                    st.tapeReadPos = static_cast<double>((st.grainWrite - 2 + st.grainSize) % st.grainSize);
+                    // Start 4 samples behind write head (which was just incremented above) so i0..i3
+                    // in 4-pt Hermite always stay strictly inside freshly written audio.
+                    st.tapeReadPos = static_cast<double>((st.grainWrite - 4 + st.grainSize) % st.grainSize);
                     st.tapeActive = true;
                 }
-                const double stopSec = 0.08 + static_cast<double>(param) * 0.22; // 80..300 ms brake
+                const double stopSec = 0.08 + static_cast<double>(st.smParam) * 0.22; // 80..300 ms brake
                 const double decel = 1.0 / std::max(1.0, stopSec * sampleRate);
                 st.tapeSpeed = std::max(0.0, st.tapeSpeed - decel);
                 st.tapeReadPos += st.tapeSpeed;
@@ -338,7 +428,7 @@ public:
                 fxL = readHermiteAbs(st.grainL, st.grainSize, st.tapeReadPos) * g;
                 fxR = readHermiteAbs(st.grainR, st.grainSize, st.tapeReadPos) * g;
             }
-            else
+            if (!wantActive && st.wetEnv <= 0.0f)
             {
                 st.tapeActive = false;
                 st.tapeSpeed = 1.0;
@@ -346,12 +436,14 @@ public:
         }
         else if (t == DubThrow)
         {
-            // Parallel one-shot 3/16 dub delay: dry stays untouched, echoes ring freely after gate closes!
-            const float delSmp = std::clamp(static_cast<float>(beatSec * 0.75 * sampleRate),
-                                            8.0f, static_cast<float>(st.dubSize - 4));
-            const float dL = readHermiteRel(st.dubL, st.dubWrite, st.dubSize, delSmp);
-            const float dR = readHermiteRel(st.dubR, st.dubWrite, st.dubSize, delSmp);
-            const float fb = 0.45f + param * 0.35f; // 0.45..0.80 musical dub decay
+            // Parallel one-shot 3/16 (dotted eighth = 0.75 beats) dub delay: dry stays untouched, echoes ring freely!
+            const float targetDel = std::clamp(static_cast<float>(beatSec * 0.75 * sampleRate),
+                                               8.0f, static_cast<float>(st.dubSize - 4));
+            if (st.smDubDelay < 0.0f) st.smDubDelay = targetDel;
+            else st.smDubDelay += delSmoothAlpha * (targetDel - st.smDubDelay);
+            const float dL = readHermiteRel(st.dubL, st.dubWrite, st.dubSize, st.smDubDelay);
+            const float dR = readHermiteRel(st.dubR, st.dubWrite, st.dubSize, st.smDubDelay);
+            const float fb = 0.45f + st.smParam * 0.35f; // 0.45..0.80 musical dub decay
             const float send = st.wetEnv * st.swapFade;
             const float inL = dryL * send + dR * fb * 0.92f; // subtle ping-pong stereo spread
             const float inR = dryR * send + dL * fb * 0.92f;
@@ -367,15 +459,15 @@ public:
 
             const float wrPk = std::max(std::abs(wrL), std::abs(wrR));
             if (wrPk > 1.0e-4f)
-                st.contentHold = static_cast<int>(delSmp) + 16;
+                st.contentHold = static_cast<int>(st.smDubDelay) + 16;
             else if (st.contentHold > 0)
                 --st.contentHold;
 
             const float outPk = std::max(std::abs(dL), std::abs(dR));
             st.tailPeak = (outPk > st.tailPeak) ? outPk : (st.tailPeak * tailDecay);
             // Parallel return: dry + wet echo (independent of st.wetEnv so tail rings freely!)
-            L = dryL + dL * mix * st.swapFade * 0.78f;
-            R = dryR + dR * mix * st.swapFade * 0.78f;
+            L = dryL + dL * st.smMix * st.swapFade * 0.78f;
+            R = dryR + dR * st.smMix * st.swapFade * 0.78f;
             return;
         }
         else if (t == TransientPunch)
@@ -384,71 +476,94 @@ public:
             st.fastEnv += ((mag > st.fastEnv) ? fastEnvAtk : fastEnvRel) * (mag - st.fastEnv);
             st.slowEnv += ((mag > st.slowEnv) ? slowEnvAtk : slowEnvRel) * (mag - st.slowEnv);
             const float diff = std::max(0.0f, st.fastEnv - st.slowEnv);
-            const float boost = 1.0f + std::min(1.6f, diff * (2.5f + param * 4.5f));
+            const float boost = 1.0f + std::min(1.6f, diff * (2.5f + st.smParam * 4.5f));
             fxL = fastTanhAdaa(static_cast<double>(dryL * boost), st.adaaU1L, st.adaaF1L);
             fxR = fastTanhAdaa(static_cast<double>(dryR * boost), st.adaaU1R, st.adaaF1R);
         }
         else if (t == CombResonator)
         {
             // Acid-scale tuned metallic comb resonator (C3=130.8 Hz .. C5=523.2 Hz)
-            static constexpr float kScaleSemis[4] = { 0.0f, 3.0f, 7.0f, 6.0f };
-            const float rootSemi = kScaleSemis[std::clamp(acidScaleIdx, 0, 3)] + std::round(param * 12.0f);
-            const float freq = 130.8128f * std::pow(2.0f, rootSemi / 12.0f);
-            const float delSmp = std::clamp(static_cast<float>(sampleRate / static_cast<double>(freq)),
-                                            8.0f, static_cast<float>(st.grainSize - 4));
-            const float cL = readHermiteRel(st.grainL, st.grainWrite, st.grainSize, delSmp);
-            const float cR = readHermiteRel(st.grainR, st.grainWrite, st.grainSize, delSmp * 1.004f);
+            const int scaleIdx = std::clamp(acidScaleIdx, 0, 3);
+            if (std::abs(param - st.cachedCombParam) > 1.0e-4f || scaleIdx != st.cachedCombScale)
+            {
+                st.cachedCombParam = param;
+                st.cachedCombScale = scaleIdx;
+                static constexpr float kScaleSemis[4] = { 0.0f, 3.0f, 7.0f, 6.0f };
+                const float rootSemi = kScaleSemis[scaleIdx] + std::round(param * 12.0f);
+                const float freq = 130.8128f * std::pow(2.0f, rootSemi / 12.0f);
+                st.targetCombDelay = std::clamp(static_cast<float>(sampleRate / static_cast<double>(freq)),
+                                                8.0f, static_cast<float>(st.grainSize - 4));
+            }
+            if (st.smCombDelay < 0.0f) st.smCombDelay = st.targetCombDelay;
+            else st.smCombDelay += paramSmoothAlpha * (st.targetCombDelay - st.smCombDelay);
+            const float cL = readHermiteRel(st.grainL, st.grainWrite, st.grainSize, st.smCombDelay);
+            const float cR = readHermiteRel(st.grainR, st.grainWrite, st.grainSize, st.smCombDelay * 1.004f);
             st.combDampL += combDampAlpha * (cL - st.combDampL);
             st.combDampR += combDampAlpha * (cR - st.combDampR);
-            const float fb = 0.72f + param * 0.16f;
-            const float wrL = fastTanh((dryL * st.wetEnv + st.combDampL * fb) * 0.9f);
-            const float wrR = fastTanh((dryR * st.wetEnv + st.combDampR * fb) * 0.9f);
+            // 120 Hz HPF inside feedback loop eliminates DC buildup (+13.6 dB DC loop gain)
+            st.dubHpL = hp120Alpha * (st.dubHpL + st.combDampL - st.dubHpPrevL); st.dubHpPrevL = st.combDampL;
+            st.dubHpR = hp120Alpha * (st.dubHpR + st.combDampR - st.dubHpPrevR); st.dubHpPrevR = st.combDampR;
+            const float fb = 0.72f + st.smParam * 0.16f;
+            const float wrL = fastTanh((dryL * st.wetEnv + st.dubHpL * fb) * 0.9f);
+            const float wrR = fastTanh((dryR * st.wetEnv + st.dubHpR * fb) * 0.9f);
             st.grainL[static_cast<size_t>(st.grainWrite)] = wrL;
             st.grainR[static_cast<size_t>(st.grainWrite)] = wrR;
             if (++st.grainWrite >= st.grainSize) st.grainWrite = 0;
 
             if (std::max(std::abs(wrL), std::abs(wrR)) > 1.0e-4f)
-                st.contentHold = static_cast<int>(delSmp) + 16;
+                st.contentHold = static_cast<int>(st.smCombDelay) + 16;
             else if (st.contentHold > 0)
                 --st.contentHold;
             const float pk = std::max(std::abs(cL), std::abs(cR));
             st.tailPeak = (pk > st.tailPeak) ? pk : (st.tailPeak * tailDecay);
-            L = dryL + cL * mix * st.swapFade * 0.65f;
-            R = dryR + cR * mix * st.swapFade * 0.65f;
+            st.dcOutL = (cL - st.dcPrevL) + dcAlpha * st.dcOutL; st.dcPrevL = cL;
+            st.dcOutR = (cR - st.dcPrevR) + dcAlpha * st.dcOutR; st.dcPrevR = cR;
+            L = dryL + st.dcOutL * st.smMix * st.swapFade * 0.65f;
+            R = dryR + st.dcOutR * st.smMix * st.swapFade * 0.65f;
             return;
         }
         else if (t == AcidChorus)
         {
-            const float rateHz = 0.25f + param * 1.4f;
+            const float rateHz = 0.25f + st.smParam * 1.4f;
             st.chorusPhase += rateHz / static_cast<float>(sampleRate);
             if (st.chorusPhase >= 1.0f) st.chorusPhase -= 1.0f;
             const float lfoL = 0.5f + 0.5f * fastSin(st.chorusPhase * Dsp::TWO_PI_F);
             const float lfoR = 0.5f + 0.5f * fastSin((st.chorusPhase + 0.25f) * Dsp::TWO_PI_F);
             const float dL = static_cast<float>((0.004 + 0.008 * static_cast<double>(lfoL)) * sampleRate);
             const float dR = static_cast<float>((0.004 + 0.008 * static_cast<double>(lfoR)) * sampleRate);
-            st.grainL[static_cast<size_t>(st.grainWrite)] = dryL * st.chorusWriteEnv;
-            st.grainR[static_cast<size_t>(st.grainWrite)] = dryR * st.chorusWriteEnv;
+            const float wrL = dryL * st.chorusWriteEnv;
+            const float wrR = dryR * st.chorusWriteEnv;
+            st.grainL[static_cast<size_t>(st.grainWrite)] = wrL;
+            st.grainR[static_cast<size_t>(st.grainWrite)] = wrR;
             if (st.chorusWriteEnv < 1.0f)
                 st.chorusWriteEnv = std::min(1.0f, st.chorusWriteEnv + rampStep);
             const float wL = readHermiteRel(st.grainL, st.grainWrite, st.grainSize, dL);
             const float wR = readHermiteRel(st.grainR, st.grainWrite, st.grainSize, dR);
             if (++st.grainWrite >= st.grainSize) st.grainWrite = 0;
+            if (std::max(std::abs(wrL), std::abs(wrR)) > 1.0e-4f)
+                st.contentHold = static_cast<int>(0.015 * sampleRate) + 8;
+            else if (st.contentHold > 0)
+                --st.contentHold;
             // Mono-safe positive summing (no phase inversion)
             fxL = dryL * 0.68f + wL * 0.68f;
             fxR = dryR * 0.68f + wR * 0.68f;
         }
         else if (t == FormantCarve)
         {
-            const float fc = std::clamp(500.0f * std::pow(7.0f, param), 200.0f, static_cast<float>(sampleRate) * 0.42f);
-            const float g  = std::tan(Dsp::PI_F * fc / static_cast<float>(sampleRate));
-            const float k  = 0.45f; // musical resonant formant peak
-            const float a1 = 1.0f / (1.0f + g * (g + k));
-            const float a2 = g * a1;
-            const float a3 = g * a2;
+            if (std::abs(st.smParam - st.cachedFormantParam) > 1.0e-5f)
+            {
+                st.cachedFormantParam = st.smParam;
+                const float fc = std::clamp(500.0f * std::pow(7.0f, st.smParam), 200.0f, static_cast<float>(sampleRate) * 0.42f);
+                const float g  = std::tan(Dsp::PI_F * fc / static_cast<float>(sampleRate));
+                const float k  = 0.45f; // musical resonant formant peak
+                st.svfA1 = 1.0f / (1.0f + g * (g + k));
+                st.svfA2 = g * st.svfA1;
+                st.svfA3 = g * st.svfA2;
+            }
             auto runBp = [&](float x, Svf& s) noexcept -> float {
                 const float v3 = x - s.ic2;
-                const float v1 = a1 * s.ic1 + a2 * v3;
-                const float v2 = s.ic2 + a2 * s.ic1 + a3 * v3;
+                const float v1 = st.svfA1 * s.ic1 + st.svfA2 * v3;
+                const float v2 = s.ic2 + st.svfA2 * s.ic1 + st.svfA3 * v3;
                 s.ic1 = 2.0f * v1 - s.ic1;
                 s.ic2 = 2.0f * v2 - s.ic2;
                 return v1;
@@ -463,7 +578,7 @@ public:
         st.dcOutL = (fxL - st.dcPrevL) + dcAlpha * st.dcOutL; st.dcPrevL = fxL;
         st.dcOutR = (fxR - st.dcPrevR) + dcAlpha * st.dcOutR; st.dcPrevR = fxR;
         // BeatRepeat and TapeStop replace the signal 100% wet while active (no dry bleed underneath!)
-        const float effWetAmt = (t == BeatRepeat || t == TapeStop) ? 1.0f : mix;
+        const float effWetAmt = (t == BeatRepeat || t == TapeStop) ? 1.0f : st.smMix;
         const float effMix = st.wetEnv * st.swapFade * effWetAmt;
         L = dryL + effMix * (st.dcOutL - dryL);
         R = dryR + effMix * (st.dcOutR - dryR);
@@ -478,6 +593,13 @@ private:
         std::vector<float> grainL, grainR;
         int   dubSize = 64, dubWrite = 0;
         int   grainSize = 64, grainWrite = 0;
+        float smDubDelay = 8000.0f;
+        float smCombDelay = 168.0f, targetCombDelay = 168.0f;
+        float cachedCombParam = -1.0f;
+        int   cachedCombScale = -1;
+        float cachedFormantParam = -1.0f;
+        float svfA1 = 0.0f, svfA2 = 0.0f, svfA3 = 0.0f;
+        float smMix = 0.85f, smParam = 0.50f;
         float dubHpL = 0.0f, dubHpPrevL = 0.0f, dubHpR = 0.0f, dubHpPrevR = 0.0f;
         float dubLpL = 0.0f, dubLpR = 0.0f;
         float combDampL = 0.0f, combDampR = 0.0f;
@@ -486,6 +608,7 @@ private:
         double adaaU1L = 0.0, adaaU1R = 0.0;
         double adaaF1L = fastTanhIntegral(0.0), adaaF1R = fastTanhIntegral(0.0);
         float fastEnv = 0.0f, slowEnv = 0.0f;
+        int   lockedSliceLen = 256;
         int   repeatCapturePos = 0, repeatPlayPos = 0;
         bool  repeatActive = false;
         double tapeSpeed = 1.0, tapeReadPos = 0.0;
@@ -520,6 +643,7 @@ private:
         st.tapeSpeed = 1.0;
         st.tapeReadPos = 0.0;
         st.tapeActive = false;
+        st.chorusPhase = 0.0f;
         st.chorusWriteEnv = 0.0f;
         st.tailPeak = 0.0f;
         st.contentHold = 0;
@@ -546,8 +670,10 @@ private:
 
     static float readHermiteAbs(const std::vector<float>& buf, int sz, double pos) noexcept
     {
-        const int i1 = static_cast<int>(pos) % sz;
-        const float f = static_cast<float>(pos - std::floor(pos));
+        const double fl = std::floor(pos);
+        int i1 = static_cast<int>(fl) % sz;
+        if (i1 < 0) i1 += sz;
+        const float f = static_cast<float>(pos - fl);
         const int i0 = (i1 - 1 + sz) % sz;
         const int i2 = (i1 + 1) % sz;
         const int i3 = (i1 + 2) % sz;
@@ -563,8 +689,12 @@ private:
     }
 
     double sampleRate = 44100.0;
+    double lastBeatSec = 0.461538; // 130 BPM fallback until first block
     float  rampStep   = 1.0f / 220.0f;
+    float  paramSmoothAlpha = 0.0045f;
+    float  delSmoothAlpha   = 0.0011f;
     float  dcAlpha    = 0.997f;
+    float  hp120Alpha = 0.983f;
     float  hp280Alpha = 0.96f;
     float  lp5500Alpha = 0.50f;
     float  combDampAlpha = 0.65f;

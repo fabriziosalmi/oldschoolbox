@@ -24,11 +24,11 @@ public:
         noiseGen.setSampleRate(sr);
         pitchFastCoeff = static_cast<float>(std::exp(-1.0 / (0.015 * sr)));
         pitchSlowCoeff = static_cast<float>(std::exp(-1.0 / (0.060 * sr)));
-        bodyLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 8000.0 / sr));
+        bodyLpAlpha = voicedOnePoleLp(8000.0, sr);
         const auto clickHpV = voicedOnePoleHp(1500.0, sr);
         clickHpAlpha = clickHpV.alpha;
         clickHpGain  = clickHpV.gain;
-        clickLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 16000.0 / sr));
+        clickLpAlpha = voicedOnePoleLp(16000.0, sr);
         clickLpState = 0.0f;
         dcCoeff = static_cast<float>(std::exp(-Dsp::TWO_PI * 28.0 / sr));
         dcX1 = dcY1 = 0.0f;

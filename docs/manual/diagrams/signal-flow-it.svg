@@ -24,11 +24,11 @@
 <text x="420" y="78.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">sotto 300 Hz</text>
 <text x="420" y="94.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">TIGHT: 150 Hz</text>
 <rect x="515.6" y="46" width="139.2" height="58" rx="4" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.2"/>
-<text x="585.2" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">EFFETTI INSERT</text>
-<text x="585.2" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">2 slot per voce</text>
+<text x="585.2" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">INSERT + 1S FX</text>
+<text x="585.2" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">2 insert + 1S</text>
 <rect x="680.8" y="46" width="139.2" height="58" rx="4" fill="#e4e4e7" stroke="#111318" stroke-width="1.2" stroke-dasharray="5 3"/>
-<text x="750.4" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">USCITE AUX 1-8</text>
-<text x="750.4" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">opzionali (DAW)</text>
+<text x="750.4" y="70.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">USCITE AUX 1-10</text>
+<text x="750.4" y="86.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">8 voci + 2 smp</text>
 <polyline points="159.2,75 185.2,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
 <polyline points="324.4,75 350.4,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
 <polyline points="489.6,75 515.6,75" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
@@ -90,14 +90,14 @@
 <polyline points="654.8,387 680.8,387" fill="none" stroke="#111318" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
 <rect x="680.8" y="462" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
 <text x="750.4" y="486.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">KILL SUB</text>
-<text x="750.4" y="502.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">HPF 120 Hz</text>
+<text x="750.4" y="502.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">LR4 120 Hz</text>
 <rect x="515.6" y="462" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
 <text x="585.2" y="486.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">FADER OUT</text>
 <text x="585.2" y="502.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">fino a +1.9 dB</text>
 <rect x="350.4" y="462" width="139.2" height="58" rx="4" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.2"/>
 <text x="420" y="478.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">LIMITER</text>
 <text x="420" y="494.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">lookahead 1.5 ms</text>
-<text x="420" y="510.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">tetto -0.3 dB</text>
+<text x="420" y="510.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">tetto -3..-0.3</text>
 <rect x="185.2" y="462" width="139.2" height="58" rx="4" fill="#e4e4e7" stroke="#111318" stroke-width="1.2"/>
 <text x="254.8" y="486.5" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#18181b">USCITA MAIN</text>
 <text x="254.8" y="502.5" font-size="12.5" font-weight="normal" text-anchor="middle" fill="#18181b">stereo</text>

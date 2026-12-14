@@ -38,7 +38,7 @@ struct TransportSync
 
     struct EventQueue
     {
-        static constexpr int MAX_EVENTS = 64;
+        static constexpr int MAX_EVENTS = 256;
         std::array<ScheduledEvent, MAX_EVENTS> events {};
         int count = 0;
 
@@ -50,7 +50,7 @@ struct TransportSync
 
         void sortByOffset()
         {
-            // Insertion sort: stable, zero temporary-buffer allocations, fast for <= 64 events.
+            // Insertion sort: stable, zero temporary-buffer allocations, fast for small queues.
             for (int i = 1; i < count; ++i)
             {
                 const ScheduledEvent key = events[static_cast<std::size_t>(i)];
@@ -110,11 +110,13 @@ struct TransportSync
                         EventQueue*          deferredEvents = nullptr,
                         const std::array<std::array<ChannelPatternPresets::Slot, ChannelPatternPresets::SLOTS_PER_CH>, Sequencer::NUM_CHANNELS>* quickSlotsPtr = nullptr,
                         void (*onSceneApplied)(void*, int) = nullptr,
-                        void*                onSceneCtx = nullptr)
+                        void*                onSceneCtx = nullptr,
+                        juce::SpinLock*      sceneLock = nullptr)
     {
         bool hostPlaying = false;
         double ppq = 0.0;
         bool hasPpq = false;
+        bool hostPreRoll = false;
 
         if (playHead)
         {
@@ -125,9 +127,10 @@ struct TransportSync
                 {
                     if (const auto ppqOpt = pos->getPpqPosition())
                     {
-                        ppq = *ppqOpt < 0.0 ? 0.0 : *ppqOpt;
+                        ppq = *ppqOpt;
                         hasPpq = true;
-                        internalPpq = ppq;
+                        hostPreRoll = (ppq < 0.0);
+                        internalPpq = ppq < 0.0 ? 0.0 : ppq;
                     }
                 }
             }
@@ -144,6 +147,28 @@ struct TransportSync
             lastSteps.fill(-1);
             prevBar = -1;
             internalPpq = 0.0;
+            // Allow immediate MIDI/UI scene recall while stopped when quantize is OFF
+            if (scenesArr != nullptr && seq.quantizeMode.load(std::memory_order_relaxed) == 0)
+            {
+                const int qs = seq.queuedScene.load(std::memory_order_acquire);
+                if (qs >= 0 && qs < Sequencer::NUM_SCENES)
+                {
+                    const bool locked = (sceneLock == nullptr) || sceneLock->tryEnter();
+                    if (locked)
+                    {
+                        Scenes::apply(scenesArr[qs], seq);
+                        seq.activeScene.store(qs, std::memory_order_release);
+                        seq.queuedScene.store(-1, std::memory_order_release);
+                        seq.fillStartBar.store(-1, std::memory_order_release);
+                        if (autoModePtr != nullptr)
+                            autoModePtr->setAnchor(scenesArr[qs]);
+                        if (onSceneApplied != nullptr)
+                            onSceneApplied(onSceneCtx, qs);
+                        seq.pendingParamSceneApply.store(qs, std::memory_order_release);
+                        if (sceneLock != nullptr) sceneLock->exit();
+                    }
+                }
+            }
             // Flush any pending MIDI note-offs
             if (outMidi)
                 for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
@@ -167,6 +192,10 @@ struct TransportSync
             internalPpq += blockPpqLen;
         }
 
+        // Negative DAW pre-roll count-in: wait until playback actually reaches PPQ >= 0.0
+        if (hostPreRoll && (ppq + blockPpqLen) <= 0.0)
+            return;
+
         const double ppqStart = ppq;
         const double ppqEnd   = ppqStart + (blockPpqLen > 0.0 ? blockPpqLen : 1.0e-9);
 
@@ -174,18 +203,23 @@ struct TransportSync
         constexpr double ppqPerPair = 0.5;
         constexpr double ppqPerStep = 0.25;
 
-        const int64_t nowPairIdx = static_cast<int64_t>(std::floor(ppq / ppqPerPair));
-        const int64_t nowGlobalStep = nowPairIdx * 2;  // approx — we use this only for safety bounds
+        const double clampedPpqStart = std::max(0.0, ppqStart);
+        const int64_t exactGlobalStep = static_cast<int64_t>(std::floor(clampedPpqStart / ppqPerStep));
+        const int64_t nowPairIdx = static_cast<int64_t>(std::floor(clampedPpqStart / ppqPerPair));
+        const int64_t nowGlobalStep = nowPairIdx * 2;  // approx — used only for safety lookahead cap
 
-        const int64_t currentBar  = nowGlobalStep / 16;
+        // Detect bar crossing across the half-open block [ppqStart, ppqEnd) so mid-buffer bar lines
+        // apply queued scenes, mutes, FILL and AutoMode BEFORE Beat 1 fires in this same buffer.
+        const int64_t endBar = static_cast<int64_t>(std::floor(std::max(0.0, ppqEnd - 1.0e-9) / 4.0));
+        const int64_t currentBar = endBar;
         seq.currentBar.store(currentBar, std::memory_order_release);
 
         // Quantized DJ performance boundary check (0=OFF immediate, 1=1/4 beat, 2=1B bar, 3=1/2B half-bar).
         // Half-open interval [ppqStart, ppqEnd) matches per-step scheduling (scheduledPpq < ppqEnd),
         // so queued mutes/scenes apply right before the boundary step fires without ever missing a beat.
         const int qntMode = seq.quantizeMode.load(std::memory_order_relaxed);
-        const auto crossesDivision = [ppqStart, ppqEnd](double divPpq) noexcept {
-            return std::ceil(ppqStart / divPpq) < (ppqEnd / divPpq);
+        const auto crossesDivision = [clampedPpqStart, ppqEnd](double divPpq) noexcept {
+            return std::ceil(clampedPpqStart / divPpq) < (ppqEnd / divPpq);
         };
         const bool isBarBoundary     = (currentBar != prevBar);
         const bool isHalfBarBoundary = (qntMode == 3) && crossesDivision(2.0);
@@ -195,6 +229,7 @@ struct TransportSync
                                 || (qntMode == 2 && isBarBoundary)
                                 || (qntMode == 3 && (isBarBoundary || isHalfBarBoundary));
 
+        bool sceneSwitchedThisBlock = false;
         if (qntTrigger)
         {
             seq.qntBoundaryPulse.store(true, std::memory_order_release);
@@ -220,34 +255,44 @@ struct TransportSync
                     seq.mute[idx(ch)].store((absMask & (1u << ch)) != 0, std::memory_order_release);
             }
 
-            // Quantized Quick-Jam Slot switches (per-channel 1..4 pattern presets on QNT boundary)
-            if (quickSlotsPtr != nullptr)
+            // Quantized Quick-Jam Slot switches & Scene switches (try-locked so audio thread never blocks)
+            const bool haveSceneLock = (sceneLock == nullptr) || sceneLock->tryEnter();
+            if (haveSceneLock)
             {
-                for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+                if (quickSlotsPtr != nullptr)
                 {
-                    const int8_t slotIdx = seq.queuedQuickSlot[idx(ch)].exchange(-1, std::memory_order_acq_rel);
-                    if (slotIdx >= 0 && slotIdx < ChannelPatternPresets::SLOTS_PER_CH)
+                    for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
                     {
-                        ChannelPatternPresets::apply((*quickSlotsPtr)[idx(ch)][static_cast<size_t>(slotIdx)], seq, ch);
-                        seq.appliedQuickSlot[idx(ch)].store(slotIdx, std::memory_order_release);
+                        const int8_t slotIdx = seq.queuedQuickSlot[idx(ch)].exchange(-1, std::memory_order_acq_rel);
+                        if (slotIdx >= 0 && slotIdx < ChannelPatternPresets::SLOTS_PER_CH)
+                        {
+                            ChannelPatternPresets::apply((*quickSlotsPtr)[idx(ch)][static_cast<size_t>(slotIdx)], seq, ch);
+                            seq.appliedQuickSlot[idx(ch)].store(slotIdx, std::memory_order_release);
+                        }
                     }
                 }
-            }
 
-            // Quantized Scene switch OR Snap-Back / Panic Reload (REVERT)
-            const bool doRevert = seq.revertQueued.exchange(false, std::memory_order_acq_rel);
-            int qs = seq.queuedScene.load(std::memory_order_acquire);
-            if (doRevert && qs < 0)
-                qs = seq.activeScene.load(std::memory_order_acquire);
+                // Quantized Scene switch OR Snap-Back / Panic Reload (REVERT)
+                const bool doRevert = seq.revertQueued.exchange(false, std::memory_order_acq_rel);
+                int qs = seq.queuedScene.load(std::memory_order_acquire);
+                if (doRevert && qs < 0)
+                    qs = seq.activeScene.load(std::memory_order_acquire);
 
-            if (qs >= 0 && qs < Sequencer::NUM_SCENES)
-            {
-                Scenes::apply(scenesArr[qs], seq);
-                seq.activeScene.store(qs, std::memory_order_release);
-                seq.queuedScene.store(-1, std::memory_order_release);
-                if (onSceneApplied != nullptr)
-                    onSceneApplied(onSceneCtx, qs);
-                seq.pendingParamSceneApply.store(qs, std::memory_order_release);
+                if (qs >= 0 && qs < Sequencer::NUM_SCENES && scenesArr != nullptr)
+                {
+                    Scenes::apply(scenesArr[qs], seq);
+                    seq.activeScene.store(qs, std::memory_order_release);
+                    seq.queuedScene.store(-1, std::memory_order_release);
+                    // Cancel any active/pending FILL so postFillBar never overwrites the newly applied scene
+                    seq.fillStartBar.store(-1, std::memory_order_release);
+                    if (autoModePtr != nullptr)
+                        autoModePtr->setAnchor(scenesArr[qs]);
+                    if (onSceneApplied != nullptr)
+                        onSceneApplied(onSceneCtx, qs);
+                    seq.pendingParamSceneApply.store(qs, std::memory_order_release);
+                    sceneSwitchedThisBlock = true;
+                }
+                if (sceneLock != nullptr) sceneLock->exit();
             }
         }
 
@@ -258,8 +303,8 @@ struct TransportSync
             visualState.onBar();
 
             const int64_t fb = seq.fillStartBar.load(std::memory_order_acquire);
-            const bool inFillBar   = (fb >= 0 && currentBar == fb);
-            const bool postFillBar = (fb >= 0 && currentBar == fb + 1);
+            const bool inFillBar   = !sceneSwitchedThisBlock && (fb >= 0 && currentBar == fb);
+            const bool postFillBar = !sceneSwitchedThisBlock && (fb >= 0 && currentBar == fb + 1);
             const bool fillStale   = (fb >= 0 && currentBar > fb + 1);
 
             if (inFillBar)
@@ -281,9 +326,14 @@ struct TransportSync
             }
             else if (postFillBar)
             {
-                for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
-                    if (!seq.autoVar[idx(ch)].load(std::memory_order_relaxed))
-                        seq.setPattern(ch, preFillSnapshot.patterns[ch]);
+                const bool haveLock = (sceneLock == nullptr) || sceneLock->tryEnter();
+                if (haveLock)
+                {
+                    for (int ch = 0; ch < Sequencer::NUM_CHANNELS; ++ch)
+                        if (!seq.autoVar[idx(ch)].load(std::memory_order_relaxed))
+                            seq.setPattern(ch, preFillSnapshot.patterns[ch]);
+                    if (sceneLock != nullptr) sceneLock->exit();
+                }
                 seq.fillStartBar.store(-1, std::memory_order_release);
                 applyAutoVariations(seq, currentBar);
             }
@@ -296,8 +346,8 @@ struct TransportSync
 
             // AUTO mode mutation — runs after auto-variation, mutates the
             // current state stochastically around the captured anchor.
-            // Skip on fill bar so the fill plays cleanly.
-            if (autoModePtr && !inFillBar)
+            // Skip on fill bar or scene switch bar so the new scene/fill plays cleanly.
+            if (autoModePtr && !inFillBar && !sceneSwitchedThisBlock)
             {
                 const float energy = visualState.sustainedIntensity.load(std::memory_order_relaxed);
                 autoModePtr->evolve(seq, autoMutation, autoDrift, energy, audioRng, currentBar);
@@ -309,9 +359,9 @@ struct TransportSync
         {
             const int len = seq.getPatternLength(ch);
 
-            // Safety: large jump backwards → reset
-            if (lastSteps[idx(ch)] > nowGlobalStep + 8 || lastSteps[idx(ch)] < nowGlobalStep - 64)
-                lastSteps[idx(ch)] = static_cast<int>(nowGlobalStep) - 1;
+            // Safety: catch even short 2..8 step DAW loop jumps backwards while permitting -50% micro-timing
+            if (lastSteps[idx(ch)] > exactGlobalStep + 1 || lastSteps[idx(ch)] < exactGlobalStep - 64)
+                lastSteps[idx(ch)] = static_cast<int>(exactGlobalStep) - 1;
 
             // Fire any due steps
             int firesThisBlock = 0;

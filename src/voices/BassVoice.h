@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include "DspConstants.h"
 #include "AntiAlias.h"
 

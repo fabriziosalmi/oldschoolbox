@@ -29,18 +29,19 @@ public:
         noiseHpAlpha = noiseHpV.alpha;
         noiseHpGain  = noiseHpV.gain;
         noiseGen.setSampleRate(sr);
-        // Bilinearly matched 1-pole LP at 16 kHz (identical to impulse-invariant at 44.1 kHz,
-        // avoids -1 dB darkening at 96/192 kHz)
-        if (std::abs(sr - VOICING_SR) < 1.0e-6)
+        // Voiced 1-pole LP at 16 kHz up to 48 kHz (bit-identical at 44.1 kHz, smooth at 48 kHz,
+        // NaN-safe at <= 39 kHz). At sr > 48.5 kHz, switch to clamped 2-pole Butterworth @ 19.5 kHz
+        // to stop ultrasonic 24-96 kHz noise from over-driving fastTanh.
+        useUltraLp = (sr > 48500.0);
+        if (!useUltraLp)
         {
-            noiseLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 16000.0 / sr));
-            useUltraLp = false;
+            noiseLpAlpha = voicedOnePoleLp(16000.0, sr);
         }
         else
         {
-            noiseLpAlpha = 1.0f; // bypass warping 1-pole LP at high SR; use flat 20 kHz Butterworth instead
-            useUltraLp = true;
-            const double w0 = Dsp::TWO_PI * 19500.0 / sr;
+            noiseLpAlpha = 1.0f;
+            const double safeFc = std::min(19500.0, 0.44 * std::max(8000.0, sr));
+            const double w0 = Dsp::TWO_PI * safeFc / std::max(8000.0, sr);
             const double cosW = std::cos(w0), alpha = std::sin(w0) / std::sqrt(2.0), a0 = 1.0 + alpha;
             uB0 = static_cast<float>(((1.0 - cosW) * 0.5) / a0);
             uB1 = 2.0f * uB0;

@@ -25,7 +25,7 @@ public:
         const double sr2 = sr * 2.0;
         bpHpAlpha2x = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 800.0 / sr2));
         bpLpAlpha2x = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 12000.0 / sr2));
-        outLpAlpha  = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 13500.0 / sr));
+        outLpAlpha  = voicedOnePoleLp(13500.0, sr);
         dcCoeff     = static_cast<float>(std::exp(-Dsp::TWO_PI * 30.0 / sr));
         dcX1 = dcY1 = 0.0f;
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -16,6 +17,7 @@
 namespace
 {
 constexpr double sampleRate = 44100.0;
+constexpr double kPi = 3.14159265358979323846;
 
 struct Metrics
 {
@@ -70,10 +72,10 @@ std::vector<float> render(float driveAmount, float compAmount, float inputGain)
     double ph2 = 0.0;
     for (int i = 0; i < static_cast<int>(out.size()); ++i)
     {
-        ph1 += 2.0 * M_PI * 55.0 / sampleRate;
-        ph2 += 2.0 * M_PI * 730.0 / sampleRate;
-        if (ph1 >= 2.0 * M_PI) ph1 -= 2.0 * M_PI;
-        if (ph2 >= 2.0 * M_PI) ph2 -= 2.0 * M_PI;
+        ph1 += 2.0 * kPi * 55.0 / sampleRate;
+        ph2 += 2.0 * kPi * 730.0 / sampleRate;
+        if (ph1 >= 2.0 * kPi) ph1 -= 2.0 * kPi;
+        if (ph2 >= 2.0 * kPi) ph2 -= 2.0 * kPi;
 
         float L = inputGain * static_cast<float>(std::sin(ph1) * 0.72 + std::sin(ph2) * 0.14);
         float R = inputGain * static_cast<float>(std::sin(ph1 + 0.2) * 0.72 + std::sin(ph2 + 0.5) * 0.14);
@@ -96,10 +98,10 @@ std::vector<float> renderPulsed(float compAmount)
     double kick = 0.0;
     for (int i = 0; i < static_cast<int>(out.size()); ++i)
     {
-        tone += 2.0 * M_PI * 92.0 / sampleRate;
-        kick += 2.0 * M_PI * 54.0 / sampleRate;
-        if (tone >= 2.0 * M_PI) tone -= 2.0 * M_PI;
-        if (kick >= 2.0 * M_PI) kick -= 2.0 * M_PI;
+        tone += 2.0 * kPi * 92.0 / sampleRate;
+        kick += 2.0 * kPi * 54.0 / sampleRate;
+        if (tone >= 2.0 * kPi) tone -= 2.0 * kPi;
+        if (kick >= 2.0 * kPi) kick -= 2.0 * kPi;
 
         const int step = i % static_cast<int>(sampleRate * 0.125);
         const float hitEnv = std::exp(-static_cast<float>(step) / static_cast<float>(sampleRate * 0.018));
@@ -152,7 +154,7 @@ int main()
         const int n = 4096;
         for (int i = 0; i < n; ++i)
         {
-            const float x = 0.20f * static_cast<float>(std::sin(2.0 * M_PI * 14000.0 * i / sampleRate));
+            const float x = 0.20f * static_cast<float>(std::sin(2.0 * kPi * 14000.0 * i / sampleRate));
             float L = x, R = x;
             drv.process(L, R, 0.05f);
             if (i >= 512)
@@ -191,7 +193,7 @@ int main()
                     "lookahead limiter tames transient before exit");
     }
 
-    // 3. GlueCompressor 90 Hz 2-pole SC HPF reduces GR on 45 Hz sub compared to 500 Hz mid
+    // 3. GlueCompressor 70 Hz 2-pole SC HPF reduces GR on 45 Hz sub compared to 500 Hz mid
     {
         auto measureGr = [](double freqHz) -> float {
             GlueCompressor c;
@@ -200,7 +202,7 @@ int main()
             const int n = static_cast<int>(sampleRate * 0.4);
             for (int i = 0; i < n; ++i)
             {
-                float L = 0.65f * static_cast<float>(std::sin(2.0 * M_PI * freqHz * i / sampleRate));
+                float L = 0.65f * static_cast<float>(std::sin(2.0 * kPi * freqHz * i / sampleRate));
                 float R = L;
                 c.process(L, R);
             }
@@ -209,7 +211,7 @@ int main()
         const float gr45  = measureGr(45.0);
         const float gr500 = measureGr(500.0);
         std::printf("glue SC HPF GR: 45Hz=%.2f dB  500Hz=%.2f dB\n", gr45, gr500);
-        ok &= check(gr500 > gr45 + 1.5f, "glue 90Hz 2-pole SC HPF rejects sub pumping");
+        ok &= check(gr500 > gr45 + 1.5f, "glue 70Hz 2-pole SC HPF rejects sub pumping");
     }
 
     // 3b. The GR meter shows what the signal loses after the makeup, not the gain computer's
@@ -227,7 +229,7 @@ int main()
                 double eIn = 0.0, eOut = 0.0, applied = 0.0, computer = 0.0;
                 for (int i = 0; i < n; ++i)
                 {
-                    float L = static_cast<float>(a * std::sin(2.0 * M_PI * 1000.0 * i / sampleRate)), R = L;
+                    float L = static_cast<float>(a * std::sin(2.0 * kPi * 1000.0 * i / sampleRate)), R = L;
                     const double x = L;
                     c.process(L, R);
                     if (i >= from)
@@ -257,7 +259,7 @@ int main()
         bool recovered = std::isfinite(L) && std::isfinite(R);
         for (int i = 0; i < 200; ++i)
         {
-            L = 0.4f * static_cast<float>(std::sin(2.0 * M_PI * 220.0 * i / sampleRate));
+            L = 0.4f * static_cast<float>(std::sin(2.0 * kPi * 220.0 * i / sampleRate));
             R = L;
             drv.process(L, R, 0.8f); cmp.process(L, R); lim.process(L, R);
             recovered = recovered && std::isfinite(L) && std::isfinite(R);
@@ -287,7 +289,7 @@ int main()
             xy.padX.store(0.42f + static_cast<float>(b) * 0.004f);
             for (int i = 0; i < kN; ++i)
             {
-                ph += 2.0 * M_PI * 180.0 / sampleRate;
+                ph += 2.0 * kPi * 180.0 / sampleRate;
                 bufL[i] = 0.45f * static_cast<float>(std::sin(ph));
                 bufR[i] = bufL[i];
             }
@@ -312,7 +314,7 @@ int main()
         {
             for (int i = 0; i < kN; ++i)
             {
-                ph += 2.0 * M_PI * 620.0 / sampleRate;
+                ph += 2.0 * kPi * 620.0 / sampleRate;
                 bufL[i] = (b < 20) ? (0.5f * static_cast<float>(std::sin(ph))) : 0.0f;
                 bufR[i] = bufL[i];
             }
@@ -342,7 +344,7 @@ int main()
             float steadyPeak = 0.0f;
             for (int i = 0; i < 6000; ++i)
             {
-                float sL = amp * static_cast<float>(std::sin(2.0 * M_PI * 100.0 * static_cast<double>(i) / sampleRate));
+                float sL = amp * static_cast<float>(std::sin(2.0 * kPi * 100.0 * static_cast<double>(i) / sampleRate));
                 float sR = sL;
                 lim.process(sL, sR);
                 if (i >= 4500) steadyPeak = std::max(steadyPeak, std::abs(sL));
@@ -360,7 +362,7 @@ int main()
         float maxEngDiff = 0.0f;
         for (int i = 0; i < 512; ++i)
         {
-            const float x = 0.5f * static_cast<float>(std::sin(2.0 * M_PI * 220.0 * static_cast<double>(i) / sampleRate));
+            const float x = 0.5f * static_cast<float>(std::sin(2.0 * kPi * 220.0 * static_cast<double>(i) / sampleRate));
             float aL = x, aR = x, bL = x, bR = x;
             drv0.process(aL, aR, 0.0f);
             drvSmall.process(bL, bR, 0.002f);
@@ -378,7 +380,7 @@ int main()
         bool revFinite = true;
         for (int i = 0; i < 16000; ++i)
         {
-            const float in = (i < 64) ? (0.8f * static_cast<float>(std::sin(2.0 * M_PI * 1000.0 * static_cast<double>(i) / sampleRate))) : 0.0f;
+            const float in = (i < 64) ? (0.8f * static_cast<float>(std::sin(2.0 * kPi * 1000.0 * static_cast<double>(i) / sampleRate))) : 0.0f;
             float wL = 0.0f, wR = 0.0f;
             rev.process(in, in, wL, wR);
             revFinite = revFinite && std::isfinite(wL) && std::isfinite(wR);

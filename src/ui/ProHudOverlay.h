@@ -32,6 +32,8 @@ public:
     void setActiveTab(Tab t);
     Tab  getActiveTab() const { return activeTab; }
     void setInstanceContext(const SpaceColours::InstanceContext* ctx) noexcept { uiCtx = ctx; }
+    void refreshFromExternalChange();
+    void visibilityChanged() override;
 
     std::function<void(int)> onSelectedChannelChanged;
     std::function<void(int)> onActiveSamplerChanged;
@@ -94,6 +96,13 @@ private:
     int      noteDragStep = -1;
     int      lastDrawnPlayStep = -2;
     float    lastChaosPlayhead = -2.0f;
+    std::array<float, ChaosSampleBus::NUM_PADS> lastPadPlayheads { -2.0f, -2.0f, -2.0f, -2.0f };
+    std::array<float, ChaosSampleBus::NUM_PADS> lastPadPeaks     { -1.0f, -1.0f, -1.0f, -1.0f };
+    std::array<bool,  ChaosSampleBus::NUM_PADS> lastPadPlaying   { false, false, false, false };
+    std::array<bool,  ChaosSampleBus::NUM_PADS> lastPadQueued    { false, false, false, false };
+    float    lastDrawnXyX = -1.0f, lastDrawnXyY = -1.0f;
+    bool     lastDrawnXyLive = false;
+    int      lastDrawnXyMode = -1, lastDrawnXyTarget = -1;
 
     int  stepAtX(int x) const;
     juce::Rectangle<int> stepColRect(int step, const juce::Rectangle<int>& row) const;

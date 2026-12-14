@@ -9,14 +9,14 @@ namespace UiLayout
     static constexpr int UNIT    = 4;
     static constexpr int PAD     = 8;
     static constexpr int GAP     = 8;
-    static constexpr int TITLE_H = 28;
+    static constexpr int TITLE_H = 26;
     static constexpr int MASTER_H = 154;
 
     inline constexpr int px(int gridUnits) noexcept { return gridUnits * UNIT; }
 
     struct TopBar
     {
-        static constexpr int pillY = 4;
+        static constexpr int pillY = 3;
         static constexpr int pillH = 20;
 
         juce::Rectangle<int> update, init, undo, redo;

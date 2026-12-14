@@ -60,7 +60,7 @@ PARAM_GROUPS = [
 # Hz of the shown unit per ParamText kind
 UNIT = {
     "Hz": ("Hz (note)", "Hz (nota)"), "Cutoff": ("Hz, log", "Hz, log"), "Seconds": ("s / ms", "s / ms"),
-    "Gain": ("dB", "dB"), "Db": ("dBTP", "dBTP"), "Pan": ("L / C / R", "L / C / R"), "DjFilter": ("LP / HP, Hz", "LP / HP, Hz"),
+    "Gain": ("dB", "dB"), "Db": ("dB", "dB"), "Pan": ("L / C / R", "L / C / R"), "DjFilter": ("LP / HP, Hz", "LP / HP, Hz"),
     "Drive": ("dB", "dB"), "Percent": ("%", "%"), "int": ("index", "indice"), "bool": ("Off / On", "Off / On"),
 }
 
@@ -237,8 +237,8 @@ def ch_overview(doc: Doc) -> None:
            "macOS universal (`arm64` + `x86_64`), Windows (`x64` e `ARM64`, runtime MSVC statico), "
            "Linux (`x86_64` e `arm64`)")],
         [T("Output buses", "Bus di uscita"),
-         T(f"1 stereo main bus (`Main`) + 8 optional stereo aux buses ({buses})",
-           f"1 bus stereo principale (`Main`) + 8 bus aux stereo opzionali ({buses})")],
+         T(f"1 stereo main bus (`Main`) + 10 optional stereo aux buses ({buses}, SamplerA, SamplerB)",
+           f"1 bus stereo principale (`Main`) + 10 bus aux stereo opzionali ({buses}, SamplerA, SamplerB)")],
         [T("Parameters", "Parametri"),
          T(f"{len(d['params'])} automatable APVTS parameters, smoothed with a {n(doc.v('smooth_s') * 1000)} ms "
            "time constant",
@@ -260,10 +260,14 @@ def ch_overview(doc: Doc) -> None:
            f"il lookahead del limiter di {n(doc.v('lim_look_s') * 1000)} ms più il ritardo di {tp_delay} campioni "
            f"del suo rilevatore di true peak è comunicato all'host ({lat44} campioni a 44.1 kHz, {lat48} a 48 kHz)")],
         [T("Output ceiling", "Tetto di uscita"),
-         T(f"{n(20 * math.log10(doc.v('lim_ceil')))} dB ({n(doc.v('lim_ceil'))} linear), see section "
-           f"{CH['master']}.9",
-           f"{n(20 * math.log10(doc.v('lim_ceil')))} dB ({n(doc.v('lim_ceil'))} lineare), vedi sezione "
-           f"{CH['master']}.9")],
+         T(f"configurable {n(doc.v('lim_ceil_range', 0))} to {n(doc.v('lim_ceil_range', 1))} dBTP "
+           f"(default {n(doc.v('lim_ceil_range', 3))} dBTP) with input trim "
+           f"{n(doc.v('lim_trim_range', 0))} to +{n(doc.v('lim_trim_range', 1))} dB and latency-preserving bypass, "
+           f"see section {CH['master']}.9",
+           f"configurabile da {n(doc.v('lim_ceil_range', 0))} a {n(doc.v('lim_ceil_range', 1))} dBTP "
+           f"(predefinito {n(doc.v('lim_ceil_range', 3))} dBTP) con input trim da "
+           f"{n(doc.v('lim_trim_range', 0))} a +{n(doc.v('lim_trim_range', 1))} dB e bypass a latenza costante, "
+           f"vedi sezione {CH['master']}.9")],
         [T("Real-time safety", "Sicurezza real-time"),
          T("no heap allocation inside `processBlock`; lock-free atomics between UI and audio",
            "nessuna allocazione heap dentro `processBlock`; atomici lock-free tra UI e audio")],
@@ -649,15 +653,25 @@ def ch_voices(doc: Doc) -> None:
     doc.formula(
         r"\begin{aligned} g_{bass} = 1 - e(t)\ (\texttt{BASS}:\ \text{low-shelf gain at}\ @f0@\ \mathrm{Hz},\ S = 1),\quad e \to \min(A,\,@cap@)\ \text{in}\ @att@\ \mathrm{ms},\quad "
         r"\tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ "
-        r"g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to @fd@\,v\ \text{with release}\ @fr@\ \mathrm{s} \end{aligned}",
+        r"g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to @fd@\,v\ \text{sharing}\ \tau_{rel}\ (\mathrm{sc\_release}/\mathrm{sc\_sync}) \end{aligned}",
         "src/core/VoiceBank.h (sidechain ducker), src/core/DuckShelf.h, src/core/VoiceBank.cpp (fxDuck.trigger, fxDuck.prepare)",
         "Kick sidechain and effect ducking", "Sidechain del kick e ducking degli effetti",
-        cap=v("sc_cap"), att=v("sc_attack_s") * 1000, fd=v("fxduck_amt"), fr=v("fxduck_rel"), f0=v("duck_shelf_hz"))
+        cap=v("sc_cap"), att=v("sc_attack_s") * 1000, fd=v("fxduck_amt"), f0=v("duck_shelf_hz"))
     doc.p(T(
         f"$A$ is `sc_bass1` or `sc_bass2` and $v$ the kick velocity. At full velocity the effect wet signal drops by "
-        f"{n(round(-20 * math.log10(1 - v('fxduck_amt')), 1))} dB at the peak of the duck.",
+        f"{n(round(-20 * math.log10(1 - v('fxduck_amt')), 1))} dB at the peak of the duck. The `SC` menu in the "
+        "Master section exposes Sidechain Pro controls: peak hold (0 to 80 ms), four release curves (`EXP`, `LIN`, "
+        "`S-CURVE`, `CONVEX`), tempo-synced release (`FREE`, `1/16`, `1/8`, `1/8d`, `1/4`, `1/2`), ghost kick "
+        "(duck even when `KICK` is muted), selectable low-band shelf frequency (`sc_shelf_hz`, 80 to 350 Hz) and "
+        "independent ducking depths for master FX (`sc_fx_depth`), samplers (`sc_sampler_depth`) and tom/percussion "
+        "buses (`sc_tom_depth`).",
         f"$A$ è `sc_bass1` o `sc_bass2` e $v$ la velocity del kick. A velocity massima il segnale wet degli effetti "
-        f"scende di {n(round(-20 * math.log10(1 - v('fxduck_amt')), 1))} dB al picco del duck."))
+        f"scende di {n(round(-20 * math.log10(1 - v('fxduck_amt')), 1))} dB al picco del duck. Il menu `SC` nella "
+        "sezione Master espone i controlli Sidechain Pro: peak hold (da 0 a 80 ms), quattro curve di rilascio "
+        "(`EXP`, `LIN`, `S-CURVE`, `CONVEX`), rilascio sincronizzato al BPM (`FREE`, `1/16`, `1/8`, `1/8d`, `1/4`, "
+        "`1/2`), ghost kick (duck anche con `KICK` in mute), frequenza del low-band shelf selezionabile "
+        "(`sc_shelf_hz`, da 80 a 350 Hz) e profondità indipendenti per effetti master (`sc_fx_depth`), sampler "
+        "(`sc_sampler_depth`) e bus tom/percussioni (`sc_tom_depth`)."))
 
 
 def v_str(d: dict, name: str, suffix: str = "") -> str:
@@ -698,10 +712,12 @@ def ch_seq(doc: Doc) -> None:
             "Un pattern da 16 step e uno da 12 step si riallineano dopo 48 step.")
     doc.h2("Step editing and lanes", "Modifica degli step e corsie")
     doc.bullets([
-        T("**Swipe-to-paint:** left-drag toggles steps on and off, right-drag erases, `Shift + Left-drag` paints "
-          "per-step velocity (1 to 127).",
-          "**Swipe-to-paint:** il trascinamento sinistro attiva e disattiva gli step, il destro cancella, "
-          "`Shift + trascinamento sinistro` dipinge la velocity per step (da 1 a 127)."),
+        T("**Swipe-to-paint:** left-click toggles a step and dragging across the velocity lane draws velocity "
+          "(1 to 127); `Right-click` or `Alt+Click` on a `SEQ` velocity column toggles its per-step `1S FX` "
+          "Step-Lock.",
+          "**Swipe-to-paint:** il clic sinistro attiva o disattiva uno step e il trascinamento nella corsia velocity "
+          "disegna la velocity (da 1 a 127); `Clic destro` o `Alt+Clic` su una colonna velocity in `SEQ` attiva o "
+          "disattiva il `1S FX` Step-Lock dello step."),
         T("**Per-step lanes** (in `SEQ` and `SEQ PRO`): velocity (1 to 127), probability (0 to 100 %), micro-timing "
           "(-50 to +50 % of a sixteenth step) and, on the 303 channels, `SLD` (slide), `ACC` (accent), `OCT+`, "
           "`OCT-` and a semitone offset (-24 to +24).",
@@ -865,13 +881,20 @@ def ch_samplers(doc: Doc) -> None:
         "lock; i percorsi sono salvati nello stato del DAW e nei preset `.osb`."))
     doc.h2("Processing and pitch", "Elaborazione e intonazione")
     doc.bullets([
-        T(f"Playback uses 4-point Hermite interpolation with a {n(v('smp_fade_s') * 1000)} ms click-free fade-in.",
-          f"La riproduzione usa interpolazione Hermite a 4 punti con fade-in anti-click di "
-          f"{n(v('smp_fade_s') * 1000)} ms."),
-        T(f"Per-pad stereo pan, a 24 dB/oct high-pass at {n(v('smp_hp_hz'))} Hz and a resonant band-pass "
-          f"(`GRIT` moves it from {n(v('smp_bp', 0))} Hz by {n(v('smp_bp', 1))} Hz).",
-          f"Pan stereo per pad, un passa-alto a 24 dB/oct a {n(v('smp_hp_hz'))} Hz e un passa-banda risonante "
-          f"(`GRIT` lo sposta da {n(v('smp_bp', 0))} Hz di {n(v('smp_bp', 1))} Hz)."),
+        T(f"Playback uses 4-point Hermite interpolation for pitch-down/unity and adaptive windowed-sinc "
+          f"band-limited resampling when pitching up above 1.02x (preventing alias foldover), with a "
+          f"{n(v('smp_fade_s') * 1000)} ms click-free fade-in.",
+          f"La riproduzione usa interpolazione Hermite a 4 punti sotto o a velocità unitaria e ricampionamento "
+          f"sinc finestrato adattivo a banda limitata nel pitch-up oltre 1.02x (impedendo l'aliasing), con fade-in "
+          f"anti-click di {n(v('smp_fade_s') * 1000)} ms."),
+        T(f"Per-pad stereo pan, end-trim (`Shift+Click` on waveform), mute and choke groups (`OFF`, `Group A`, "
+          f"`Group B`), deck `M` / `S` / `STP` / `WAV` / `FX` controls, a `CLN` full-range bypass switch (bypasses "
+          f"the {n(v('smp_hp_hz'))} Hz HPF and megaphone BP for clean sub/vocal playback) and a `DCK` kick-ducking "
+          "toggle; deck and pad states are captured and recalled with Scenes `A` to `D`.",
+          f"Pan stereo per pad, end-trim (`Shift+Clic` sulla forma d'onda), mute e choke group (`OFF`, `Group A`, "
+          f"`Group B`), controlli di deck `M` / `S` / `STP` / `WAV` / `FX`, interruttore `CLN` full-range (bypassa "
+          f"l'HPF a {n(v('smp_hp_hz'))} Hz e il BP megafono per sub e voci puliti) e toggle `DCK` per il ducking "
+          "dal kick; stato del deck e dei pad vengono salvati e richiamati nelle Scene da `A` a `D`."),
         T(f"`GRIT` also drives a sample-rate reducer and a `tanh` saturator, then a {n(v('smp_lp_hz') / 1000)} kHz "
           "low-pass.",
           f"`GRIT` comanda anche un riduttore di sample rate e un saturatore `tanh`, poi un passa-basso a "
@@ -940,22 +963,40 @@ def ch_strip(doc: Doc) -> None:
                 "Low mono fold", "Mono dei bassi")
     doc.h2("Aux outputs", "Uscite aux")
     doc.p(T(
-        "In a plugin host the eight aux stereo buses (`Kick` to `Bass2`) can be enabled. Each carries one voice "
-        "after volume, pan, low-mono fold and insert effects, and before the master chain.",
-        "In un host plugin gli otto bus aux stereo (da `Kick` a `Bass2`) si possono abilitare. Ognuno porta una "
-        "voce dopo volume, pan, mono dei bassi ed effetti insert, e prima della catena master."))
-    doc.h2("Insert effects (8 x 2)", "Effetti insert (8 x 2)")
+        "In a plugin host all ten aux stereo buses (`Kick` to `Bass2`, plus `SamplerA` and `SamplerB`) can be "
+        "enabled. Each bus is latency-compensated against the master limiter and carries its voice or sampler deck "
+        "after volume, pan, low-mono fold, insert effects and assignable `1S FX`, before the master chain.",
+        "In un host plugin si possono abilitare tutti i dieci bus aux stereo (da `Kick` a `Bass2`, più `SamplerA` "
+        "e `SamplerB`). Ogni bus è compensato in latenza rispetto al limiter master e porta la propria voce o deck "
+        "sampler dopo volume, pan, mono dei bassi, effetti insert e `1S FX` assegnabile, prima della catena master."))
+    doc.h2("Insert effects (8 x 2) and assignable 1S FX (10 slots)", "Effetti insert (8 x 2) e 1S FX assegnabile (10 slot)")
     doc.p(T(
-        "Each strip header has two icon toggles, `FX1` and `FX2`, before `LFO`. The effects ramp over "
-        f"{n(v('ramp_s') * 1000)} ms when toggled, and delay and reverb tails ring out naturally after "
-        "bypass. The descriptions below are the in-app tooltips.",
-        "L'intestazione di ogni canale ha due toggle a icona, `FX1` e `FX2`, prima di `LFO`. Gli effetti entrano "
-        f"con una rampa di {n(v('ramp_s') * 1000)} ms e le code di delay e riverbero si spengono naturalmente "
-        "dopo il bypass. Le descrizioni qui sotto sono i tooltip dell'applicazione."))
+        "Each strip header has two icon toggles, `FX1` and `FX2`, plus a `[1S]` button before `LFO`. Nonlinear "
+        "saturation inserts (`KICK` FX1/FX2, `TOM` FX1/FX2, `BASS`/`ACID` FX1/FX2) run pre-fader in mono so "
+        "adjusting the channel `VOL` fader never alters their distortion character; stereo/time inserts run "
+        "post-fader. All effects ramp over "
+        f"{n(v('ramp_s') * 1000)} ms when toggled, and delay and reverb tails ring out naturally after bypass.",
+        "L'intestazione di ogni canale ha due toggle a icona, `FX1` e `FX2`, più un pulsante `[1S]` prima di `LFO`. "
+        "Gli insert non lineari di saturazione (`KICK` FX1/FX2, `TOM` FX1/FX2, `BASS`/`ACID` FX1/FX2) girano "
+        "pre-fader in mono così muovere il fader `VOL` non cambia la distorsione; gli insert stereo/temporali girano "
+        f"post-fader. Tutti gli effetti entrano con una rampa di {n(v('ramp_s') * 1000)} ms e le code di delay e "
+        "riverbero si spengono naturalmente dopo il bypass."))
     rows = []
     for i, (a, b) in enumerate(d["channel_fx"]):
         rows.append([str(i + 1), f"**{d['titles'][i]}**", a, b])
     doc.table([T("Ch", "Can."), T("Channel", "Canale"), "FX 1", "FX 2"], rows, [1, 2, 5, 5])
+    sfx = d["slot_fx"]
+    doc.p(T(
+        "In addition, all eight voice strips (`[1S]`) and both sampler bays (`[FX]`) provide an independent "
+        "`SlotOneShotFx` engine with 5 ms click-free live hot-swapping. Right-click `[1S]` / `[FX]` to pick one of "
+        "the algorithms (" + ", ".join(f"`{t}`" for t in sfx["types"]) + "), wet mix, intensity and trigger mode "
+        "(" + ", ".join(f"`{m}`" for m in sfx["modes"]) + "). In `STEP-LOCK` mode, right-click or `Alt+Click` any "
+        "step column in `SEQ` to lock the one-shot FX to that step.",
+        "Inoltre tutti gli otto canali (`[1S]`) ed entrambi i sampler (`[FX]`) offrono un motore `SlotOneShotFx` "
+        "indipendente con cambio algoritmo a caldo anti-click da 5 ms. Fai clic destro su `[1S]` / `[FX]` per "
+        "scegliere algoritmo (" + ", ".join(f"`{t}`" for t in sfx["types"]) + "), mix wet, intensità e modalità "
+        "(" + ", ".join(f"`{m}`" for m in sfx["modes"]) + "). In modalità `STEP-LOCK`, fai clic destro o `Alt+Clic` "
+        "su una colonna step in `SEQ` per agganciare l'effetto one-shot a quello step."))
 
 
 def ch_master(doc: Doc) -> None:
@@ -990,10 +1031,12 @@ def ch_master(doc: Doc) -> None:
         m1=v("md_mix", 0), m2=v("md_mix", 1), m3=v("md_mix", 2), c0=v("md_bite", 0), c1=v("md_bite", 1),
         cp=v("md_comp"))
     doc.p(T(
-        "$a$ is `master_drive` (0 to 1). The gain before the saturator, $G$, is what the host shows: "
+        "$a$ is `master_drive` (0 to 1). The `PRE` / `PST` switch (`master_drive_post`) routes Master Drive before "
+        "or after the delay and reverb sends. The gain before the saturator, $G$, is what the host shows: "
         f"{doc.ht.text('Drive', 1.0, 7.5)} at full scale. The kick and `PERC 1` drives use the same display law with "
         "other slopes (figure below).",
-        "$a$ è `master_drive` (da 0 a 1). Il guadagno prima del saturatore, $G$, è ciò che mostra l'host: "
+        "$a$ è `master_drive` (da 0 a 1). Il selettore `PRE` / `PST` (`master_drive_post`) posiziona il Master Drive "
+        "prima o dopo i send di delay e riverbero. Il guadagno prima del saturatore, $G$, è ciò che mostra l'host: "
         f"{doc.ht.text('Drive', 1.0, 7.5)} a fondo scala. I drive di kick e `PERC 1` usano la stessa legge di "
         "visualizzazione con pendenze diverse (figura seguente)."))
     doc.fig("drive-laws", "Pre-shaper gain of the three drive laws.", "Guadagno pre-shaper delle tre leggi di drive.")
@@ -1039,7 +1082,7 @@ def ch_master(doc: Doc) -> None:
         r"y_{fb} = \tanh(@a@\,\mathrm{lp}(\mathrm{hp}(x + f\,d)))\cdot @b@ \qquad \mathrm{wet} = \tfrac{1}{2}(d_L + d_R) + @sd@\cdot\tfrac{1}{2}(d_L - d_R)\ \text{(mid + side)}",
         "src/PluginProcessor.cpp, processBlock (delay feedback write, wet return)",
         "Delay feedback saturation and wet return", "Saturazione del feedback e ritorno wet del delay",
-        a=0.42, b=2.38, sd=v("del_side"))
+        a=v("del_sat", 0), b=v("del_sat", 1), sd=v("del_side"))
     doc.p(T(
         f"The loop is high-passed at {n(v('del_hp_hz'))} Hz (two one-pole sections) and low-passed at "
         f"{n(v('del_lp_hz'))} Hz. The wet return is multiplied by `delay_mix`, the kick ducking and "
@@ -1062,18 +1105,23 @@ def ch_master(doc: Doc) -> None:
     doc.h2("Plate reverb", "Riverbero plate")
     damp = v("rev_damp", 0) * math.pow(v("rev_damp", 1) / v("rev_damp", 2), v("rev_damp_arg"))
     doc.p(T(
-        f"A Dattorro-style plate tank with a {n(v('rev_in_hp_hz'))} Hz input high-pass and a "
-        f"{n(v('rev_bw_hz') / 1000)} kHz input bandwidth. The wet signal is high-passed at {n(v('rev_wet_hp_hz'))} Hz "
-        "and ducked by the kick; the dry and wet gains are equal-power.",
-        f"Un tank plate in stile Dattorro con passa-alto d'ingresso a {n(v('rev_in_hp_hz'))} Hz e banda d'ingresso "
-        f"di {n(v('rev_bw_hz') / 1000)} kHz. Il segnale wet è filtrato passa-alto a {n(v('rev_wet_hp_hz'))} Hz e "
-        "subisce il ducking del kick; i guadagni dry e wet sono a potenza costante."))
+        f"A Dattorro-style plate tank with an {n(v('rev_predelay_s') * 1000)} ms pre-delay, a "
+        f"{n(v('rev_in_hp_hz'))} Hz input high-pass and a {n(v('rev_bw_hz') / 1000)} kHz input bandwidth. "
+        f"The reverb runs as a parallel send (`send = clamp(reverb_mix, 0, 1)`) so the dry signal stays at 100% "
+        f"punch; the wet return is high-passed at {n(v('rev_wet_hp_hz'))} Hz, scaled by {n(v('rev_wet_gain'))} and "
+        "ducked by the kick.",
+        f"Un tank plate in stile Dattorro con pre-delay di {n(v('rev_predelay_s') * 1000)} ms, passa-alto d'ingresso "
+        f"a {n(v('rev_in_hp_hz'))} Hz e banda d'ingresso di {n(v('rev_bw_hz') / 1000)} kHz. Il riverbero lavora come "
+        f"send parallelo (`send = clamp(reverb_mix, 0, 1)`) così il segnale dry mantiene il 100% di punch; il "
+        f"ritorno wet è filtrato passa-alto a {n(v('rev_wet_hp_hz'))} Hz, scalato per {n(v('rev_wet_gain'))} e "
+        "sottoposto al ducking del kick."))
     doc.formula(
         r"\mathrm{decay} = @d0@ + @d1@\,z \qquad f_{damp} = @h@\,\big(\tfrac{@l@}{@h@}\big)^{@dm@} \qquad "
-        r"g_{wet} = \sqrt{m}\cdot e_{fx} \qquad g_{dry} = \sqrt{1 - m}",
-        "src/core/PlateReverb.h, setParams; src/PluginProcessor.cpp, processBlock (plateReverb.setParams, cachedRevWetBase)",
-        "Reverb decay, damping and mix", "Decadimento, smorzamento e mix del riverbero",
-        d0=v("rev_decay", 0), d1=v("rev_decay", 1), h=v("rev_damp", 0), l=v("rev_damp", 1), dm=v("rev_damp_arg"))
+        r"y = x_{dry} + @wg@\,e_{fx}\,\mathrm{HP}_{250}\!\big(\mathrm{plate}(m\,x_{dry})\big)",
+        "src/core/PlateReverb.h, prepare/setParams; src/PluginProcessor.cpp, processBlock (sendAmt, wetGain)",
+        "Reverb decay, damping and parallel send", "Decadimento, smorzamento e send parallelo del riverbero",
+        d0=v("rev_decay", 0), d1=v("rev_decay", 1), h=v("rev_damp", 0), l=v("rev_damp", 1), dm=v("rev_damp_arg"),
+        wg=v("rev_wet_gain"))
     doc.p(T(
         f"$z$ is `reverb_size`, $m$ is `reverb_mix` and $e_{{fx}}$ the kick ducking gain. The damping argument is "
         f"fixed at {n(v('rev_damp_arg'))}, which gives a damping low-pass near {n(round(damp / 1000, 1))} kHz. "
@@ -1114,29 +1162,35 @@ def ch_master(doc: Doc) -> None:
         f"${n(v('gc_rms', 0) * 1000)} - {n(v('gc_rms', 1) * 1000)}\\,a$ ms. $E_{{dB}}$ is the detector level in dB "
         "and $W$ the knee width. At $a = 1$ the threshold is "
         f"{n(v('gc_thr', 0) - v('gc_thr', 1))} dB with ratio {n(v('gc_ratio', 0) + v('gc_ratio', 1))}:1. "
-        "The meter next to `GLUE` shows the live gain reduction $\\mathrm{GR}$ directly.",
+        "The meter next to `GLUE` shows the live applied gain reduction (including the `NY` parallel mix "
+        "`master_comp_mix`).",
         f"Anche i tempi seguono $a$: attacco ${n(v('gc_attack', 0) * 1000)} - {n(v('gc_attack', 1) * 1000)}\\,a$ ms, "
         f"rilascio ${n(v('gc_release', 0) * 1000)} - {n(v('gc_release', 1) * 1000)}\\,a$ ms, finestra RMS "
         f"${n(v('gc_rms', 0) * 1000)} - {n(v('gc_rms', 1) * 1000)}\\,a$ ms. $E_{{dB}}$ è il livello del detector in "
         "dB e $W$ l'ampiezza del knee. Con $a = 1$ la soglia è "
         f"{n(v('gc_thr', 0) - v('gc_thr', 1))} dB con rapporto {n(v('gc_ratio', 0) + v('gc_ratio', 1))}:1. "
-        "Il meter accanto a `GLUE` mostra direttamente la riduzione di guadagno $\\mathrm{GR}$."))
+        "Il meter accanto a `GLUE` mostra la riduzione di guadagno effettivamente applicata (incluso il mix "
+        "parallelo `NY` `master_comp_mix`)."))
 
     doc.h2("Mono-maker and TIGHT", "Mono-maker e TIGHT")
     doc.p(T(
-        f"`mono_sub` (`MONO <120`) removes the stereo side content below {n(v('lr4_hz'))} Hz: the side signal is "
-        "high-passed with a 24 dB/oct Linkwitz-Riley filter (two cascaded biquads), the mid is untouched. "
+        f"`mono_sub` (`MONO <120`) removes stereo side content below {n(v('lr4_hz'))} Hz: the side signal is "
+        "high-passed with a 24 dB/oct Linkwitz-Riley filter (two cascaded Butterworth biquads), while both Mid and "
+        f"the dry Side reference pass through a phase-matched 2nd-order all-pass (`AP2` at {n(v('lr4_hz'))} Hz) so "
+        "Mid and Side remain phase-coherent across the crossover with zero cancellation notch. "
         f"`tight` blends in a {n(v('tight_hp_hz'))} Hz one-pole low-cut at {n(v('tight_wet') * 100)} % wet and "
         "tightens the per-voice crossover, the delay feedback and the reverb size as noted in their sections.",
         f"`mono_sub` (`MONO <120`) elimina il contenuto stereo laterale sotto {n(v('lr4_hz'))} Hz: il segnale side "
-        "è filtrato passa-alto con un filtro Linkwitz-Riley a 24 dB/oct (due biquad in cascata), il mid non è "
-        f"toccato. `tight` miscela un taglio dei bassi a un polo a {n(v('tight_hp_hz'))} Hz con "
+        "è filtrato passa-alto con un filtro Linkwitz-Riley a 24 dB/oct (due biquad Butterworth in cascata), mentre "
+        f"sia il Mid sia il riferimento Side dry attraversano un all-pass del 2° ordine allineato in fase (`AP2` a "
+        f"{n(v('lr4_hz'))} Hz), mantenendo Mid e Side coerenti in fase al crossover senza notch di cancellazione. "
+        f"`tight` miscela un taglio dei bassi a un polo a {n(v('tight_hp_hz'))} Hz con "
         f"{n(v('tight_wet') * 100)} % di wet e stringe il crossover per voce, il feedback del delay e la "
         "dimensione del riverbero come indicato nelle rispettive sezioni."))
     doc.formula(
-        r"M = \tfrac{1}{2}(L + R),\ S = \tfrac{1}{2}(L - R) \qquad S' = S + \sigma\,(\mathrm{HP}_{LR4}(S) - S) \qquad L' = M + S',\ R' = M - S'",
-        "src/PluginProcessor.cpp, processBlock (M/S mono-maker, sideOut)",
-        "Mono-maker", "Mono-maker")
+        r"M' = \mathrm{AP}_2(M),\ S_a = \mathrm{AP}_2(S) \qquad S' = S_a + \sigma\,\big(\mathrm{HP}_{LR4}(S) - S_a\big) \qquad L' = M' + S',\ R' = M' - S'",
+        "src/PluginProcessor.cpp, processBlock (M/S mono-maker, midAligned, sideAligned, sideOut)",
+        "Mono-maker (phase-aligned AP2/LR4)", "Mono-maker (AP2/LR4 allineato in fase)")
     doc.p(T("$\\sigma$ ramps from 0 to 1 when `mono_sub` is switched on.",
             "$\\sigma$ sale da 0 a 1 quando `mono_sub` viene attivato."))
 
@@ -1209,63 +1263,75 @@ def ch_master(doc: Doc) -> None:
         f"passa-alto arriva al massimo a {n(round(v('wash_hp', 0) * v('wash_hp', 1)))} Hz. Il segnale wet entra "
         f"nel primo {n(round(100 / v('wash_mix'), 1))} % della corsa, così lasciare il centro non produce click."))
     doc.p(T(
-        f"`KILL SUB` (key `K`, momentary) crossfades to a {n(v('kill_hz'))} Hz high-pass built from two one-pole "
-        f"sections (12 dB/oct), with a {n(v('kill_fade_s') * 1000)} ms time constant.",
-        f"`KILL SUB` (tasto `K`, momentaneo) fa un crossfade verso un passa-alto a {n(v('kill_hz'))} Hz costruito "
-        f"con due sezioni a un polo (12 dB/oct), con costante di tempo di {n(v('kill_fade_s') * 1000)} ms."))
+        f"`KILL SUB` (key `K`, momentary) crossfades to a {n(v('lr4_hz'))} Hz 24 dB/oct Linkwitz-Riley (`LR4`, two "
+        f"cascaded Butterworth biquads) high-pass with a {n(v('kill_fade_s') * 1000)} ms time constant.",
+        f"`KILL SUB` (tasto `K`, momentaneo) fa un crossfade verso un passa-alto Linkwitz-Riley (`LR4`, due biquad "
+        f"Butterworth in cascata) a 24 dB/oct a {n(v('lr4_hz'))} Hz, con costante di tempo di "
+        f"{n(v('kill_fade_s') * 1000)} ms."))
 
-    doc.h2("Output fader, limiter and meters", "Fader di uscita, limiter e meter")
+    doc.h2("Output fader, clipper, limiter, header controls and meters", "Fader di uscita, clipper, limiter, controlli master e meter")
     thr_db = 20 * math.log10(v("lim_thr"))
     doc.p(T(
-        "The `OUT` fader (`master_vol`, 0 to 1.25) scales the signal before the limiter. The limiter has a "
-        f"{n(v('lim_look_s') * 1000)} ms lookahead and reads inter-sample peaks with a 4x oversampled true-peak "
+        "The Master header strip provides five live mastering utilities: `BYP` (`master_fx_bypass`, latency-aligned "
+        "A/B bypass of the master FX chain), `LIM` (`master_lim_on`, latency-preserving limiter bypass; right-click "
+        "for ceiling and trim), `MONO` (`master_mono_check`, full-band mono compatibility check), `DIM` "
+        "(`master_dim`, -18 dB monitor dim) and `PNC` (Panic: clears all reverb, delay, Spiral, Chaosillator, "
+        "isolator and sampler tails). "
+        "The `OUT` fader (`master_vol`, 0 to 1.25) scales the signal into a pre-limiter 2x oversampled transient "
+        "soft-clipper (`CLP` / `master_clip`, bit-transparent at 0) and then the true-peak limiter. The limiter has "
+        f"a {n(v('lim_look_s') * 1000)} ms lookahead and reads inter-sample peaks with a 4x oversampled true-peak "
         f"detector, the method of ITU-R BS.1770 Annex 2: a polyphase windowed-sinc filter with "
         f"{2 * int(v('tp_det', 0))} taps per phase (Kaiser window, beta {n(v('tp_det', 1) / 10)}) and a parabolic "
-        f"refinement of each local maximum. It applies a fixed pre-gain of {n(v('lim_head_db'))} dB and a threshold of "
-        f"{n(round(thr_db, 2))} dB, and uses two release stages (fast {n(v('lim_fast_rel_s') * 1000)} ms for "
-        f"transients, slow {n(v('lim_slow_rel_s') * 1000)} ms for sustained bass; the larger of the two envelopes "
-        "wins). A soft saturation holds the output under the ceiling. `master_output_probe` drives the EBU "
-        "Tech 3341 true-peak signals, sines and white noise to +6 dBTP into it at 44.1, 48 and 96 kHz and "
-        "checks that the output stays at or below -0.30 dBTP.",
-        "Il fader `OUT` (`master_vol`, da 0 a 1.25) scala il segnale prima del limiter. Il limiter ha un lookahead "
-        f"di {n(v('lim_look_s') * 1000)} ms e legge i picchi inter-campione con un rilevatore di true peak "
-        f"sovracampionato 4x, il metodo di ITU-R BS.1770 Allegato 2: un filtro polifase a sinc finestrato con "
-        f"{2 * int(v('tp_det', 0))} coefficienti per fase (finestra di Kaiser, beta {n(v('tp_det', 1) / 10)}) e un "
-        f"affinamento parabolico di ogni massimo locale. Applica un pre-guadagno fisso di {n(v('lim_head_db'))} dB "
-        f"e una soglia di {n(round(thr_db, 2))} dB, e usa "
-        f"due stadi di rilascio (veloce {n(v('lim_fast_rel_s') * 1000)} ms per i transienti, lento "
-        f"{n(v('lim_slow_rel_s') * 1000)} ms per i bassi sostenuti; vince il maggiore dei due inviluppi). Una "
-        "saturazione morbida tiene l'uscita sotto il tetto. `master_output_probe` vi spinge i segnali di true "
-        "peak di EBU Tech 3341, seni e rumore bianco a +6 dBTP a 44.1, 48 e 96 kHz e verifica che l'uscita resti "
-        "a -0.30 dBTP o sotto."))
+        f"refinement of each local maximum. It combines a nominal {n(v('lim_head_db'))} dB headroom with a "
+        f"configurable input trim (`master_lim_trim`, {n(v('lim_trim_range', 0))} to "
+        f"+{n(v('lim_trim_range', 1))} dB), a configurable ceiling (`master_lim_ceil`, "
+        f"{n(v('lim_ceil_range', 0))} to {n(v('lim_ceil_range', 1))} dBTP, default "
+        f"{n(v('lim_ceil_range', 3))} dBTP), a threshold of {n(round(thr_db, 2))} dB and dual-stage release "
+        f"(fast {n(v('lim_fast_rel_s') * 1000)} ms for transients, slow {n(v('lim_slow_rel_s') * 1000)} ms for "
+        "sustained bass; the larger envelope wins). `master_output_probe` drives EBU Tech 3341 true-peak signals, "
+        "sines and white noise to +6 dBTP into it at 44.1, 48 and 96 kHz and checks that the output stays at or "
+        "below -0.30 dBTP.",
+        "La barra superiore del Master offre cinque utilità live: `BYP` (`master_fx_bypass`, bypass A/B a latenza "
+        "allineata della catena FX master), `LIM` (`master_lim_on`, bypass del limiter a latenza costante; clic "
+        "destro per tetto e trim), `MONO` (`master_mono_check`, controllo mono a banda intera), `DIM` "
+        "(`master_dim`, attenuazione monitor -18 dB) e `PNC` (Panic: azzera tutte le code di riverbero, delay, "
+        "Spiral, Chaosillator, isolator e sampler). "
+        "Il fader `OUT` (`master_vol`, da 0 a 1.25) scala il segnale verso un soft-clipper di transienti "
+        "sovracampionato 2x pre-limiter (`CLP` / `master_clip`, trasparente a 0) e poi nel limiter true-peak. Il "
+        f"limiter ha un lookahead di {n(v('lim_look_s') * 1000)} ms e legge i picchi inter-campione con un "
+        f"rilevatore true-peak sovracampionato 4x (ITU-R BS.1770 Allegato 2: filtro polifase sinc finestrato con "
+        f"{2 * int(v('tp_det', 0))} coefficienti per fase, finestra di Kaiser beta {n(v('tp_det', 1) / 10)}, più "
+        f"affinamento parabolico). Combina un headroom nominale di {n(v('lim_head_db'))} dB con un input trim "
+        f"configurabile (`master_lim_trim`, da {n(v('lim_trim_range', 0))} a +{n(v('lim_trim_range', 1))} dB), un "
+        f"tetto configurabile (`master_lim_ceil`, da {n(v('lim_ceil_range', 0))} a {n(v('lim_ceil_range', 1))} "
+        f"dBTP, predefinito {n(v('lim_ceil_range', 3))} dBTP), una soglia di {n(round(thr_db, 2))} dB e un rilascio "
+        f"a due stadi (veloce {n(v('lim_fast_rel_s') * 1000)} ms per i transienti, lento "
+        f"{n(v('lim_slow_rel_s') * 1000)} ms per i bassi sostenuti; vince l'inviluppo maggiore). "
+        "`master_output_probe` spinge i segnali true-peak EBU Tech 3341, seni e rumore bianco a +6 dBTP a 44.1, 48 "
+        "e 96 kHz e verifica che l'uscita resti a -0.30 dBTP o sotto."))
     doc.formula(
         r"o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o & o > @hk@ \\ \dfrac{(o + @hk@)^2}{2\cdot @kn@} & |o| \le @hk@ \\ 0 & \text{otherwise} \end{cases} "
-        r"\qquad \text{ceiling} = @ce@\ (@cdb@\ \mathrm{dB})",
-        "src/core/MasterLimiter.h, process (soft knee, softCeil); src/PluginProcessor.cpp (setThreshold, setCeiling)",
+        r"\qquad \text{ceiling} \in [@clo@,\,@chi@]\ \mathrm{dBTP}",
+        "src/core/MasterLimiter.h, process (soft knee, softCeil); src/PluginProcessor.cpp (setCeilingDb, setHeadroomDb)",
         "Limiter gain reduction and ceiling", "Gain reduction e tetto del limiter",
-        hk=v("lim_knee") / 2, kn=v("lim_knee"), ce=v("lim_ceil"), cdb=round(20 * math.log10(v("lim_ceil")), 2))
+        hk=v("lim_knee") / 2, kn=v("lim_knee"), clo=v("lim_ceil_range", 0), chi=v("lim_ceil_range", 1))
     doc.p(T(
-        f"The analyzer feeds the L/R peak and RMS meters, the gain-reduction meter, the oscilloscope, an 8-band "
-        f"spectrum and the loudness readouts, which follow EBU Tech 3341. Short-term loudness (`LUFS`) is the "
-        f"K-weighted power of both channels over a sliding rectangular window of "
-        f"{n(v('lufs_blocks') * v('lufs_sub_s'))} s, made of {int(v('lufs_blocks'))} sub-blocks of "
-        f"{n(v('lufs_sub_s') * 1000)} ms and updated at every sub-block, with no gating. True peak (`dBTP`) is read "
-        f"by the same 4x detector as the limiter. The telemetry bar shows the short-term loudness and the highest "
-        f"true peak of the last {n(v('lufs_blocks') * v('lufs_sub_s'))} s; the oscilloscope header adds `PSR`, that "
-        "true peak minus the short-term loudness; the master meter shows the short-term loudness. "
-        "`master_output_probe` checks the EBU cases 1, 2, 9 and 11 (within 0.1 LU) and 15 to 23 (within "
-        "+0.2/-0.4 dB) at 44.1, 48 and 96 kHz.",
-        f"L'analizzatore alimenta i meter di picco e RMS L/R, il meter di gain reduction, l'oscilloscopio, uno "
-        f"spettro a 8 bande e le letture di loudness, che seguono EBU Tech 3341. La loudness a breve termine "
-        f"(`LUFS`) è la potenza pesata K dei due canali su una finestra rettangolare scorrevole di "
-        f"{n(v('lufs_blocks') * v('lufs_sub_s'))} s, fatta di {int(v('lufs_blocks'))} sotto-blocchi da "
-        f"{n(v('lufs_sub_s') * 1000)} ms e aggiornata a ogni sotto-blocco, senza gating. Il true peak (`dBTP`) è "
-        f"letto dallo stesso rilevatore 4x del limiter. La barra di telemetria mostra la loudness a breve termine "
-        f"e il true peak più alto degli ultimi {n(v('lufs_blocks') * v('lufs_sub_s'))} s; l'intestazione "
-        "dell'oscilloscopio aggiunge `PSR`, quel true peak meno la loudness a breve termine; il meter master "
-        "mostra la loudness a breve termine. "
-        "`master_output_probe` verifica i casi EBU 1, 2, 9 e 11 (entro 0.1 LU) e da 15 a 23 (entro +0.2/-0.4 dB) "
-        "a 44.1, 48 e 96 kHz."))
+        f"The analyzer feeds logarithmic (-48..0 dB) L/R peak meters with 500 ms hold, dedicated Glue and Limiter "
+        f"GR meters, a clickable loudness readout cycling `LUFS-S`, `LUFS-M`, `LUFS-I` and `dBTP max` (right-click "
+        f"resets), a latched `CLIP` LED, full-band and sub (`<120 Hz`) phase correlation meters, an 8-band spectrum "
+        "and a kick-synced oscilloscope. Short-term loudness (`LUFS-S`) is K-weighted power over "
+        f"{n(v('lufs_blocks') * v('lufs_sub_s'))} s ({int(v('lufs_blocks'))} sub-blocks of "
+        f"{n(v('lufs_sub_s') * 1000)} ms, no gating); momentary (`LUFS-M`) uses 400 ms; integrated (`LUFS-I`) "
+        "accumulates from transport start or manual reset. `master_output_probe` checks EBU Tech 3341 cases 1, 2, 9 "
+        "and 11 (within 0.1 LU) and 15 to 23 (within +0.2/-0.4 dB) at 44.1, 48 and 96 kHz.",
+        f"L'analizzatore alimenta meter L/R logaritmici (-48..0 dB) con hold di 500 ms, meter GR dedicati per Glue "
+        f"e Limiter, una lettura loudness cliccabile che cicla tra `LUFS-S`, `LUFS-M`, `LUFS-I` e `dBTP max` (clic "
+        f"destro azzera), un LED `CLIP` con latch, correlazione di fase full-band e sub (`<120 Hz`), uno spettro a "
+        "8 bande e un oscilloscopio agganciato al kick. La loudness a breve termine (`LUFS-S`) è la potenza pesata "
+        f"K su {n(v('lufs_blocks') * v('lufs_sub_s'))} s ({int(v('lufs_blocks'))} sotto-blocchi da "
+        f"{n(v('lufs_sub_s') * 1000)} ms, senza gating); la momentanea (`LUFS-M`) usa 400 ms; l'integrata (`LUFS-I`) "
+        "accumula dall'avvio o dal reset manuale. `master_output_probe` verifica i casi EBU Tech 3341 1, 2, 9 e 11 "
+        "(entro 0.1 LU) e da 15 a 23 (entro +0.2/-0.4 dB) a 44.1, 48 e 96 kHz."))
     doc.formula(
         r"\mathrm{LUFS}_{S} = \mathrm{clamp}\Big(@o@ + 10\log_{10} \frac{1}{N M}\sum_{j=1}^{N} P_j,\ @lo@,\ +@hi@\Big)"
         r"\qquad N = @nb@,\ M = @ms@\ \mathrm{ms}\cdot f_s",
@@ -1486,6 +1552,8 @@ def ch_host(doc: Doc) -> None:
                     f"{ht.text('Seconds', 0.45)}, {ht.text('Seconds', 2.0)}"),
         "Gain": (T("linear gain as dB, `-inf dB` at or below 0.0001", "guadagno lineare in dB, `-inf dB` a 0.0001 o meno"),
                  f"{ht.text('Gain', 0.8)}, {ht.text('Gain', 1.25)}"),
+        "Db": (T("direct decibel value (limiter ceiling and trim)", "valore diretto in decibel (tetto e trim del limiter)"),
+               f"{ht.text('Db', -0.3)}, {ht.text('Db', 3.0)}"),
         "Pan": (T("left, centre, right in percent", "sinistra, centro, destra in percentuale"),
                 f"{ht.text('Pan', 0.2)}, {ht.text('Pan', 0.5)}"),
         "DjFilter": (T("`BYPASS`, or LP / HP with the cutoff", "`BYPASS`, oppure LP / HP con il taglio"),
@@ -1495,7 +1563,7 @@ def ch_host(doc: Doc) -> None:
         "Percent": (T("value as a percentage of the range", "valore in percentuale dell'intervallo"),
                     ht.text("Percent", 0.5)),
     }
-    order = ["Hz", "Cutoff", "Seconds", "Gain", "Pan", "DjFilter", "Drive"]
+    order = ["Hz", "Cutoff", "Seconds", "Gain", "Db", "Pan", "DjFilter", "Drive"]
     for kind in order:
         for spec, ids in sorted(by_kind.items(), key=lambda kv: kv[0][1]):
             if spec[0] == kind:

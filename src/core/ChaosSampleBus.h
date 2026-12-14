@@ -1,10 +1,12 @@
 #pragma once
 #include <JuceHeader.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <vector>
 #include "Euclidean.h"
 #include "../voices/DspConstants.h"
@@ -65,6 +67,7 @@ public:
         std::atomic<int>  customReadSlot   { 0 };
         std::atomic<int>  audioReadingSlot { -1 };
         std::atomic<bool> hasCustom        { false };
+        std::atomic<uint32_t> loadGen      { 0 };
         juce::String      customFilePath;
         juce::String      customName;
 
@@ -102,10 +105,25 @@ public:
 
     ~ChaosSampleBus()
     {
-        if (alive) alive->store(false, std::memory_order_release);
+        if (lifetime)
+        {
+            std::lock_guard<std::mutex> lg(lifetime->mtx);
+            lifetime->alive = false;
+        }
     }
 
-    const juce::String& getCustomFilePath() const { return customFilePath; }
+    juce::String getCustomFilePath() const
+    {
+        const juce::ScopedLock sl(sampleMetaLock);
+        return customFilePath;
+    }
+
+    juce::String getPadCustomFilePath(int padIdx) const
+    {
+        if (padIdx < 0 || padIdx >= NUM_PADS) return {};
+        const juce::ScopedLock sl(sampleMetaLock);
+        return pads[static_cast<size_t>(padIdx)].customFilePath;
+    }
 
     static const char* bankName(int idx)
     {
@@ -119,6 +137,7 @@ public:
     void prepare(double sr)
     {
         sampleRate = std::max(8000.0, sr);
+        atomicSampleRate.store(sampleRate, std::memory_order_release);
         // S950 GRIT hold rate is defined in Hz at the 44.1 kHz voicing rate (1.0 at 44.1 kHz exactly)
         gritRateRatio = std::abs(sampleRate - 44100.0) < 1.0e-6 ? 1.0f : static_cast<float>(44100.0 / sampleRate);
         // One-shot end fade: 15 ms raised cosine at any rate (was 64 samples: 1.45 ms at 44.1 kHz,
@@ -138,12 +157,18 @@ public:
         busFxL = {};
         busFxR = {};
         srPhase = 0.0f;
+        cachedGrit = -1.0f;
+        cachedSrStep = 1.0f;
+        cachedDeckPitchNorm = -1.0f;
+        cachedDeckAutoOn = false;
+        cachedDeckPitchMul = 1.0;
         active = false;
         playPos = 0.0;
         playRate = 1.0;
         activeBufSr = sampleRate;
         activeBuf = nullptr;
         activeBufR = nullptr;
+        audioReadingSlot.store(-1, std::memory_order_seq_cst);
         gateEnv = 1.0f;
         gateTarget = 1.0f;
         panPos = 0.5f;
@@ -158,76 +183,109 @@ public:
             pad.activeBuf = nullptr;
             pad.activeBufR = nullptr;
             pad.activeBufSr = sampleRate;
+            pad.audioReadingSlot.store(-1, std::memory_order_seq_cst);
             pad.playing.store(false, std::memory_order_relaxed);
             pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
             pad.peakOut.store(0.0f, std::memory_order_relaxed);
             pad.queuedTrigger.store(false, std::memory_order_relaxed);
         }
 
-        buildFactoryBank();
-        updatePreviewFromActive();
+        if (std::abs(sampleRate - builtFactorySr) > 1.0)
+        {
+            const juce::ScopedLock sl(sampleMetaLock);
+            buildFactoryBank();
+            builtFactorySr = sampleRate;
+            updatePreviewFromActive();
+        }
     }
 
     // Background-thread WAV/AIFF decode & resample (zero UI/audio glitch when dropping 8s files at 170 BPM!)
     void loadCustomFileAsync(const juce::File& file, std::function<void(bool)> onCompleteOnMessageThread)
     {
-        const double sr = sampleRate;
-        auto aliveFlag = alive;
-        juce::Thread::launch([this, aliveFlag, file, sr, onDone = std::move(onCompleteOnMessageThread)]() mutable {
+        const double sr = atomicSampleRate.load(std::memory_order_acquire);
+        const uint32_t gen = deckLoadGen.fetch_add(1, std::memory_order_acq_rel) + 1;
+        auto guard = lifetime;
+        juce::Thread::launch([this, guard, gen, file, sr, onDone = std::move(onCompleteOnMessageThread)]() mutable {
             auto loaded = decodeFileOffThread(file, sr);
-            juce::MessageManager::callAsync([this, aliveFlag, sample = std::move(loaded), finish = std::move(onDone)]() mutable {
-                if (!aliveFlag->load(std::memory_order_acquire))
+            juce::MessageManager::callAsync([this, guard, gen, sample = std::move(loaded), finish = std::move(onDone)]() mutable {
+                std::unique_lock<std::mutex> ul(guard->mtx);
+                if (!guard->alive)
                     return;
                 bool ok = false;
-                if (sample && !sample->samples.empty())
+                if (deckLoadGen.load(std::memory_order_acquire) == gen
+                    && sample && !sample->samples.empty())
                 {
                     commitCustomSampleOnUiThread(std::move(sample));
                     ok = true;
                 }
+                ul.unlock();
                 if (finish) finish(ok);
             });
         });
     }
 
-    // Synchronous helper (tests / CLI): decodes and commits immediately
+    // Synchronous helper (tests / CLI / setStateInformation): decodes and commits immediately
     bool loadCustomFile(const juce::File& file)
     {
-        auto decoded = decodeFileOffThread(file, sampleRate);
+        const double sr = atomicSampleRate.load(std::memory_order_acquire);
+        deckLoadGen.fetch_add(1, std::memory_order_acq_rel);
+        auto decoded = decodeFileOffThread(file, sr);
         if (!decoded || decoded->samples.empty())
             return false;
         commitCustomSampleOnUiThread(std::move(decoded));
         return true;
     }
 
+    void clearCustomFile()
+    {
+        deckLoadGen.fetch_add(1, std::memory_order_acq_rel);
+        const juce::ScopedLock sl(sampleMetaLock);
+        hasCustom.store(false, std::memory_order_seq_cst);
+        customFilePath.clear();
+        for (int s = 0; s < NUM_CUSTOM_SLOTS; ++s)
+        {
+            customPtrs[static_cast<size_t>(s)].store(nullptr, std::memory_order_seq_cst);
+            if (customSlots[static_cast<size_t>(s)])
+                retiredSamples.push_back({ -1, s, std::move(customSlots[static_cast<size_t>(s)]) });
+        }
+        collectGarbageLocked();
+    }
+
     // Background-thread WAV/AIFF decode & resample into a specific pad (0..3)
-    void loadPadCustomFileAsync(int padIdx, const juce::File& file, std::function<void(bool)> onCompleteOnMessageThread)
+    void loadPadCustomFileAsync(int padIdx, const juce::File& file, std::function<void(bool)> onCompleteOnMessageThread, bool selectCustomBank = true)
     {
         if (padIdx < 0 || padIdx >= NUM_PADS) { if (onCompleteOnMessageThread) onCompleteOnMessageThread(false); return; }
-        const double sr = sampleRate;
-        auto aliveFlag = alive;
-        juce::Thread::launch([this, aliveFlag, padIdx, file, sr, onDone = std::move(onCompleteOnMessageThread)]() mutable {
+        const double sr = atomicSampleRate.load(std::memory_order_acquire);
+        const uint32_t gen = pads[static_cast<size_t>(padIdx)].loadGen.fetch_add(1, std::memory_order_acq_rel) + 1;
+        auto guard = lifetime;
+        juce::Thread::launch([this, guard, gen, padIdx, file, sr, selectCustomBank, onDone = std::move(onCompleteOnMessageThread)]() mutable {
             auto loaded = decodeFileOffThread(file, sr);
-            juce::MessageManager::callAsync([this, aliveFlag, padIdx, sample = std::move(loaded), finish = std::move(onDone)]() mutable {
-                if (!aliveFlag->load(std::memory_order_acquire))
+            juce::MessageManager::callAsync([this, guard, gen, padIdx, selectCustomBank, sample = std::move(loaded), finish = std::move(onDone)]() mutable {
+                std::unique_lock<std::mutex> ul(guard->mtx);
+                if (!guard->alive)
                     return;
                 bool ok = false;
-                if (sample && !sample->samples.empty())
+                if (pads[static_cast<size_t>(padIdx)].loadGen.load(std::memory_order_acquire) == gen
+                    && sample && !sample->samples.empty())
                 {
-                    commitPadCustomSampleOnUiThread(padIdx, std::move(sample));
+                    commitPadCustomSampleOnUiThread(padIdx, std::move(sample), selectCustomBank);
                     ok = true;
                 }
+                ul.unlock();
                 if (finish) finish(ok);
             });
         });
     }
 
-    bool loadPadCustomFile(int padIdx, const juce::File& file)
+    bool loadPadCustomFile(int padIdx, const juce::File& file, bool selectCustomBank = true)
     {
         if (padIdx < 0 || padIdx >= NUM_PADS) return false;
-        auto decoded = decodeFileOffThread(file, sampleRate);
+        const double sr = atomicSampleRate.load(std::memory_order_acquire);
+        pads[static_cast<size_t>(padIdx)].loadGen.fetch_add(1, std::memory_order_acq_rel);
+        auto decoded = decodeFileOffThread(file, sr);
         if (!decoded || decoded->samples.empty())
             return false;
-        commitPadCustomSampleOnUiThread(padIdx, std::move(decoded));
+        commitPadCustomSampleOnUiThread(padIdx, std::move(decoded), selectCustomBank);
         return true;
     }
 
@@ -235,10 +293,23 @@ public:
     {
         if (padIdx < 0 || padIdx >= NUM_PADS) return;
         auto& pad = pads[static_cast<size_t>(padIdx)];
+        pad.loadGen.fetch_add(1, std::memory_order_acq_rel);
+        pad.triggerReq.store(false, std::memory_order_release);
+        pad.queuedTrigger.store(false, std::memory_order_release);
         stopPad(padIdx);
-        pad.hasCustom.store(false, std::memory_order_release);
-        pad.customFilePath.clear();
-        pad.customName.clear();
+        {
+            const juce::ScopedLock sl(sampleMetaLock);
+            pad.hasCustom.store(false, std::memory_order_seq_cst);
+            pad.customFilePath.clear();
+            pad.customName.clear();
+            for (int s = 0; s < PadSlot::NUM_PAD_CUSTOM_SLOTS; ++s)
+            {
+                pad.customPtrs[static_cast<size_t>(s)].store(nullptr, std::memory_order_seq_cst);
+                if (pad.customSlots[static_cast<size_t>(s)])
+                    retiredSamples.push_back({ padIdx, s, std::move(pad.customSlots[static_cast<size_t>(s)]) });
+            }
+            collectGarbageLocked();
+        }
         pad.bankIdx.store(std::clamp(fallbackBank, 0, NUM_FACTORY_BANKS - 1), std::memory_order_release);
         if (selectedPad.load(std::memory_order_relaxed) == padIdx)
             syncPreviewFromPad(padIdx);
@@ -261,6 +332,33 @@ public:
     {
         for (int p = 0; p < NUM_PADS; ++p)
             pads[static_cast<size_t>(p)].stopReq.store(true, std::memory_order_release);
+    }
+
+    // Audio thread (PANIC): immediately de-click & silence main voice + all 4 pads
+    void stopAllAudioThread() noexcept
+    {
+        if (active)
+        {
+            declickTailL = std::clamp(lastRawL, -1.0f, 1.0f);
+            declickTailR = std::clamp(lastRawR, -1.0f, 1.0f);
+        }
+        active = false;
+        manualTriggerReq.store(false, std::memory_order_release);
+        playheadNorm.store(-1.0f, std::memory_order_relaxed);
+        for (auto& pad : pads)
+        {
+            if (pad.active)
+            {
+                pad.declickTailL = pad.lastRawL;
+                pad.declickTailR = pad.lastRawR;
+            }
+            pad.active = false;
+            pad.triggerReq.store(false, std::memory_order_release);
+            pad.stopReq.store(false, std::memory_order_release);
+            pad.queuedTrigger.store(false, std::memory_order_release);
+            pad.playing.store(false, std::memory_order_relaxed);
+            pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
+        }
     }
 
     void togglePadPlay(int padIdx)
@@ -332,9 +430,8 @@ public:
         if (padIdx < 0 || padIdx >= NUM_PADS) return;
         const uint16_t bit = static_cast<uint16_t>(1u << (step & 15));
         auto& atom = pads[static_cast<size_t>(padIdx)].seqPattern;
-        uint16_t cur = atom.load(std::memory_order_relaxed);
-        const uint16_t next = on ? static_cast<uint16_t>(cur | bit) : static_cast<uint16_t>(cur & ~bit);
-        atom.store(next, std::memory_order_release);
+        if (on) atom.fetch_or(bit, std::memory_order_acq_rel);
+        else    atom.fetch_and(static_cast<uint16_t>(~bit), std::memory_order_acq_rel);
     }
 
     void togglePadStep(int padIdx, int step) noexcept
@@ -443,14 +540,19 @@ public:
         if (padIdx < 0 || padIdx >= NUM_PADS) return {};
         const auto& pad = pads[static_cast<size_t>(padIdx)];
         const int b = pad.bankIdx.load(std::memory_order_relaxed);
-        if (b == CUSTOM_BANK_IDX && pad.hasCustom.load(std::memory_order_acquire) && pad.customName.isNotEmpty())
-            return pad.customName;
+        if (b == CUSTOM_BANK_IDX && pad.hasCustom.load(std::memory_order_acquire))
+        {
+            const juce::ScopedLock sl(sampleMetaLock);
+            if (pad.customName.isNotEmpty())
+                return pad.customName;
+        }
         return bankName(b);
     }
 
     void syncPreviewFromPad(int padIdx)
     {
         if (padIdx < 0 || padIdx >= NUM_PADS) return;
+        const juce::ScopedLock sl(sampleMetaLock);
         const auto& pad = pads[static_cast<size_t>(padIdx)];
         const int b = pad.bankIdx.load(std::memory_order_relaxed);
         if (b == CUSTOM_BANK_IDX && pad.hasCustom.load(std::memory_order_acquire))
@@ -484,22 +586,27 @@ public:
     // the audio thread is guaranteed not to reference them (zero delete on audio thread!).
     void collectGarbage()
     {
+        const juce::ScopedLock sl(sampleMetaLock);
+        collectGarbageLocked();
+    }
+
+private:
+    void collectGarbageLocked()
+    {
         if (retiredSamples.empty()) return;
-        const int inUse = audioReadingSlot.load(std::memory_order_acquire);
-        const int cur   = customReadSlot.load(std::memory_order_acquire);
+        const int inUse = audioReadingSlot.load(std::memory_order_seq_cst);
+        const int cur   = customReadSlot.load(std::memory_order_seq_cst);
         retiredSamples.erase(
             std::remove_if(retiredSamples.begin(), retiredSamples.end(),
                 [this, inUse, cur](const RetiredEntry& e) {
                     if (e.padIdx < 0)
                         return e.slot != inUse && e.slot != cur;
                     const auto& pad = pads[static_cast<size_t>(e.padIdx)];
-                    return e.slot != pad.audioReadingSlot.load(std::memory_order_acquire)
-                        && e.slot != pad.customReadSlot.load(std::memory_order_acquire);
+                    return e.slot != pad.audioReadingSlot.load(std::memory_order_seq_cst)
+                        && e.slot != pad.customReadSlot.load(std::memory_order_seq_cst);
                 }),
             retiredSamples.end());
     }
-
-private:
     static std::shared_ptr<SampleData> decodeFileOffThread(const juce::File& file, double targetSr)
     {
         juce::AudioFormatManager fm;
@@ -581,35 +688,37 @@ private:
 
     void commitCustomSampleOnUiThread(std::shared_ptr<SampleData> data)
     {
-        collectGarbage();
-        const int cur = customReadSlot.load(std::memory_order_acquire);
-        const int inUse = audioReadingSlot.load(std::memory_order_acquire);
+        const juce::ScopedLock sl(sampleMetaLock);
+        collectGarbageLocked();
+        const int cur = customReadSlot.load(std::memory_order_seq_cst);
+        const int inUse = audioReadingSlot.load(std::memory_order_seq_cst);
         int nextSlot = (cur + 1) % NUM_CUSTOM_SLOTS;
         if (nextSlot == inUse) nextSlot = (nextSlot + 1) % NUM_CUSTOM_SLOTS;
 
-        customPtrs[static_cast<size_t>(nextSlot)].store(nullptr, std::memory_order_release);
+        customPtrs[static_cast<size_t>(nextSlot)].store(nullptr, std::memory_order_seq_cst);
         if (customSlots[static_cast<size_t>(nextSlot)])
             retiredSamples.push_back({ -1, nextSlot, std::move(customSlots[static_cast<size_t>(nextSlot)]) });
 
         customFilePath = data ? data->filePath : juce::String{};
         const SampleData* rawPtr = data.get();
         customSlots[static_cast<size_t>(nextSlot)] = std::move(data);
-        customPtrs[static_cast<size_t>(nextSlot)].store(rawPtr, std::memory_order_release);
-        customReadSlot.store(nextSlot, std::memory_order_release);
-        hasCustom.store(rawPtr != nullptr, std::memory_order_release);
+        customPtrs[static_cast<size_t>(nextSlot)].store(rawPtr, std::memory_order_seq_cst);
+        customReadSlot.store(nextSlot, std::memory_order_seq_cst);
+        hasCustom.store(rawPtr != nullptr, std::memory_order_seq_cst);
         if (rawPtr) updatePreviewFromBuffer(rawPtr->samples);
     }
 
-    void commitPadCustomSampleOnUiThread(int padIdx, std::shared_ptr<SampleData> data)
+    void commitPadCustomSampleOnUiThread(int padIdx, std::shared_ptr<SampleData> data, bool selectCustomBank = true)
     {
-        collectGarbage();
+        const juce::ScopedLock sl(sampleMetaLock);
+        collectGarbageLocked();
         auto& pad = pads[static_cast<size_t>(padIdx)];
-        const int cur = pad.customReadSlot.load(std::memory_order_acquire);
-        const int inUse = pad.audioReadingSlot.load(std::memory_order_acquire);
+        const int cur = pad.customReadSlot.load(std::memory_order_seq_cst);
+        const int inUse = pad.audioReadingSlot.load(std::memory_order_seq_cst);
         int nextSlot = (cur + 1) % PadSlot::NUM_PAD_CUSTOM_SLOTS;
         if (nextSlot == inUse) nextSlot = (nextSlot + 1) % PadSlot::NUM_PAD_CUSTOM_SLOTS;
 
-        pad.customPtrs[static_cast<size_t>(nextSlot)].store(nullptr, std::memory_order_release);
+        pad.customPtrs[static_cast<size_t>(nextSlot)].store(nullptr, std::memory_order_seq_cst);
         if (pad.customSlots[static_cast<size_t>(nextSlot)])
             retiredSamples.push_back({ padIdx, nextSlot, std::move(pad.customSlots[static_cast<size_t>(nextSlot)]) });
 
@@ -617,11 +726,13 @@ private:
         pad.customName     = data ? data->name     : juce::String{};
         const SampleData* rawPtr = data.get();
         pad.customSlots[static_cast<size_t>(nextSlot)] = std::move(data);
-        pad.customPtrs[static_cast<size_t>(nextSlot)].store(rawPtr, std::memory_order_release);
-        pad.customReadSlot.store(nextSlot, std::memory_order_release);
-        pad.hasCustom.store(rawPtr != nullptr, std::memory_order_release);
-        pad.bankIdx.store(CUSTOM_BANK_IDX, std::memory_order_release);
-        if (rawPtr && selectedPad.load(std::memory_order_relaxed) == padIdx)
+        pad.customPtrs[static_cast<size_t>(nextSlot)].store(rawPtr, std::memory_order_seq_cst);
+        pad.customReadSlot.store(nextSlot, std::memory_order_seq_cst);
+        pad.hasCustom.store(rawPtr != nullptr, std::memory_order_seq_cst);
+        if (selectCustomBank)
+            pad.bankIdx.store(CUSTOM_BANK_IDX, std::memory_order_release);
+        if (rawPtr && selectedPad.load(std::memory_order_relaxed) == padIdx
+            && pad.bankIdx.load(std::memory_order_relaxed) == CUSTOM_BANK_IDX)
             updatePreviewFromBuffer(rawPtr->samples);
     }
 
@@ -666,7 +777,9 @@ public:
         for (int p = 0; p < NUM_PADS; ++p)
         {
             auto& pad = pads[static_cast<size_t>(p)];
-            if (pad.stopReq.exchange(false, std::memory_order_acq_rel))
+            const bool wantTrig = pad.triggerReq.exchange(false, std::memory_order_acq_rel);
+            const bool wantStop = pad.stopReq.exchange(false, std::memory_order_acq_rel);
+            if (wantStop)
             {
                 if (pad.active)
                 {
@@ -677,8 +790,10 @@ public:
                 pad.playing.store(false, std::memory_order_relaxed);
                 pad.playheadNorm.store(-1.0f, std::memory_order_relaxed);
             }
-            if (pad.triggerReq.exchange(false, std::memory_order_acq_rel))
+            else if (wantTrig)
+            {
                 triggerPadAudio(pad);
+            }
         }
     }
 
@@ -776,17 +891,23 @@ public:
     {
         outL = outR = 0.0f;
         // When AUTO is OFF, the PTCH knob acts as real-time deck pitch transpose (0.35 default = 0 st)
-        const double deckPitchMul = autoChaosOn
-            ? 1.0
-            : std::pow(2.0, static_cast<double>(std::clamp(deckPitchNorm, 0.0f, 1.0f) - 0.35f) * 18.0 / 12.0);
+        const float clampedDeckPitch = std::clamp(deckPitchNorm, 0.0f, 1.0f);
+        if (autoChaosOn != cachedDeckAutoOn || std::abs(clampedDeckPitch - cachedDeckPitchNorm) > 1.0e-5f)
+        {
+            cachedDeckAutoOn = autoChaosOn;
+            cachedDeckPitchNorm = clampedDeckPitch;
+            cachedDeckPitchMul = autoChaosOn
+                ? 1.0
+                : std::pow(2.0, static_cast<double>(clampedDeckPitch - 0.35f) * 18.0 / 12.0);
+        }
+        const double deckPitchMul = cachedDeckPitchMul;
 
         float mainL = 0.0f, mainR = 0.0f;
         bool mainOn = false;
         if (active && activeBuf != nullptr && !activeBuf->empty())
         {
             const int len = static_cast<int>(activeBuf->size());
-            const int idx0 = static_cast<int>(playPos);
-            if (idx0 < 0 || idx0 >= len)
+            if (playPos < 0.0 || playPos >= static_cast<double>(len))
             {
                 if (loopMode.load(std::memory_order_relaxed) > 0)
                 {
@@ -973,23 +1094,24 @@ public:
         if (!std::isfinite(sL)) sL = 0.0f;
         if (!std::isfinite(sR)) sR = 0.0f;
 
+        // Memoized megaphone SVF & S950 SR-step coefficients when grit changes
+        const float clampedGrit = std::clamp(grit, 0.0f, 1.0f);
+        if (std::abs(clampedGrit - cachedGrit) > 1.0e-7f)
+        {
+            cachedGrit = clampedGrit;
+            cachedSrStep = std::min(1.0f, std::pow(0.12f, clampedGrit) * gritRateRatio);
+            const float bpFreq = 1600.0f + clampedGrit * 1400.0f;
+            cachedBpG    = std::min(0.85f, 2.0f * std::sin(Dsp::PI_F * bpFreq / static_cast<float>(sampleRate)));
+            cachedBpDamp = 0.45f - clampedGrit * 0.18f;
+        }
+
         // 1. Continuous fractional Akai S950 Sample-Rate Reducer (shared clock for stereo phase coherence)
-        const float srStep = std::min(1.0f, std::pow(0.12f, std::clamp(grit, 0.0f, 1.0f)) * gritRateRatio);
-        srPhase += srStep;
+        srPhase += cachedSrStep;
         if (srPhase >= 1.0f)
         {
             srPhase -= std::floor(srPhase);
             busFxL.srHold = sL;
             busFxR.srHold = sR;
-        }
-
-        // Memoized megaphone SVF coefficients when grit changes
-        if (std::abs(grit - cachedGrit) > 1.0e-7f)
-        {
-            cachedGrit = grit;
-            const float bpFreq = 1600.0f + grit * 1400.0f;
-            cachedBpG    = std::min(0.85f, 2.0f * std::sin(Dsp::PI_F * bpFreq / static_cast<float>(sampleRate)));
-            cachedBpDamp = 0.45f - grit * 0.18f;
         }
 
         const float gritMix = grit * 0.65f;
@@ -1050,6 +1172,7 @@ public:
 
     void syncPreviewBank(int bankIdx)
     {
+        const juce::ScopedLock sl(sampleMetaLock);
         if (bankIdx == CUSTOM_BANK_IDX && hasCustom.load(std::memory_order_acquire))
         {
             const auto& ptr = customSlots[static_cast<size_t>(customReadSlot.load(std::memory_order_acquire))];
@@ -1065,33 +1188,40 @@ public:
 private:
     static float readBandlimitedSample(const std::vector<float>& buf, double pos, double effRate) noexcept
     {
-        // Down-pitch or unity (<= 1.05x): 4-pt Hermite has zero aliasing.
-        // Pitch-up (> 1.05x): 13-tap Blackman-windowed sinc pre-filter with cutoff 0.88 / effRate
-        // removes source harmonics above output Nyquist before decimation (zero foldover on +12..+18 st).
-        if (effRate <= 1.05)
+        // Down-pitch or unity (<= 1.02x): 4-pt Hermite has zero aliasing.
+        // Smooth crossfade [1.02, 1.10] into adaptive Blackman-windowed sinc pre-filter
+        // (13..33 taps, exact sin/cos) so +12..+18 st & SR ratios stay alias-free and C1-continuous.
+        if (effRate <= 1.02)
             return readHermiteSample(buf, pos);
         const int len = static_cast<int>(buf.size());
         const int center = static_cast<int>(std::floor(pos));
-        constexpr int kHalf = 6;
-        const float cutoff = static_cast<float>(0.88 / effRate);
-        const float invHalf = 1.0f / static_cast<float>(kHalf + 1);
-        float acc = 0.0f, wSum = 0.0f;
+        const int kHalf = std::clamp(static_cast<int>(std::ceil(effRate * 3.0)), 6, 16);
+        const double cutoff = 0.88 / effRate;
+        const double invHalf = 1.0 / static_cast<double>(kHalf + 1);
+        double acc = 0.0, wSum = 0.0;
         for (int k = -kHalf; k <= kHalf; ++k)
         {
             const int idx = center + k;
             if (idx < 0 || idx >= len) continue;
-            const float dx = static_cast<float>(pos - static_cast<double>(idx));
-            const float u = dx * invHalf;
-            if (std::abs(u) >= 1.0f) continue;
-            const float win = 0.42f + 0.50f * fastSin(Dsp::HALF_PI_F - Dsp::PI_F * u)
-                                    + 0.08f * fastSin(Dsp::HALF_PI_F - Dsp::TWO_PI_F * u);
-            const float x = Dsp::PI_F * cutoff * dx;
-            const float sinc = (std::abs(x) < 1.0e-4f) ? 1.0f : (fastSin(x) / x);
-            const float w = sinc * win;
-            acc += buf[static_cast<size_t>(idx)] * w;
+            const double dx = pos - static_cast<double>(idx);
+            const double u = dx * invHalf;
+            if (std::abs(u) >= 1.0) continue;
+            const double win = 0.42 + 0.50 * std::cos(Dsp::PI * u)
+                                    + 0.08 * std::cos(Dsp::TWO_PI * u);
+            const double x = Dsp::PI * cutoff * dx;
+            const double sinc = (std::abs(x) < 1.0e-7) ? 1.0 : (std::sin(x) / x);
+            const double w = sinc * win;
+            acc += static_cast<double>(buf[static_cast<size_t>(idx)]) * w;
             wSum += w;
         }
-        return (wSum > 1.0e-5f) ? (acc / wSum) : readHermiteSample(buf, pos);
+        const float sincOut = (wSum > 1.0e-7) ? static_cast<float>(acc / wSum) : readHermiteSample(buf, pos);
+        if (effRate < 1.10)
+        {
+            const float blend = static_cast<float>((effRate - 1.02) / 0.08);
+            const float herm  = readHermiteSample(buf, pos);
+            return herm + blend * (sincOut - herm);
+        }
+        return sincOut;
     }
 
     static float readHermiteSample(const std::vector<float>& buf, double pos) noexcept
@@ -1125,21 +1255,27 @@ private:
         const std::vector<float>* nextBuf = nullptr;
         const std::vector<float>* nextBufR = nullptr;
         double nextSr = sampleRate;
-        if (b == CUSTOM_BANK_IDX && pad.hasCustom.load(std::memory_order_acquire))
+        if (b == CUSTOM_BANK_IDX && pad.hasCustom.load(std::memory_order_seq_cst))
         {
-            const int slot = pad.customReadSlot.load(std::memory_order_acquire);
-            pad.audioReadingSlot.store(slot, std::memory_order_release);
-            const SampleData* ptr = pad.customPtrs[static_cast<size_t>(slot)].load(std::memory_order_acquire);
-            if (ptr && !ptr->samples.empty())
+            for (int attempt = 0; attempt < 2; ++attempt)
             {
-                nextBuf  = &ptr->samples;
-                nextBufR = ptr->samplesR.empty() ? nullptr : &ptr->samplesR;
-                nextSr   = ptr->decodedSr;
+                const int slot = pad.customReadSlot.load(std::memory_order_seq_cst);
+                pad.audioReadingSlot.store(slot, std::memory_order_seq_cst);
+                if (pad.customReadSlot.load(std::memory_order_seq_cst) != slot)
+                    continue;
+                const SampleData* ptr = pad.customPtrs[static_cast<size_t>(slot)].load(std::memory_order_seq_cst);
+                if (ptr && !ptr->samples.empty())
+                {
+                    nextBuf  = &ptr->samples;
+                    nextBufR = ptr->samplesR.empty() ? nullptr : &ptr->samplesR;
+                    nextSr   = ptr->decodedSr;
+                }
+                break;
             }
         }
         if (nextBuf == nullptr)
         {
-            pad.audioReadingSlot.store(-1, std::memory_order_release);
+            pad.audioReadingSlot.store(-1, std::memory_order_seq_cst);
             const int fb = std::clamp(b, 0, NUM_FACTORY_BANKS - 1);
             nextBuf = &factoryBanks[static_cast<size_t>(fb)];
             nextBufR = nullptr;
@@ -1198,21 +1334,27 @@ private:
         const std::vector<float>* nextBuf = nullptr;
         const std::vector<float>* nextBufR = nullptr;
         double nextSr = sampleRate;
-        if (bankIdx == CUSTOM_BANK_IDX && hasCustom.load(std::memory_order_acquire))
+        if (bankIdx == CUSTOM_BANK_IDX && hasCustom.load(std::memory_order_seq_cst))
         {
-            const int slot = customReadSlot.load(std::memory_order_acquire);
-            audioReadingSlot.store(slot, std::memory_order_release);
-            const SampleData* ptr = customPtrs[static_cast<size_t>(slot)].load(std::memory_order_acquire);
-            if (ptr && !ptr->samples.empty())
+            for (int attempt = 0; attempt < 2; ++attempt)
             {
-                nextBuf  = &ptr->samples;
-                nextBufR = ptr->samplesR.empty() ? nullptr : &ptr->samplesR;
-                nextSr   = ptr->decodedSr;
+                const int slot = customReadSlot.load(std::memory_order_seq_cst);
+                audioReadingSlot.store(slot, std::memory_order_seq_cst);
+                if (customReadSlot.load(std::memory_order_seq_cst) != slot)
+                    continue;
+                const SampleData* ptr = customPtrs[static_cast<size_t>(slot)].load(std::memory_order_seq_cst);
+                if (ptr && !ptr->samples.empty())
+                {
+                    nextBuf  = &ptr->samples;
+                    nextBufR = ptr->samplesR.empty() ? nullptr : &ptr->samplesR;
+                    nextSr   = ptr->decodedSr;
+                }
+                break;
             }
         }
         if (nextBuf == nullptr)
         {
-            audioReadingSlot.store(-1, std::memory_order_release);
+            audioReadingSlot.store(-1, std::memory_order_seq_cst);
             nextBuf = &factoryBanks[static_cast<size_t>(std::clamp(bankIdx, 0, NUM_FACTORY_BANKS - 1))];
             nextBufR = nullptr;
             nextSr = sampleRate;
@@ -1386,6 +1528,10 @@ private:
     };
 
     double sampleRate = 44100.0;
+    double builtFactorySr = -1.0;
+    std::atomic<double> atomicSampleRate { 44100.0 };
+    std::atomic<uint32_t> deckLoadGen { 0 };
+    mutable juce::CriticalSection sampleMetaLock;
     std::array<std::vector<float>, NUM_FACTORY_BANKS> factoryBanks;
     std::array<std::shared_ptr<SampleData>, NUM_CUSTOM_SLOTS> customSlots;
     std::array<std::atomic<const SampleData*>, NUM_CUSTOM_SLOTS> customPtrs {};
@@ -1419,18 +1565,22 @@ private:
 
     float endFadeGain(double distToEnd) const noexcept
     {
-        const double x = std::max(0.0, distToEnd) / endFadeSamples;   // 0 at the end, 1 at fade start
+        const double x = std::clamp(distToEnd / endFadeSamples, 0.0, 1.0); // 0 at end, 1 at fade start
         return static_cast<float>(0.5 - 0.5 * std::cos(Dsp::PI * x));
     }
     float attackInc = 1.0f / 66.0f;
     float mainAttackEnv = 1.0f;
     float declickCoeff = 0.985f, declickTailL = 0.0f, declickTailR = 0.0f, lastRawL = 0.0f, lastRawR = 0.0f;
-    float cachedGrit = -1.0f, cachedBpG = 0.0f, cachedBpDamp = 0.45f;
+    float cachedGrit = -1.0f, cachedSrStep = 1.0f, cachedBpG = 0.0f, cachedBpDamp = 0.45f;
+    float cachedDeckPitchNorm = -1.0f;
+    bool  cachedDeckAutoOn = false;
+    double cachedDeckPitchMul = 1.0;
 
     std::array<std::atomic<float>, PREVIEW_POINTS> previewWave {};
     std::atomic<float> playheadNorm { -1.0f };
     std::atomic<bool>  lastGateOpen { true };
     std::atomic<int>   lastStepIdx  { 0 };
     juce::String       customFilePath;
-    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
+    struct LifetimeGuard { std::mutex mtx; bool alive = true; };
+    std::shared_ptr<LifetimeGuard> lifetime = std::make_shared<LifetimeGuard>();
 };

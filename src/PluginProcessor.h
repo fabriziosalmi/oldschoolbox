@@ -63,6 +63,7 @@ public:
     std::atomic<bool>  hostPlaying { false };  // true when DAW transport is driving playback
 
     // Scene snapshots (4 slots) + companion APVTS parameter snapshots (for Snap-Back / REVERT)
+    mutable juce::SpinLock                      sceneDataLock;
     std::array<Scenes::Snapshot, Scenes::COUNT> scenes;
     std::array<juce::ValueTree, Scenes::COUNT>  sceneParams;
     Scenes::Snapshot                            preFillSnapshot;
@@ -193,17 +194,57 @@ public:
     void captureSceneParams(int slot)
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
-        captureSamplerToScene(slot);
+        {
+            const juce::SpinLock::ScopedLockType sl(sceneDataLock);
+            captureSamplerToScene(slot);
+        }
         auto cleanState = apvts.copyState();
         stripSeqChildren(cleanState);
         sceneParams[idx(slot)] = std::move(cleanState);
         auto& snap = sceneParamSnapshots[idx(slot)];
+        snap.valid.store(false, std::memory_order_release);
         const size_t n = sceneParamEntries.size();
         for (size_t i = 0; i < n; ++i)
         {
             snap.normValues[i].store(sceneParamEntries[i].param->getValue(), std::memory_order_relaxed);
             if (sceneParamEntries[i].raw != nullptr)
                 snap.rawValues[i].store(sceneParamEntries[i].raw->load(std::memory_order_relaxed), std::memory_order_relaxed);
+        }
+        snap.valid.store(true, std::memory_order_release);
+    }
+
+    // Rebuilds audio-thread SceneParamSnapshot from the stored sceneParams[slot] ValueTree
+    // (must run after setStateInformation so quantized Scene switch / REVERT recalls loaded params).
+    void rebuildSceneParamSnapshotFromTree(int slot)
+    {
+        if (slot < 0 || slot >= Scenes::COUNT) return;
+        auto& snap = sceneParamSnapshots[idx(slot)];
+        snap.valid.store(false, std::memory_order_release);
+        const auto& vt = sceneParams[idx(slot)];
+        const size_t n = sceneParamEntries.size();
+        for (size_t i = 0; i < n; ++i)
+        {
+            auto* rp = sceneParamEntries[i].param;
+            float normVal = rp->getValue();
+            float rawVal  = (sceneParamEntries[i].raw != nullptr)
+                ? sceneParamEntries[i].raw->load(std::memory_order_relaxed)
+                : rp->convertFrom0to1(normVal);
+            if (vt.isValid())
+            {
+                const auto pid = rp->getParameterID();
+                for (int c = 0; c < vt.getNumChildren(); ++c)
+                {
+                    const auto child = vt.getChild(c);
+                    if (child.getProperty("id").toString() == pid && child.hasProperty("value"))
+                    {
+                        rawVal  = static_cast<float>(static_cast<double>(child.getProperty("value")));
+                        normVal = std::clamp(rp->convertTo0to1(rawVal), 0.0f, 1.0f);
+                        break;
+                    }
+                }
+            }
+            snap.normValues[i].store(normVal, std::memory_order_relaxed);
+            snap.rawValues[i].store(rawVal, std::memory_order_relaxed);
         }
         snap.valid.store(true, std::memory_order_release);
     }
@@ -228,13 +269,17 @@ public:
     void applySceneParams(int slot)
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
-        applySamplerFromScene(slot);
+        {
+            const juce::SpinLock::ScopedLockType sl(sceneDataLock);
+            applySamplerFromScene(slot);
+        }
         if (sceneParams[idx(slot)].isValid())
         {
             auto cleanState = sceneParams[idx(slot)].createCopy();
             stripSeqChildren(cleanState);
             apvts.replaceState(cleanState);
             auto& snap = sceneParamSnapshots[idx(slot)];
+            snap.valid.store(false, std::memory_order_release);
             const size_t n = sceneParamEntries.size();
             for (size_t i = 0; i < n; ++i)
             {
@@ -344,6 +389,7 @@ private:
     float  lastHostBpm = -1.0f;
     uint32_t audioRng = 0xC0FFEE42u;  // audio-thread RNG for probability/humanise
     std::array<int, Sequencer::NUM_CHANNELS> pendingMidiNotes;  // currently-on out-MIDI notes per channel
+    std::array<int, 2> midiHeldBassNotes { -1, -1 };            // currently-held incoming MIDI bass notes (legato-safe)
     juce::MidiBuffer outMidiBuffer;                             // pre-allocated in prepareToPlay, zero RT allocs
 
     // Mono crossover: LP filter states per bus, per channel (L/R)
@@ -373,6 +419,11 @@ private:
     float lr4B0 = 1.0f, lr4B1 = 0.0f, lr4B2 = 0.0f, lr4A1 = 0.0f, lr4A2 = 0.0f;
     BiquadState sideLr4A {}, sideLr4B {};
     BiquadState midAp2 {}, sideAp2 {};
+    // Phase- and DC-aligned reference path for click-free, zero-notch MASTER_FX_BYPASS A/B
+    float bypDcPrevL = 0.0f, bypDcOutL = 0.0f;
+    float bypDcPrevR = 0.0f, bypDcOutR = 0.0f;
+    BiquadState bypAp2L {}, bypAp2R {};
+    BandIsolator bypBandIsolator;
 
     // Master Reverb wet HPF @ 250 Hz + Master Delay smooth 12 dB/oct HPF @ 300 Hz & 6 kHz damping
     float delHp1L = 0.0f, delHp1PrevL = 0.0f, delHp2L = 0.0f, delHp2PrevL = 0.0f;

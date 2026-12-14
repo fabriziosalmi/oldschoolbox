@@ -20,16 +20,19 @@ ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
     setWantsKeyboardFocus(false);
 
     tabSeqProBtn.setButtonText("SEQ PRO");
+    tabSeqProBtn.setComponentID("proTab");
     tabSeqProBtn.setWantsKeyboardFocus(false);
     tabSeqProBtn.onClick = [this] { setActiveTab(Tab::Seq); };
     addAndMakeVisible(tabSeqProBtn);
 
     tabSamplerProBtn.setButtonText("SAMPLER PRO");
+    tabSamplerProBtn.setComponentID("proTab");
     tabSamplerProBtn.setWantsKeyboardFocus(false);
     tabSamplerProBtn.onClick = [this] { setActiveTab(Tab::Sampler); };
     addAndMakeVisible(tabSamplerProBtn);
 
     tabChaosXyBtn.setButtonText("CHAOS X-Y");
+    tabChaosXyBtn.setComponentID("proTab");
     tabChaosXyBtn.setWantsKeyboardFocus(false);
     tabChaosXyBtn.onClick = [this] { setActiveTab(Tab::ChaosXy); };
     addAndMakeVisible(tabChaosXyBtn);
@@ -38,6 +41,7 @@ ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
     {
         auto& btn = chButtons[static_cast<size_t>(ch)];
         btn.setButtonText(kChNames[ch]);
+        btn.setComponentID("proCh");
         btn.setWantsKeyboardFocus(false);
         btn.onClick = [this, ch] { setSelectedChannel(ch); };
         addAndMakeVisible(btn);
@@ -182,12 +186,14 @@ ProHudOverlay::ProHudOverlay(Sequencer& seq, SequencerUndo& undo,
     xyTargetBtn.setWantsKeyboardFocus(false);
     xyTargetBtn.setTooltip("Chaosillator routing target (Click: Next | Shift+Click: Pick)");
     xyTargetBtn.onClick = [this] {
-        auto applyTarget = [this](int tgt) {
-            chaosillator.target.store(tgt, std::memory_order_relaxed);
-            if (auto* param = apvtsRef.getParameter(ParamId::XY_TARGET))
+        juce::Component::SafePointer<ProHudOverlay> safeThis(this);
+        auto applyTarget = [safeThis](int tgt) {
+            if (safeThis == nullptr) return;
+            safeThis->chaosillator.target.store(tgt, std::memory_order_relaxed);
+            if (auto* param = safeThis->apvtsRef.getParameter(ParamId::XY_TARGET))
                 param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(tgt)));
-            refreshHeaderControls();
-            repaint();
+            safeThis->refreshHeaderControls();
+            safeThis->repaint();
         };
         if (juce::ModifierKeys::getCurrentModifiers().isShiftDown())
         {
@@ -277,6 +283,23 @@ void ProHudOverlay::setActiveTab(Tab t)
     repaint();
 }
 
+void ProHudOverlay::visibilityChanged()
+{
+    if (isVisible())
+    {
+        refreshHeaderControls();
+        resized();
+        repaint();
+    }
+}
+
+void ProHudOverlay::refreshFromExternalChange()
+{
+    if (!isVisible()) return;
+    refreshHeaderControls();
+    repaint();
+}
+
 void ProHudOverlay::refreshHeaderControls()
 {
     const bool isSeq     = (activeTab == Tab::Seq);
@@ -307,6 +330,8 @@ void ProHudOverlay::refreshHeaderControls()
         btn.setVisible(isSeq);
         const bool sel = (ch == selectedChannel);
         const auto col = SpaceColours::channelColor(ch);
+        btn.setToggleState(sel, juce::dontSendNotification);
+        btn.setColour(juce::TextButton::buttonOnColourId, col);
         btn.setColour(juce::TextButton::buttonColourId,
                       sel ? col.withAlpha(0.88f) : SpaceColours::bg.brighter(0.08f));
         btn.setColour(juce::TextButton::textColourOffId,
@@ -341,6 +366,7 @@ void ProHudOverlay::refreshHeaderControls()
         chaosLoopBtn.setColour(juce::TextButton::buttonColourId,
             lm > 0 ? SpaceColours::neonMagenta.withAlpha(0.75f) : SpaceColours::bg.brighter(0.08f));
         const bool rev = bus.userReverse.load(std::memory_order_relaxed);
+        chaosRevBtn.setToggleState(rev, juce::dontSendNotification);
         chaosRevBtn.setColour(juce::TextButton::buttonColourId,
             rev ? SpaceColours::neonCyan.withAlpha(0.75f) : SpaceColours::bg.brighter(0.08f));
     }
@@ -355,6 +381,7 @@ void ProHudOverlay::refreshHeaderControls()
         xyTargetBtn.setButtonText("TARGET: " + juce::String(Chaosillator::targetName(tgt)));
         xyModeBtn.setButtonText("FX: " + juce::String(Chaosillator::modeName(chaosillator.mode.load(std::memory_order_relaxed))));
         const bool hld = chaosillator.hold.load(std::memory_order_relaxed);
+        xyHoldBtn.setToggleState(hld, juce::dontSendNotification);
         xyHoldBtn.setColour(juce::TextButton::buttonColourId,
             hld ? SpaceColours::neonYellow.withAlpha(0.85f) : SpaceColours::bg.brighter(0.08f));
         xyHoldBtn.setColour(juce::TextButton::textColourOffId,
@@ -678,7 +705,9 @@ void ProHudOverlay::paintSamplerPro(juce::Graphics& g)
         g.fillRect(bx, cy - bh * 0.5f, std::max(2.0f, colW - 1.5f), bh);
     }
 
-    const float startNorm = bus.sliceStartNorm.load(std::memory_order_relaxed);
+    const int selPadWave = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
+    const auto& selPadRef = bus.pads[static_cast<size_t>(selPadWave)];
+    const float startNorm = selPadRef.sliceStart.load(std::memory_order_relaxed);
     const float sx = x0 + startNorm * innerW;
     g.setColour(SpaceColours::neonYellow);
     g.drawVerticalLine(static_cast<int>(sx), wr.getY() + 6.0f, wr.getBottom() - 6.0f);
@@ -686,7 +715,8 @@ void ProHudOverlay::paintSamplerPro(juce::Graphics& g)
     g.drawText("START " + juce::String(static_cast<int>(std::round(startNorm * 100.0f))) + "%",
                static_cast<int>(sx) + 4, chaosWaveRect.getY() + 6, 90, 16, juce::Justification::centredLeft);
 
-    const float ph = bus.getPlayheadNorm();
+    const float padPh = selPadRef.playheadNorm.load(std::memory_order_relaxed);
+    const float ph = (padPh >= 0.0f) ? padPh : bus.getPlayheadNorm();
     if (ph >= 0.0f && ph <= 1.0f)
     {
         const float px = x0 + ph * innerW;
@@ -869,11 +899,16 @@ void ProHudOverlay::applyDragAt(const juce::MouseEvent& e, bool isDown)
     {
         const float x0 = static_cast<float>(chaosWaveRect.getX() + 8);
         const float innerW = std::max(1.0f, static_cast<float>(chaosWaveRect.getWidth() - 16));
-        const float norm = std::clamp((static_cast<float>(e.x) - x0) / innerW, 0.0f, 0.95f);
+        const float norm = std::clamp((static_cast<float>(e.x) - x0) / innerW, 0.0f, 0.94f);
+        auto& bus = activeBus();
+        const int selPad = std::clamp(bus.selectedPad.load(std::memory_order_relaxed), 0, ChaosSampleBus::NUM_PADS - 1);
+        auto& pad = bus.pads[static_cast<size_t>(selPad)];
+        pad.sliceStart.store(norm, std::memory_order_release);
+        if (pad.sliceEnd.load(std::memory_order_relaxed) < norm + 0.05f)
+            pad.sliceEnd.store(std::min(1.0f, norm + 0.05f), std::memory_order_release);
+        bus.sliceStartNorm.store(norm, std::memory_order_relaxed);
         if (isDown)
-            activeBus().triggerFromSlice(norm);
-        else
-            activeBus().sliceStartNorm.store(norm, std::memory_order_relaxed);
+            bus.triggerPad(selPad);
         repaint();
         return;
     }
@@ -999,10 +1034,12 @@ void ProHudOverlay::mouseDown(const juce::MouseEvent& e)
                     for (int b = 0; b < ChaosSampleBus::NUM_FACTORY_BANKS; ++b)
                         bankSub.addItem(200 + b, ChaosSampleBus::bankName(b), true, curB == b);
                     menu.addSubMenu("Factory Sample", bankSub);
+                    juce::Component::SafePointer<ProHudOverlay> safeThis(this);
                     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(pr.toNearestInt())),
-                        [this, p](int r) {
-                            auto& bRef = activeBus();
-                            if (r == 100 && onRequestChaosLoadWav) onRequestChaosLoadWav();
+                        [safeThis, p](int r) {
+                            if (safeThis == nullptr || r == 0) return;
+                            auto& bRef = safeThis->activeBus();
+                            if (r == 100 && safeThis->onRequestChaosLoadWav) safeThis->onRequestChaosLoadWav();
                             else if (r == 101) bRef.clearPadCustomFile(p, p % ChaosSampleBus::NUM_FACTORY_BANKS);
                             else if (r == 104) bRef.togglePadLoop(p);
                             else if (r == 105) bRef.togglePadReverse(p);
@@ -1018,8 +1055,8 @@ void ProHudOverlay::mouseDown(const juce::MouseEvent& e)
                             }
                             else if (r >= 200 && r < 200 + ChaosSampleBus::NUM_FACTORY_BANKS)
                                 bRef.setPadBank(p, r - 200);
-                            refreshHeaderControls();
-                            repaint();
+                            safeThis->refreshHeaderControls();
+                            safeThis->repaint();
                         });
                     refreshHeaderControls();
                     repaint();
@@ -1067,7 +1104,8 @@ void ProHudOverlay::mouseDown(const juce::MouseEvent& e)
 
     if (dragZone != DragZone::None)
     {
-        undoRef.push(sequencer);
+        if (e.getNumberOfClicks() <= 1)
+            undoRef.push(sequencer);
         if (dragZone == DragZone::BassNote && selectedChannel >= 6)
         {
             noteDragStep = stepAtX(e.x);
@@ -1101,25 +1139,36 @@ void ProHudOverlay::mouseUp(const juce::MouseEvent&)
 
 void ProHudOverlay::mouseDoubleClick(const juce::MouseEvent& e)
 {
+    if (activeTab == Tab::ChaosXy && chaosXyRect.contains(e.getPosition()))
+    {
+        chaosillator.padX.store(0.5f, std::memory_order_relaxed);
+        chaosillator.padY.store(0.5f, std::memory_order_relaxed);
+        if (auto* px = apvtsRef.getParameter(ParamId::XY_X)) px->setValueNotifyingHost(0.5f);
+        if (auto* py = apvtsRef.getParameter(ParamId::XY_Y)) py->setValueNotifyingHost(0.5f);
+        repaint();
+        return;
+    }
     if (activeTab != Tab::Seq) return;
     const int s = stepAtX(e.x);
     if (s < 0) return;
     if (microRowRect.contains(e.getPosition()))
     {
-        undoRef.push(sequencer);
         sequencer.setMicroTiming(selectedChannel, s, 0);
         repaint();
     }
     else if (velRowRect.contains(e.getPosition()))
     {
-        undoRef.push(sequencer);
         sequencer.setVelocity(selectedChannel, s, 100);
         repaint();
     }
     else if (probRowRect.contains(e.getPosition()))
     {
-        undoRef.push(sequencer);
         sequencer.setProbability(selectedChannel, s, 100);
+        repaint();
+    }
+    else if (bassNoteRect.contains(e.getPosition()) && selectedChannel >= 6)
+    {
+        sequencer.setBassNoteOffset(selectedChannel - 6, s, 0);
         repaint();
     }
 }
@@ -1182,12 +1231,54 @@ void ProHudOverlay::timerCallback()
             repaint();
         }
     }
-    else
+    else if (activeTab == Tab::Sampler)
     {
-        const float ph = activeBus().getPlayheadNorm();
+        auto& bus = activeBus();
+        bool dirty = false;
+        const float ph = bus.getPlayheadNorm();
         if (std::abs(ph - lastChaosPlayhead) > 0.002f)
         {
             lastChaosPlayhead = ph;
+            dirty = true;
+        }
+        for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+        {
+            const auto& pad = bus.pads[static_cast<size_t>(p)];
+            const float pPh = pad.playheadNorm.load(std::memory_order_relaxed);
+            const float pPk = pad.peakOut.load(std::memory_order_relaxed);
+            const bool  pPl = pad.playing.load(std::memory_order_relaxed);
+            const bool  pQ  = pad.queuedTrigger.load(std::memory_order_relaxed);
+            const auto pi = static_cast<size_t>(p);
+            if (std::abs(pPh - lastPadPlayheads[pi]) > 0.002f
+                || std::abs(pPk - lastPadPeaks[pi]) > 0.008f
+                || pPl != lastPadPlaying[pi]
+                || pQ  != lastPadQueued[pi])
+            {
+                lastPadPlayheads[pi] = pPh;
+                lastPadPeaks[pi] = pPk;
+                lastPadPlaying[pi] = pPl;
+                lastPadQueued[pi] = pQ;
+                dirty = true;
+            }
+        }
+        if (dirty) repaint();
+    }
+    else // Tab::ChaosXy
+    {
+        const float px = chaosillator.padX.load(std::memory_order_relaxed);
+        const float py = chaosillator.padY.load(std::memory_order_relaxed);
+        const bool live = chaosillator.isLiveActive();
+        const int md = chaosillator.mode.load(std::memory_order_relaxed);
+        const int tg = chaosillator.target.load(std::memory_order_relaxed);
+        if (std::abs(px - lastDrawnXyX) > 0.001f || std::abs(py - lastDrawnXyY) > 0.001f
+            || live != lastDrawnXyLive || md != lastDrawnXyMode || tg != lastDrawnXyTarget)
+        {
+            lastDrawnXyX = px;
+            lastDrawnXyY = py;
+            lastDrawnXyLive = live;
+            lastDrawnXyMode = md;
+            lastDrawnXyTarget = tg;
+            refreshHeaderControls();
             repaint();
         }
     }

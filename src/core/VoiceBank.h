@@ -1,7 +1,9 @@
 #pragma once
 #include <JuceHeader.h>
+#include <algorithm>
 #include <atomic>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include "../voices/KickVoice.h"
 #include "../voices/SnareVoice.h"
@@ -46,6 +48,17 @@ struct SidechainDucker
     {
         const float clamped = std::clamp(amount, 0.0f, 0.98f);
         if (clamped <= 1.0e-5f) return;
+        if (clamped <= env)
+        {
+            // Softer retrigger while already deeper: keep current depth (zero +6..+15 dB click)
+            // and re-arm peak hold / recovery from the current envelope.
+            inAttack = false;
+            targetEnv = 0.0f;
+            holdRem = holdSamples;
+            relPeak = env;
+            relPhase = 0.0f;
+            return;
+        }
         targetEnv = clamped;
         inAttack = true;
     }
@@ -64,22 +77,51 @@ struct SidechainDucker
         holdSamples = static_cast<int>(std::lround(std::clamp(holdSec, 0.0f, 0.080f) * std::max(8000.0, sr)));
     }
 
-    void setCurve(int c) { curve = std::clamp(c, 0, 3); }
+    void setCurve(int c)
+    {
+        const int next = std::clamp(c, 0, 3);
+        if (next != curve)
+        {
+            if (env < 1.0e-4f)
+            {
+                relPeak = 0.0f;
+                relPhase = 1.0f;
+            }
+            else if (curve == 0 && !inAttack)
+            {
+                // Switching from EXP to a shaped curve mid-release: resume smoothly from current env
+                relPeak = env;
+                relPhase = 0.0f;
+            }
+            curve = next;
+        }
+    }
 
     // Returns gain multiplier: 1.0 = no duck, 0.0 = fully ducked
     float tick()
     {
         if (inAttack)
         {
-            env += attackCoeff * (targetEnv - env);
-            if (targetEnv - env < 0.005f)
+            if (targetEnv <= env)
             {
-                env = targetEnv;
-                targetEnv = 0.0f;
                 inAttack = false;
+                targetEnv = 0.0f;
                 holdRem = holdSamples;
                 relPeak = env;
                 relPhase = 0.0f;
+            }
+            else
+            {
+                env += attackCoeff * (targetEnv - env);
+                if (targetEnv - env < 0.005f)
+                {
+                    env = targetEnv;
+                    targetEnv = 0.0f;
+                    inAttack = false;
+                    holdRem = holdSamples;
+                    relPeak = env;
+                    relPhase = 0.0f;
+                }
             }
         }
         else if (holdRem > 0)
@@ -89,6 +131,12 @@ struct SidechainDucker
         else if (curve == 0)
         {
             env *= releaseCoeff;
+            if (env < 1.0e-4f)
+            {
+                env = 0.0f;
+                relPeak = 0.0f;
+                relPhase = 1.0f;
+            }
         }
         else if (relPhase < 1.0f)
         {
@@ -99,10 +147,17 @@ struct SidechainDucker
                 env = relPeak * 0.5f * (1.0f + std::cos(3.14159265f * relPhase));
             else
                 env = relPeak * (1.0f - relPhase * relPhase); // convex late-snap pumping
+            if (relPhase >= 1.0f || env < 1.0e-4f)
+            {
+                env = 0.0f;
+                relPeak = 0.0f;
+                relPhase = 1.0f;
+            }
         }
         else
         {
             env = 0.0f;
+            relPeak = 0.0f;
         }
         return 1.0f - env;
     }
@@ -121,6 +176,7 @@ public:
     void triggerBass(int idx, int midiNote, float vel = 1.0f);  // bass 0-1
     void triggerBass303(int idx, int midiNote, float vel, bool slide, bool accent);
     void noteOffBass(int idx);
+    void panicSilence();
     void renderBus(int ch, float* L, float* R, int numSamples, float vol);
     bool isActive(int ch) const;
 
@@ -158,6 +214,8 @@ private:
     // Sidechain duckers (2 bass channels + Master FX + Sampler A/B + Tom/Perc1/Perc2)
     std::array<SidechainDucker, 2> sidechain;
     std::array<DuckShelf, 2> duckShelf;
+    std::array<float, 2> lowBandMix { 1.0f, 0.0f };
+    float lowBandRampStep = 1.0f / 220.0f;
     SidechainDucker fxDuck;
     SidechainDucker samplerDuck;
     std::array<SidechainDucker, 3> tomPercDuck; // TOM, PERC1, PERC2

@@ -1101,6 +1101,15 @@ public:
         g.fillRect(capR.getX() + 1.5f, clampedPos - 2.0f, capR.getWidth() - 3.0f, 4.0f);
         g.setColour(lightTheme ? juce::Colour(0xff171a21) : juce::Colours::white.withAlpha(0.96f));
         g.fillRoundedRectangle(capR.getX() + 2.0f, clampedPos - 0.9f, capR.getWidth() - 4.0f, 1.8f, 0.8f);
+
+        // MIDI Learn armed pulsing frame around vertical faders
+        if (static_cast<bool>(slider.getProperties()["midiLearnArmed"]))
+        {
+            const float pulse = 0.55f + 0.45f * std::sin(static_cast<float>(juce::Time::getMillisecondCounter() % 600) * 0.01047f);
+            g.setColour(juce::Colours::white.withAlpha(pulse));
+            g.drawRoundedRectangle(static_cast<float>(x) + 1.0f, static_cast<float>(y) + 1.0f,
+                                   static_cast<float>(w) - 2.0f, static_cast<float>(h) - 2.0f, 3.0f, 1.4f);
+        }
     }
 
     // ── Refined Borderless-When-Off Studio Buttons (Zero boxy border clutter! #23) ──
@@ -1122,6 +1131,60 @@ public:
             g.setColour(juce::Colours::white.withAlpha(lightTheme ? 0.75f : (glossyTheme ? 0.14f : 0.06f)));
             g.drawHorizontalLine(static_cast<int>(b.getY()) + 1, b.getX() + 2.0f, b.getRight() - 2.0f);
         };
+
+        const auto cid = btn.getComponentID();
+
+        // Compact header / master / sampler / slot-FX / ProHUD pills (explicit ON/OFF feedback!)
+        if (cid == "compactPill" || cid == "proTab" || cid == "proCh" || cid == "slot1S")
+        {
+            const auto onCol = SpaceColours::themed(
+                btn.isColourSpecified(juce::TextButton::buttonOnColourId)
+                    ? btn.findColour(juce::TextButton::buttonOnColourId)
+                    : SpaceColours::neonCyan);
+            if (cid == "proTab")
+            {
+                g.setColour(toggled ? (lightTheme ? juce::Colour(0xffdcdad3) : juce::Colour(0xff1e222b))
+                                    : (hover ? keyHoverBg : keyOffBg));
+                g.fillRoundedRectangle(r, 3.0f);
+                g.setColour(toggled ? onCol.withAlpha(0.85f) : keyBorder);
+                g.drawRoundedRectangle(r, 3.0f, toggled ? 1.0f : 0.75f);
+                if (toggled)
+                {
+                    g.setColour(onCol);
+                    g.fillRect(r.getX() + 4.0f, r.getBottom() - 2.2f, r.getWidth() - 8.0f, 2.2f);
+                }
+            }
+            else if (cid == "proCh")
+            {
+                g.setColour(toggled ? onCol.withAlpha(0.90f) : (hover ? keyHoverBg : keyOffBg));
+                g.fillRoundedRectangle(r, 3.0f);
+                drawSubtleBevel(r);
+                g.setColour(toggled ? onCol : keyBorder);
+                g.drawRoundedRectangle(r, 3.0f, toggled ? 1.0f : 0.75f);
+            }
+            else
+            {
+                const bool lit = toggled || down;
+                g.setColour(lit ? onCol.withAlpha(lightTheme ? 0.24f : 0.30f) : (hover ? keyHoverBg : keyOffBg));
+                g.fillRoundedRectangle(r, 2.5f);
+                drawSubtleBevel(r);
+                g.setColour(lit ? onCol.withAlpha(0.88f) : keyBorder);
+                g.drawRoundedRectangle(r, 2.5f, lit ? 1.0f : 0.75f);
+            }
+            return;
+        }
+
+        // Channel strip clear micro-key ("C") — kept distinct from Scene key C
+        if (cid == "chClear")
+        {
+            g.setColour(down ? SpaceColours::neonRed.withAlpha(0.35f)
+                             : (hover ? SpaceColours::neonRed.withAlpha(0.18f) : keyOffBg));
+            g.fillRoundedRectangle(r, 2.5f);
+            drawSubtleBevel(r);
+            g.setColour(hover ? SpaceColours::neonRed.withAlpha(0.60f) : keyBorder);
+            g.drawRoundedRectangle(r, 2.5f, 0.75f);
+            return;
+        }
 
         // Scene keys A / B / C / D
         if (text.length() == 1 && text.containsOnly("ABCD"))
@@ -1215,7 +1278,7 @@ public:
         // REVERT / KILL SUB
         if (text == "REVERT" || text == "KILL SUB")
         {
-            const bool armed = (text == "REVERT") ? (buttonColour.getBrightness() > 0.35f) : down;
+            const bool armed = (text == "REVERT") ? (buttonColour.getBrightness() > 0.35f) : (down || toggled);
             const auto col = SpaceColours::neonRed;
             g.setColour(armed ? col.withAlpha(0.90f) : (hover ? col.withAlpha(0.28f) : (lightTheme ? juce::Colour(0xfff0dfe2) : juce::Colour(0xff2c1b20))));
             g.fillRoundedRectangle(r, 3.0f);
@@ -1342,10 +1405,11 @@ public:
             return;
         }
 
-        // Matte recessed chassis micro-buttons (M / S / VAR / H / CLR / RND / C / P / ACID / FLIP / LFO / LOOP / REV / STUT)
+        // Matte recessed chassis micro-buttons (M / S / VAR / H / CLR / RND / C / P / ACID / FLIP / LFO / LOOP / REV / STUT / XY / HOLD / 1S)
         if (text == "M" || text == "S" || text == "VAR" || text == "H"
             || text == "CLR" || text == "RND" || text == "C" || text == "P" || text == "ACID"
             || text == "FLIP" || text == "REV" || text == "STUT" || text == "LOOP" || text.startsWith("LOOP ")
+            || text == "XY" || text == "HOLD" || text == "1S"
             || (text == "LFO" && btn.getComponentID() == "chLfo"))
         {
             const bool queued = (text == "M") && static_cast<bool>(btn.getProperties()["queuedMute"]);
@@ -1353,11 +1417,12 @@ public:
             juce::Colour activeCol = SpaceColours::neonCyan;
             if (text == "M")              activeCol = queued ? SpaceColours::neonYellow : SpaceColours::neonOrange;
             else if (text == "S")         activeCol = SpaceColours::neonCyan;
-            else if (text == "VAR")       activeCol = SpaceColours::neonYellow;
+            else if (text == "VAR" || text == "HOLD") activeCol = SpaceColours::neonYellow;
             else if (text == "H")         activeCol = SpaceColours::neonOrange;
             else if (text == "ACID" || text == "STUT" || text == "REV" || text == "LOOP" || loopActive)
                 activeCol = SpaceColours::neonMagenta;
-            else if (text == "FLIP" || text == "LFO")  activeCol = SpaceColours::neonPurple;
+            else if (text == "FLIP" || text == "LFO" || text == "XY" || text == "1S")
+                activeCol = SpaceColours::neonPurple;
             activeCol = SpaceColours::themed(activeCol);
 
             if (queued)
@@ -1859,6 +1924,41 @@ public:
             return;
         }
 
+        const auto cid = btn.getComponentID();
+        if (cid == "compactPill" || cid == "proTab" || cid == "proCh" || cid == "slot1S")
+        {
+            const float fs = (cid == "proTab" || cid == "proCh") ? 8.6f : 7.6f;
+            g.setFont(SpaceArt::silkFont(fs, true));
+            if (cid == "proCh")
+            {
+                g.setColour(toggled ? juce::Colour(0xff0d0e12) : (hover ? SpaceColours::txtBright() : SpaceColours::txtMid()));
+            }
+            else
+            {
+                const bool lit = toggled || btn.isDown();
+                const auto onTxt = btn.isColourSpecified(juce::TextButton::textColourOnId)
+                    ? btn.findColour(juce::TextButton::textColourOnId)
+                    : (lightTheme ? juce::Colour(0xff14171d) : juce::Colours::white);
+                g.setColour(lit ? onTxt : (hover ? SpaceColours::txtBright() : SpaceColours::txtMid()));
+            }
+            g.drawText(text, btn.getLocalBounds(), juce::Justification::centred, false);
+            return;
+        }
+        if (cid == "chClear")
+        {
+            g.setFont(SpaceArt::silkFont(8.4f, true));
+            g.setColour(hover ? SpaceColours::neonRed : SpaceColours::txtMid());
+            g.drawText(text, btn.getLocalBounds(), juce::Justification::centred, false);
+            return;
+        }
+        if (cid == "isoKill" || text == "HI" || text == "MID" || text == "LOW")
+        {
+            g.setFont(SpaceArt::silkFont(7.6f, true));
+            g.setColour(toggled ? juce::Colours::white : (hover ? SpaceColours::txtBright() : SpaceColours::txtMid()));
+            g.drawText(text, btn.getLocalBounds().withTrimmedLeft(7), juce::Justification::centred, false);
+            return;
+        }
+
         float fontSize = 9.0f;
         if ((text.length() == 1 && text.containsOnly("ABCD")) || text == "FILL" || text == "TIGHT")
             fontSize = 10.0f;
@@ -1878,7 +1978,7 @@ public:
                                 : ((text == "STOP") ? juce::Colour(0xfff5a3a3) : SpaceColours::themed(SpaceColours::neonGreen)));
         else if (text == "REVERT" || text == "KILL SUB")
         {
-            const bool armed = (text == "REVERT") ? (btn.findColour(juce::TextButton::buttonColourId).getBrightness() > 0.35f) : btn.isDown();
+            const bool armed = (text == "REVERT") ? (btn.findColour(juce::TextButton::buttonColourId).getBrightness() > 0.35f) : (btn.isDown() || toggled);
             g.setColour(armed ? juce::Colours::white : (lightTheme ? juce::Colour(0xffb52332) : (hover ? juce::Colours::white : juce::Colour(0xfff2a2a2))));
         }
         else if (text.length() == 1 && text.containsOnly("ABCD"))
@@ -1920,7 +2020,8 @@ public:
             g.setColour(toggled ? SpaceColours::themed(SpaceColours::neonOrange) : SpaceColours::txtMid());
         else if (text == "AUTO")
             g.setColour(toggled ? (lightTheme ? juce::Colour(0xff9c5210) : SpaceColours::themed(SpaceColours::neonYellow)) : SpaceColours::txtMid());
-        else if (text == "M" || text == "S" || text == "FLIP" || (text == "LFO" && btn.getComponentID() == "chLfo"))
+        else if (text == "M" || text == "S" || text == "FLIP" || text == "XY" || text == "HOLD" || text == "1S"
+                 || (text == "LFO" && btn.getComponentID() == "chLfo"))
             g.setColour(toggled ? (lightTheme ? juce::Colour(0xff14171d) : juce::Colours::white) : (hover ? SpaceColours::txtBright() : SpaceColours::txtMid()));
         else if (text == "VAR")
             g.setColour(toggled ? (lightTheme ? juce::Colour(0xff9c5210) : SpaceColours::themed(SpaceColours::neonYellow)) : (hover ? SpaceColours::txtBright() : SpaceColours::txtMid()));

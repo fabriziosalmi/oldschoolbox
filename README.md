@@ -52,7 +52,7 @@ Muted or non-soloed channels still tick their sidechain envelopes to avoid state
 
 ### Sound System DSP, 8x2 Channel Insert FX & Dual 4x16 Sampler A/B
 - **303 Diode Ladder (18 dB/oct, 4x Oversampled)**: ZDF diode ladder with 96-tap FIR decimator, 4x OS Devil Fish Filter-FM, asymmetric square shaper, sub-bass resonance compensation, phase-reset on non-slid attacks, sample-rate-invariant 18 Hz DC blocker, and `BASS` (sub/offbeat) vs `ACID` (2-pole 135 Hz HPF screaming 303).
-- **Calibrated Analog Drum Voices**: polyphase half-band 2x oversampling on `KICK`, `SNARE`, `HATS`, `TOM`, and `PERC 2`; 808 XOR metallic shimmer on `HATS`; 3rd modal partial on `SNARE`; `1.58x` modal partial on `TOM`; `1.482x` 808 cowbell pair on `PERC 2`; live per-buffer `KICK` parameter refresh (`DRIVE`, `SUB`, `RUMBLE`).
+- **Calibrated Analog Drum Voices**: polyphase half-band 2x oversampling across all 6 drum voices (`KICK`, `SNARE`, `HATS`, `TOM`, `PERC 1`, and `PERC 2`); 808 XOR metallic shimmer on `HATS`; 3rd modal partial on `SNARE`; `1.58x` modal partial on `TOM`; `1.482x` 808 cowbell pair on `PERC 2`; live per-buffer `KICK` parameter refresh (`DRIVE`, `SUB`, `RUMBLE`).
 - **8x2 Per-Channel Insert FX + 10-Channel Assignable One-Shot FX (`1S`)**: pre-fader mono saturation/HPF inserts (`KICK` Over-Clip / HPF 180, `SNARE` Crunch, `TOM` Tape, `BASS`/`ACID` RAT / HPF 135) plus post-fader stereo time FX (`SNARE` Room, `HATS` Pan/Phaser, `TOM`/`PERC` Delays & Flangers), joined by 10 assignable/one-shot FX slots (`BeatRepeat`, `TapeStop`, `DubThrow`, `TransientPunch`, `CombResonator`, `AcidChorus`, `FormantCarve`) with 64-step Step-Lock, Momentary, and Latch modes.
 - **Dual 4x16 Pad-Sequenced Sampler A & B (`SAMPLER A` / `SAMPLER B`)**: two independent 4-pad decks (`P1..P4`) in `SMPL` and `PRO HUD` with swipe-to-paint 16-step sequencer lanes, `CLN` full-range bypass, `DCK` kick ducking, `STP` panic stop, `M`/`S` deck controls, Choke Groups (`OFF`/`A`/`B`), End Trim, 13-tap Blackman-sinc pitch-up antialiasing, `Clear Custom WAV`, Aux Buses 9 and 10, and full Scene `A..D` capture/recall.
 - **Master Sound System & Sidechain Pro Chain**: 2x OS ADAA Mackie 1202 Drive (`PRE`/`PST` FX), parallel Dattorro Plate Reverb with 18 ms pre-delay, 4-pt Hermite Master Delay & SpiralFx, Glue Compressor with 70 Hz 2-pole SC HPF and `NY` parallel mix, Sidechain Pro engine (`SC`: 0.3 ms attack, Hold, 4 curves, BPM Sync, Ghost Kick, configurable low-band shelf, FX/Sampler/Tom depth), phase-coherent LR4+AP2 `MONO <120`, zero-notch 3-band DJ Isolator + `WASH` + `KILL SUB`, 2x ADAA pre-limiter clipper (`CLP`), latency-preserving `LIM` bypass with adjustable Ceiling & Input Trim, `BYP | LIM | MONO | DIM | PNC` header controls, and log dB / Limiter GR / `LUFS-S/M/I/dBTP` metering.
@@ -67,7 +67,7 @@ Muted or non-soloed channels still tick their sidechain envelopes to avoid state
 - **Quantized Scene & Mute (`QNT: 1B / 1/4 / OFF`)**: queued Mute and Scene buttons flash and snap sample-accurately on the next beat or bar (`Shift+Click` on `M` for instant mute).
 - **Spring-Back Tweaking (`Alt+Drag`)**: drag any knob while holding `Alt` and it snaps back to its starting value on release.
 - **Surgical Knob Ergonomics**: `Shift+Drag` for fine precision, double-click for musical sweet-spot reset, mouse wheel for instant micro-adjust, and **1-Click MIDI Learn** (`Right-Click` any knob to bind a hardware CC; `Shift+Right-Click` to clear).
-- **Swipe-to-Paint Sequencer & True Polyrhythms (`1..64` steps)**: left-drag across steps to paint ON/OFF, right-drag to erase, `Shift+Left-Drag` vertically to draw velocity directly on the pad; wheel or `Shift`/`Alt+Click` on `LEN` sets exact odd step lengths (e.g. `11S`, `13S`, `15S`).
+- **Swipe-to-Paint Sequencer & True Polyrhythms (`1..64` steps)**: left-click toggles steps and dragging across the `SEQ` velocity lane paints velocity (1-127); right-click or `Alt+Click` on a `SEQ` velocity column toggles per-step `1S FX` Step-Lock; wheel or `Shift`/`Alt+Click` on `LEN` sets exact odd step lengths (e.g. `11S`, `13S`, `15S`).
 - **Acid Scale Lock (`PHR23` / `DMIN` / `HYP2` / `DIM`)**: constrains `RND` and `ACID` bass randomizers to underground scales.
 - **Full-QWERTY Live Control**: `1`-`8` quantized Mute, `Space` Play/Stop, `F` Fill, `Q`/`W`/`E`/`R` Scenes A-D, `C` Chaos ON/OFF, `K` Kill Sub, `V` Revert, `Cmd+Z` / `Shift+Cmd+Z` Undo/Redo.
 
@@ -163,8 +163,8 @@ Hardware-modeled 303 emulation with the following techniques:
 
 Each channel has an independent step sequencer with the following capabilities:
 
-- **Pattern length**: 16, 32, 48, or 64 steps per channel (independent)
-- **Per-step velocity**: stored as uint8 (1-127), editable via right-click + vertical drag
+- **Pattern length**: 1 to 64 steps per channel (independent polyrhythms via `LEN` or `PAT LEN`)
+- **Per-step velocity**: stored as uint8 (1-127), editable via drag in the `SEQ` / `SEQ PRO` velocity lane
 - **Swing**: global parameter, implemented as PPQ-based delay on odd 16th notes
 - **Page navigation**: patterns longer than 16 steps are viewed in pages of 16, with auto-follow during playback
 - **Transport sync**: driven by `AudioPlayHead` PPQ position, fires voices on step boundaries
@@ -238,7 +238,7 @@ Jon Dattorro (1997) modulated figure-8 plate tank with 18 ms pre-delay, 160 Hz i
 
 ### Compressor (GlueCompressor)
 
-Stereo bus glue compressor with 70 Hz 2-pole sidechain HPF, RMS+Peak detection, attack from 10 to 4 ms and release from 180 to 120 ms as `COMP` rises, and `NY` parallel dry/wet mix. A single `COMP` knob maps to threshold, ratio, and auto makeup gain. Stereo-linked detection keeps the image stable under heavy compression.
+Stereo bus glue compressor with 70 Hz 2-pole sidechain HPF, RMS+Peak detection, attack from 10 to 5 ms and release from 160 to 110 ms as `COMP` rises, unity makeup (0 dB, preserving true bus compression ratio without sub-peak lift), and `NY` parallel dry/wet mix. A single `COMP` knob maps to threshold, ratio, knee, and timing; stereo-linked detection keeps the image stable under heavy compression.
 
 ### Pre-Limiter Clipper & True-Peak Limiter
 
@@ -254,7 +254,7 @@ Post-limiter tap drives:
 - 8-band spectrum analyzer using Chamberlin SVF bandpasses at 60 / 125 / 250 /
   500 / 1k / 2k / 4k / 8k Hz with 150 ms band-peak envelopes
 
-All analyzer outputs are atomic; the UI repaints them at 20 Hz.
+All analyzer outputs are atomic; the UI repaints them at 60 Hz.
 
 ---
 
@@ -282,9 +282,10 @@ Each step carries three independent parameters beyond on/off and velocity:
 
 | Parameter | Storage | Range | Default | UI Gesture |
 |-----------|---------|-------|---------|------------|
-| Velocity | uint8 atomic | 1-127 | 100 | Right-click + vertical drag |
-| Probability | uint8 atomic | 0-100% | 100% | Shift+right-click + vertical drag |
-| Micro-Timing | int8 atomic | -50..+50 (% of step) | 0 (on grid) | Cmd+right-click + horizontal drag |
+| Velocity | uint8 atomic | 1-127 | 100 | Drag in `SEQ` / `SEQ PRO` VEL lane |
+| Probability | uint8 atomic | 0-100% | 100% | Drag in `SEQ` / `SEQ PRO` PROB lane |
+| Micro-Timing | int8 atomic | -50..+50 (% of step) | 0 (on grid) | Drag in `SEQ` / `SEQ PRO` NUDGE lane |
+| 1S FX Step-Lock | uint64 bitmask | Off / On | Off | Right-click or `Alt+Click` on `SEQ` VEL column |
 
 The step-firing engine in `TransportSync` uses a per-channel lookahead model:
 each step has a scheduled PPQ time computed as
@@ -416,8 +417,8 @@ in lockstep with the internal voices.
 
 | Control | Function |
 |---------|----------|
-| Step cells | Left-click to toggle note on/off |
-| Velocity | Right-click (or Alt+click) + drag vertically on active step |
+| Step cells | Left-click to toggle note on/off (`SEQ` / `MATRIX` / `SEQ PRO`) |
+| Velocity | Drag in `SEQ` / `SEQ PRO` VEL lane (`Right-click` / `Alt+Click` toggles `1S FX` Step-Lock) |
 | Volume knob | Channel output level (automatable) |
 | Pan knob | Stereo position, equal-power law |
 | M button | Mute toggle (red when active) |
@@ -582,7 +583,7 @@ src/
     EuclideanPopup.h       CallOutBox popup for Euclidean rhythm generation
 ```
 
-Source: ~30 files, approximately 5000 lines of C++.
+Source: 63 files, ~28,400 lines of C++ (excluding vendored JUCE).
 
 ---
 

@@ -46,6 +46,12 @@ public:
 
     void resetStates()
     {
+        std::fill(flangeL.begin(), flangeL.end(), 0.0f);
+        std::fill(flangeR.begin(), flangeR.end(), 0.0f);
+        std::fill(delayL.begin(), delayL.end(), 0.0f);
+        std::fill(delayR.begin(), delayR.end(), 0.0f);
+        flangeWrite = 0;
+        delayWrite  = 0;
         hp1L = hp1PrevL = hp2L = hp2PrevL = 0.0f;
         hp1R = hp1PrevR = hp2R = hp2PrevR = 0.0f;
         fbHpL = fbHpPrevL = fbHpR = fbHpPrevR = 0.0f;
@@ -53,9 +59,13 @@ public:
         dcPrevL = dcOutL = dcPrevR = dcOutR = 0.0f;
         sendEnv = 0.0f;
         gateEnv = 1.0f;
+        smDrive = 0.0f;
         tailEnergy = 0.0f;
         contentHold = 0;
         throwSamplesLeft = 0;
+        latched.store(false, std::memory_order_release);
+        throwRequested.store(false, std::memory_order_release);
+        activeVisual.store(false, std::memory_order_relaxed);
         gritUpL.reset(); gritUpR.reset();
         gritDnL.reset(); gritDnR.reset();
         gritU1L = gritU1R = 0.0;
@@ -79,6 +89,8 @@ public:
         const bool next = !latched.load(std::memory_order_acquire);
         latched.store(next, std::memory_order_release);
     }
+
+    void setLatched(bool on) { latched.store(on, std::memory_order_release); }
 
     bool isLatched() const { return latched.load(std::memory_order_relaxed); }
     bool isActive()  const { return activeVisual.load(std::memory_order_relaxed); }
@@ -108,11 +120,7 @@ public:
         const float targetDelay = std::clamp(static_cast<float>(beatSec * 0.375 * sampleRate),
                                              16.0f, static_cast<float>(delaySize - 3));
         const double ppqPerSample = static_cast<double>(safeBpm) / (60.0 * sampleRate);
-        const float drv = std::clamp(driveAmt, 0.0f, 1.0f);
-        const double driveGain = 1.0 + static_cast<double>(drv) * 7.5; // up to ~8.5x saturation
-        const float driveComp = 1.0f / (1.0f + drv * 0.58f);           // balanced loudness across 0..100%
-        const double driveBias = static_cast<double>(drv) * 0.08;
-        const float driveBiasTanh = (drv > 0.002f) ? fastTanh(static_cast<float>(driveBias)) : 0.0f;
+        const float targetDrv = std::clamp(driveAmt, 0.0f, 1.0f);
 
         auto posMod1 = [](double x) noexcept {
             double f = std::fmod(x, 1.0);
@@ -129,10 +137,13 @@ public:
 
             const float targetSend = sending ? 1.0f : 0.0f;
             sendEnv += sendAlpha * (targetSend - sendEnv);
+            smDrive += sendAlpha * (targetDrv  - smDrive);
 
-            // 1. 12 dB/oct HPF @ 300 Hz on Percs+Samples send
-            const float rawL = inL[i] * sendEnv;
-            const float rawR = inR[i] * sendEnv;
+            // 1. 12 dB/oct HPF @ 300 Hz on Percs+Samples send (NaN/Inf safe)
+            const float sInL = std::isfinite(inL[i]) ? inL[i] : 0.0f;
+            const float sInR = std::isfinite(inR[i]) ? inR[i] : 0.0f;
+            const float rawL = sInL * sendEnv;
+            const float rawR = sInR * sendEnv;
             hp1L = hpAlpha * (hp1L + rawL - hp1PrevL); hp1PrevL = rawL;
             hp2L = hpAlpha * (hp2L + hp1L - hp2PrevL); hp2PrevL = hp1L;
             hp1R = hpAlpha * (hp1R + rawR - hp1PrevR); hp1PrevR = rawR;
@@ -142,8 +153,8 @@ public:
             const double curPpq = startPpq + static_cast<double>(i) * ppqPerSample;
             const float flPhaseL = posMod1(curPpq * 0.125); // 1 cycle per 2 bars (8 beats)
             const float flPhaseR = posMod1(curPpq * 0.125 + 0.18);
-            const float lfoL = 0.5f - 0.5f * std::cos(flPhaseL * Dsp::TWO_PI_F);
-            const float lfoR = 0.5f - 0.5f * std::cos(flPhaseR * Dsp::TWO_PI_F);
+            const float lfoL = 0.5f - 0.5f * fastSin(Dsp::HALF_PI_F - flPhaseL * Dsp::TWO_PI_F);
+            const float lfoR = 0.5f - 0.5f * fastSin(Dsp::HALF_PI_F - flPhaseR * Dsp::TWO_PI_F);
 
             const float flDelL = (0.0006f + lfoL * 0.0056f) * static_cast<float>(sampleRate);
             const float flDelR = (0.0006f + lfoR * 0.0056f) * static_cast<float>(sampleRate);
@@ -179,18 +190,25 @@ public:
             float fL = (hp2L + flTapL * 0.85f) * 0.65f;
             float fR = (hp2R + flTapR * 0.85f) * 0.65f;
 
-            // 3. 2x Oversampled + ADAA Distortion / Grit range (0..100%, asymmetric analog clip)
-            if (drv > 0.002f)
+            // 3. 2x Oversampled + ADAA Distortion / Grit range (0..100%, smoothed & phase-matched inside 2x)
+            if (smDrive > 0.001f)
             {
+                const float drv = smDrive;
+                const float gritEngage = std::min(1.0f, drv * 25.0f);
+                const double driveGain = 1.0 + static_cast<double>(drv) * 7.5; // up to ~8.5x saturation
+                const float driveComp = 1.0f / (1.0f + drv * 0.58f);           // balanced loudness across 0..100%
+                const double driveBias = static_cast<double>(drv) * 0.08;
+                const float driveBiasTanh = fastTanh(static_cast<float>(driveBias));
+
                 float u0L = 0.0f, u1L = 0.0f, u0R = 0.0f, u1R = 0.0f;
                 gritUpL.upsample(fL, u0L, u1L);
                 gritUpR.upsample(fR, u0R, u1R);
-                const float y0L = fastTanhAdaa(static_cast<double>(u0L) * driveGain + driveBias, gritU1L, gritF1L) - driveBiasTanh;
-                const float y1L = fastTanhAdaa(static_cast<double>(u1L) * driveGain + driveBias, gritU1L, gritF1L) - driveBiasTanh;
-                const float y0R = fastTanhAdaa(static_cast<double>(u0R) * driveGain + driveBias, gritU1R, gritF1R) - driveBiasTanh;
-                const float y1R = fastTanhAdaa(static_cast<double>(u1R) * driveGain + driveBias, gritU1R, gritF1R) - driveBiasTanh;
-                fL = gritDnL.downsample(y0L, y1L) * driveComp;
-                fR = gritDnR.downsample(y0R, y1R) * driveComp;
+                const float s0L = (fastTanhAdaa(static_cast<double>(u0L) * driveGain + driveBias, gritU1L, gritF1L) - driveBiasTanh) * driveComp;
+                const float s1L = (fastTanhAdaa(static_cast<double>(u1L) * driveGain + driveBias, gritU1L, gritF1L) - driveBiasTanh) * driveComp;
+                const float s0R = (fastTanhAdaa(static_cast<double>(u0R) * driveGain + driveBias, gritU1R, gritF1R) - driveBiasTanh) * driveComp;
+                const float s1R = (fastTanhAdaa(static_cast<double>(u1R) * driveGain + driveBias, gritU1R, gritF1R) - driveBiasTanh) * driveComp;
+                fL = gritDnL.downsample(u0L + gritEngage * (s0L - u0L), u1L + gritEngage * (s1L - u1L));
+                fR = gritDnR.downsample(u0R + gritEngage * (s0R - u0R), u1R + gritEngage * (s1R - u1R));
             }
 
             // 4. Beat-synced 3/16 Decaying Dub Delay with 300 Hz HPF + 5.8 kHz LP damping in feedback
@@ -269,6 +287,7 @@ private:
 
     float sendEnv = 0.0f;
     float gateEnv = 1.0f;
+    float smDrive = 0.0f;
     float tailEnergy = 0.0f;
     int   contentHold = 0;
     int   throwSamplesLeft = 0;

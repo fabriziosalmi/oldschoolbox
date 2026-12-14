@@ -83,23 +83,30 @@ public:
         return engaged.load(std::memory_order_relaxed) || hold.load(std::memory_order_relaxed);
     }
 
-    bool matchesVoice(int voiceIdx) const
+    static bool matchesVoiceForTarget(int t, int voiceIdx) noexcept
     {
-        const int t = target.load(std::memory_order_relaxed);
         if (t == TargetDrums) return voiceIdx >= 0 && voiceIdx <= 5;
         if (t == TargetBass)  return voiceIdx >= 6 && voiceIdx <= 7;
         if (t >= TargetKick)  return voiceIdx == (t - TargetKick);
         return false;
     }
 
+    static bool matchesSamplerAForTarget(int t) noexcept { return t == TargetSamplerA; }
+    static bool matchesSamplerBForTarget(int t) noexcept { return t == TargetSamplerB; }
+
+    bool matchesVoice(int voiceIdx) const
+    {
+        return matchesVoiceForTarget(target.load(std::memory_order_relaxed), voiceIdx);
+    }
+
     bool matchesSamplerA() const
     {
-        return target.load(std::memory_order_relaxed) == TargetSamplerA;
+        return matchesSamplerAForTarget(target.load(std::memory_order_relaxed));
     }
 
     bool matchesSamplerB() const
     {
-        return target.load(std::memory_order_relaxed) == TargetSamplerB;
+        return matchesSamplerBForTarget(target.load(std::memory_order_relaxed));
     }
 
     bool matchesChaos() const
@@ -136,6 +143,7 @@ public:
         dubTailHoldSamples = 0;
         smX = 0.5f;
         smY = 0.5f;
+        smWetScale = std::clamp(wetScale.load(std::memory_order_relaxed), 0.0f, 1.0f);
         smDelaySmp = -1.0f;
         activeMode = -1;
         modeFade = 1.0f;
@@ -407,8 +415,9 @@ public:
             fxL = std::isfinite(fxL) ? (2.5f * fastTanh(fxL * 0.4f)) : 0.0f;
             fxR = std::isfinite(fxR) ? (2.5f * fastTanh(fxR * 0.4f)) : 0.0f;
 
-            const float mixAmt = std::clamp(wetScale.load(std::memory_order_relaxed), 0.0f, 1.0f);
-            const float effWet = wetMix * modeFade * targetFade * mixAmt;
+            const float targetMixAmt = std::clamp(wetScale.load(std::memory_order_relaxed), 0.0f, 1.0f);
+            smWetScale += smAlpha * (targetMixAmt - smWetScale);
+            const float effWet = wetMix * modeFade * targetFade * smWetScale;
             L[i] = dryL + effWet * (fxL - dryL);
             R[i] = dryR + effWet * (fxR - dryR);
             if (targetFade < 1.0f)
@@ -478,7 +487,7 @@ private:
     float  sendEnv = 0.0f;
     float  dubTailPeak = 0.0f;
     int    dubTailHoldSamples = 0;
-    float  smX = 0.5f, smY = 0.5f;
+    float  smX = 0.5f, smY = 0.5f, smWetScale = 1.0f;
     float  smDelaySmp = 5512.0f;
     int    activeMode = -1;
     double freeGatePpq = 0.0;

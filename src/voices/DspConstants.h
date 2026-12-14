@@ -32,8 +32,9 @@ inline double fastTanhIntegral(double x)
 {
     const double a = std::abs(x);
     if (a <= 3.0) return x * x / 18.0 + (4.0 / 3.0) * std::log(9.0 * x * x + 27.0);
-    static const double F3 = 9.0 / 18.0 + (4.0 / 3.0) * std::log(108.0);
-    return F3 + (a - 3.0);
+    // Exact compile-time constant for 9.0/18.0 + (4.0/3.0) * ln(108.0) (zero audio-thread guard lock)
+    constexpr double kF3 = 6.742841636165626;
+    return kF3 + (a - 3.0);
 }
 
 // One step of fastTanh with first-order antiderivative anti-aliasing: the mean of fastTanh
@@ -135,10 +136,11 @@ inline VoicedOnePoleHp voicedOnePoleHp(double cutoffHz, double sr)
     const double pRef = std::exp(-Dsp::TWO_PI * cutoffHz / VOICING_SR);
     if (std::abs(sr - VOICING_SR) < 1.0e-6)
         return { 1.0f - static_cast<float>(pRef), 1.0f };
+    const double safeSr = std::max(8000.0, sr);
     const double gRef   = 2.0 * pRef / (1.0 + pRef);
     const double corner = (VOICING_SR / Dsp::PI) * std::atan((1.0 - pRef) / (1.0 + pRef));
-    const double t      = std::tan(Dsp::PI * std::min(corner, 0.45 * sr) / sr);
-    const double p      = (1.0 - t) / (1.0 + t);
+    const double t      = std::tan(Dsp::PI * std::min(corner, 0.44 * safeSr) / safeSr);
+    const double p      = std::max(1.0e-4, (1.0 - t) / (1.0 + t));
     return { static_cast<float>(1.0 - p), static_cast<float>(gRef * (1.0 + p) / (2.0 * p)) };
 }
 

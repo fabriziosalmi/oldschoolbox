@@ -219,6 +219,20 @@ public:
             setEnabled(c, slot, ((mask >> c) & 1u) != 0);
     }
 
+    // Audio thread: advance FX1/FX2 toggle ramps while voice & tail are idle so switching
+    // an insert ON/OFF during silence settles cleanly before the next transient attack.
+    void advanceRampsWhenIdle(int ch, int numSamples) noexcept
+    {
+        if (ch < 0 || ch >= NUM_CHANNELS || numSamples <= 0) return;
+        const size_t ci = static_cast<size_t>(ch);
+        auto& st = chState[ci];
+        const float delta = rampStep * static_cast<float>(numSamples);
+        const bool want1 = fx1On[ci].load(std::memory_order_relaxed);
+        const bool want2 = fx2On[ci].load(std::memory_order_relaxed);
+        st.env1 = want1 ? std::min(1.0f, st.env1 + delta) : std::max(0.0f, st.env1 - delta);
+        st.env2 = want2 ? std::min(1.0f, st.env2 + delta) : std::max(0.0f, st.env2 - delta);
+    }
+
     // Pre-fader mono saturation / EQ insert stage (runs before channel VOL/PAN so drive
     // threshold is 100% independent of fader level and 2x OS runs once on mono instead of L+R).
     // Covers: CH0 FX1/FX2, CH1 FX2 (Crunch), CH3 FX2 (Tape), CH6/7 FX1/FX2 (RAT/HPF135).
@@ -327,12 +341,13 @@ public:
         const bool runSlot2 = !(postFaderOnly && (ch == 1 || ch == 3));
 
         // Check if channel has an active delay/reverb/flanger tail that must decay naturally
+        // Include contentHold so inter-echo silences never early-return and deadlock hasAudibleTail().
         bool tailAlive = false;
-        if (ch == 1) tailAlive = (snareTailPeak > 0.0005f || snareTailHold > 0);
+        if (ch == 1) tailAlive = (snareTailPeak > 0.0005f || snareTailHold > 0 || snareContentHold > 0);
         else if (ch >= 3 && ch <= 5)
         {
             const auto& dl = delays[static_cast<size_t>(ch - 3)];
-            tailAlive = (dl.tailPeak > 0.0005f || dl.tailHold > 0);
+            tailAlive = (dl.tailPeak > 0.0005f || dl.tailHold > 0 || dl.contentHold > 0);
             if (ch >= 4) tailAlive = tailAlive || (flangers[static_cast<size_t>(ch - 4)].contentHold > 0);
         }
 
@@ -401,7 +416,7 @@ public:
                     L += st.env2 * (crL - L);
                     R += st.env2 * (crR - R);
                 }
-                if (want1 || st.env1 > 0.0f || snareTailPeak > 0.0005f || snareTailHold > 0)
+                if (want1 || st.env1 > 0.0f || snareTailPeak > 0.0005f || snareTailHold > 0 || snareContentHold > 0)
                 {
                     const float inM = 0.5f * (L + R) * st.env1;
                     st.hp1L = hp280Alpha * (st.hp1L + inM - st.hp1PrevL); st.hp1PrevL = inM;
@@ -668,8 +683,8 @@ private:
     {
         const float phL = posMod1(curPpq * 0.125);
         const float phR = posMod1(curPpq * 0.125 + 0.25);
-        const float lfoL = 0.5f - 0.5f * std::cos(phL * Dsp::TWO_PI_F);
-        const float lfoR = 0.5f - 0.5f * std::cos(phR * Dsp::TWO_PI_F);
+        const float lfoL = 0.5f - 0.5f * fastSin(Dsp::HALF_PI_F - phL * Dsp::TWO_PI_F);
+        const float lfoR = 0.5f - 0.5f * fastSin(Dsp::HALF_PI_F - phR * Dsp::TWO_PI_F);
         const float delL = std::clamp((0.0007f + lfoL * 0.0048f) * static_cast<float>(sampleRate), 2.0f, static_cast<float>(fl.size - 4));
         const float delR = std::clamp((0.0007f + lfoR * 0.0048f) * static_cast<float>(sampleRate), 2.0f, static_cast<float>(fl.size - 4));
 
@@ -697,7 +712,7 @@ private:
     void processDubDelay(DubDelay& dl, float& L, float& R, bool wantSend, float sendEnv,
                          double targetSec, float fb, float wetGain) noexcept
     {
-        if (!wantSend && sendEnv <= 0.0f && dl.tailPeak <= 0.0005f && dl.tailHold <= 0)
+        if (!wantSend && sendEnv <= 0.0f && dl.tailPeak <= 0.0005f && dl.tailHold <= 0 && dl.contentHold <= 0)
             return;
 
         const float targetSmp = std::clamp(static_cast<float>(targetSec * sampleRate),

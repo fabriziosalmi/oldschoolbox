@@ -40,9 +40,9 @@ public:
         const auto clickHpV = voicedOnePoleHp(3600.0, sampleRate);
         clickHpAlpha = clickHpV.alpha;
         clickHpGain  = clickHpV.gain;
-        clickLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 16000.0 / sampleRate));
+        clickLpAlpha = voicedOnePoleLp(16000.0, sampleRate);
         clickLpState = 0.0f;
-        outLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 14500.0 / sampleRate));
+        outLpAlpha = voicedOnePoleLp(14500.0, sampleRate);
         outLpState = 0.0f;
         subLpState = 0.0f;
         // Split-band crossover @ 85 Hz running at 2x oversampled rate
@@ -96,7 +96,7 @@ public:
         if (samplesRemaining > 0)
             declickTail = std::clamp(declickTail + lastOut, -1.0f, 1.0f);
         vel = std::clamp(velocity, 0.0f, 1.0f);
-        const double extraRumbleSec = (params.rumble > 0.01f) ? (0.45 + params.rumble * 0.65) : 0.0;
+        const double extraRumbleSec = (params.rumble > 0.01f) ? (1.10 + params.rumble * 1.15) : 0.0;
         durationSamples  = static_cast<int>(sampleRate * (params.decay * 3.25 + extraRumbleSec));
         samplesRemaining = durationSamples;
         endFadeSamples   = std::max(1, std::min(durationSamples, static_cast<int>(VOICE_END_FADE_SEC * sampleRate)));
@@ -342,6 +342,13 @@ public:
             declickTail = 0.0f;
         }
         finalOut *= voiceEndFade(samplesRemaining, endFadeSamples);
+        if (samplesRemaining == 0 && rumbleEnergy > 0.0f)
+        {
+            for (auto& buf : rumbleBuf) std::fill(buf.begin(), buf.end(), 0.0f);
+            rumblePos.fill(0);
+            rumbleLp1 = rumbleLp2 = rumbleHpState = rumbleHpPrev = 0.0f;
+            rumbleEnergy = 0.0f;
+        }
         lastOut = std::isfinite(finalOut) ? finalOut : 0.0f;
         return lastOut;
     }

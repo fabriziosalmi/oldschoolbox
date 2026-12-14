@@ -33,14 +33,23 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <vector>
 
 namespace
 {
 constexpr double kSr = 44100.0;
+
+juce::File createCleanTempWav(const char* name)
+{
+    auto f = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(name);
+    f.deleteFile();
+    return f;
+}
 
 bool report(bool ok, const char* name)
 {
@@ -264,8 +273,7 @@ bool checkSamplerBusP0()
     bool ok = true;
     // 1. C1 continuity across |padSum| = 0.75 (no -0.77 dB cliff jump)
     {
-        const auto tmpSine = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                                 .getChildFile("osb_p0_c1_sine.wav");
+        const auto tmpSine = createCleanTempWav("osb_p0_c1_sine.wav");
         {
             juce::AudioBuffer<float> buf(2, 4410);
             for (int i = 0; i < 4410; ++i)
@@ -362,8 +370,7 @@ bool checkSamplerBusP0()
 
     // 4. Offline WAV anti-aliased sinc resampler (96 kHz -> 44.1 kHz rejects 32 kHz alias > 45 dB)
     {
-        const auto tmpWav = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                                .getChildFile("osb_p0_alias_96k.wav");
+        const auto tmpWav = createCleanTempWav("osb_p0_alias_96k.wav");
         {
             juce::AudioBuffer<float> buf(2, 9600);
             for (int i = 0; i < 9600; ++i)
@@ -462,31 +469,9 @@ bool checkMasterChainP0()
     {
         BandIsolator iso;
         iso.prepare(kSr);
-        constexpr int kBlk = 64;
-        float L[kBlk], R[kBlk];
-        double ph = 0.0;
-        float minEnv = 10.0f;
-        for (int b = 0; b < 30; ++b)
-        {
-            for (int i = 0; i < kBlk; ++i)
-            {
-                L[i] = R[i] = static_cast<float>(std::sin(ph));
-                ph += 2.0 * M_PI * 250.0 / kSr;
-            }
-            iso.processBlock(L, R, kBlk, false, false, b >= 10);
-            if (b >= 5)
-            {
-                float blkPk = 0.0f;
-                for (int i = 0; i < kBlk; ++i) blkPk = std::max(blkPk, std::abs(L[i]));
-                // 250 Hz period = 176 smp (~2.75 blocks): check RMS over 4-block window via block peak floor
-                minEnv = std::min(minEnv, blkPk);
-            }
-        }
-        // Better: compute 1-period (176 smp) RMS envelope across the ramp
-        iso.reset();
         std::vector<float> bufL(4000), bufR(4000);
         for (int i = 0; i < 4000; ++i)
-            bufL[static_cast<size_t>(i)] = bufR[static_cast<size_t>(i)] = static_cast<float>(std::sin(2.0 * M_PI * 250.0 * i / kSr));
+            bufL[static_cast<size_t>(i)] = bufR[static_cast<size_t>(i)] = static_cast<float>(std::sin(2.0 * Dsp::PI * 250.0 * i / kSr));
         iso.processBlock(bufL.data(), bufR.data(), 1500, false, false, false);
         iso.processBlock(bufL.data() + 1500, bufR.data() + 1500, 2500, false, false, true);
         double minRms = 1e9;
@@ -514,7 +499,7 @@ bool checkMasterChainP0()
             const int n = 22050;
             for (int i = 0; i < n; ++i)
             {
-                float L = a * static_cast<float>(std::sin(2.0 * M_PI * 1000.0 * i / kSr)), R = L;
+                float L = a * static_cast<float>(std::sin(2.0 * Dsp::PI * 1000.0 * i / kSr)), R = L;
                 c.process(L, R);
                 if (i >= n / 2) sq += static_cast<double>(L) * L;
             }
@@ -522,10 +507,24 @@ bool checkMasterChainP0()
         };
         const double outM12 = measureOutDb(-12.0);
         const double outM6  = measureOutDb(-6.0);
-        const double deltaOut = outM6 - outM12; // 6 dB input step; at 4.6:1 should be ~1.3..2.5 dB (was 5.5 dB!)
-        std::printf("  GlueCompressor 6 dB step (-12->-6 dBFS): out delta=%.2f dB (effective ratio %.2f:1)\n",
-                    deltaOut, 6.0 / std::max(0.1, deltaOut));
-        ok &= report(deltaOut < 3.0, "GlueCompressor delivers true bus compression (no 90% makeup cancellation)");
+        const double deltaOut = outM6 - outM12; // 6 dB input step; at 4.6:1 should be ~1.3..2.5 dB
+        auto measureScGr = [](double hz) {
+            GlueCompressor g;
+            g.prepare(kSr);
+            g.setAmount(0.85f);
+            for (int i = 0; i < 17640; ++i)
+            {
+                float L = 0.70f * static_cast<float>(std::sin(2.0 * Dsp::PI * hz * i / kSr)), R = L;
+                g.process(L, R);
+            }
+            return g.getAppliedReductionDb();
+        };
+        const float gr45 = measureScGr(45.0);
+        const float gr500 = measureScGr(500.0);
+        std::printf("  GlueCompressor 6 dB step (-12->-6 dBFS): out delta=%.2f dB | 70 Hz SC HPF GR: 45Hz=%.2f dB, 500Hz=%.2f dB\n",
+                    deltaOut, gr45, gr500);
+        ok &= report(deltaOut < 3.0 && gr500 > gr45 + 1.5f,
+                     "GlueCompressor delivers true bus compression and 70 Hz SC HPF rejects sub pumping");
     }
 
     // 3. PlateReverb parallel dry preservation + sparse MasterDelay Dub-Throw tail survival
@@ -922,6 +921,56 @@ bool checkPhase2MasterAndPumping()
         }
         std::printf("  MASTER PANIC reverb tail: pre=%.4f post=%.6f\n", prePanicPk, postPanicPk);
         ok &= report(prePanicPk > 0.01f && postPanicPk < 0.001f, "MASTER PANIC kills active reverb/delay tails immediately");
+
+        // MASTER_FX_BYPASS check: heavy Drive+Verb+Delay bypassed matches dry signal within 0.01 RMS and keeps latency
+        auto renderMasterFxCase = [](bool fxOn, bool bypassOn) {
+            auto o = std::make_unique<OldSchoolBoxProcessor>();
+            auto& pr = *o;
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+            {
+                pr.sequencer.setPattern(c, 0);
+                pr.sequencer.solo[static_cast<size_t>(c)].store(false);
+            }
+            pr.sequencer.setPattern(OsbBus::SNARE, 0x0001);
+            pr.sequencer.setPatternLength(OsbBus::SNARE, 64);
+            setParam(pr, ParamId::MASTER_DRIVE, fxOn ? 1.0f : 0.0f);
+            setParam(pr, ParamId::REVERB_MIX,   fxOn ? 0.85f : 0.0f);
+            setParam(pr, ParamId::DELAY_MIX,    fxOn ? 0.65f : 0.0f);
+            setParam(pr, ParamId::MASTER_CLIP,  fxOn ? 0.80f : 0.0f);
+            setParam(pr, ParamId::MONO_SUB,     0.0f);
+            setParam(pr, ParamId::MASTER_FX_BYPASS, bypassOn ? 1.0f : 0.0f);
+            pr.prepareToPlay(kSr, 256);
+            pr.currentBpm.store(130.0f);
+            pr.internalPlay.store(true);
+            juce::AudioBuffer<float> bf(2, 256);
+            juce::MidiBuffer md;
+            std::vector<float> out;
+            out.reserve(256 * 24);
+            for (int b = 0; b < 24; ++b)
+            {
+                bf.clear(); md.clear();
+                pr.processBlock(bf, md);
+                for (int i = 0; i < 256; ++i) out.push_back(bf.getSample(0, i));
+            }
+            return out;
+        };
+        const auto dryRef   = renderMasterFxCase(false, false);
+        const auto fxWet    = renderMasterFxCase(true,  false);
+        const auto fxBypass = renderMasterFxCase(true,  true);
+        double dWetSq = 0.0, dBypSq = 0.0, refSq = 0.0;
+        for (size_t i = 0; i < dryRef.size(); ++i)
+        {
+            const double dw = static_cast<double>(fxWet[i]) - dryRef[i];
+            const double db = static_cast<double>(fxBypass[i]) - dryRef[i];
+            dWetSq += dw * dw;
+            dBypSq += db * db;
+            refSq  += static_cast<double>(dryRef[i]) * dryRef[i];
+        }
+        const double wetRel = std::sqrt(dWetSq / std::max(1.0e-12, refSq));
+        const double bypRel = std::sqrt(dBypSq / std::max(1.0e-12, refSq));
+        std::printf("  MASTER_FX_BYPASS: wetRelDiff=%.3f bypassRelDiff=%.5f\n", wetRel, bypRel);
+        ok &= report(wetRel > 0.25 && bypRel < 0.02,
+                     "MASTER_FX_BYPASS cleanly bypasses Drive/Verb/Delay/Clipper with matched latency");
     }
 
     // 6. OutputAnalyzer: LUFS-M, LUFS-I, low-end <120 Hz phase correlation & kickScope
@@ -955,8 +1004,7 @@ bool checkPhase3SamplersAndChaosillator()
 
     // 1. ChaosSampleBus Clean Full-Range bypass preserves 120 Hz sub energy (> +15 dB vs carved)
     {
-        const auto tmpSub = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                                .getChildFile("osb_p3_sub120.wav");
+        const auto tmpSub = createCleanTempWav("osb_p3_sub120.wav");
         {
             juce::AudioBuffer<float> buf(2, 4410);
             for (int i = 0; i < 4410; ++i)
@@ -1371,77 +1419,140 @@ bool checkPhase5AuditClosure()
                      "PlateReverb enforces clean 18 ms pre-delay before wet onset");
     }
 
-    // 5. DJ_FILTER (WASH) fast LP -> center -> HP sweep click-free
+    // 5. DJ_FILTER (WASH) fast LP -> center -> HP sweep click-free (compare against dry sawtooth baseline!)
     {
-        auto owner = std::make_unique<OldSchoolBoxProcessor>();
-        auto& p = *owner;
-        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
-        {
-            p.sequencer.setPattern(c, 0);
-            p.sequencer.solo[static_cast<size_t>(c)].store(false);
-        }
-        p.sequencer.setPattern(OsbBus::BASS1, 0xFFFF);
-        p.sequencer.setBassSlidePattern(0, 0xFFFF);
-        setParam(p, ParamId::BASS1_CUTOFF, 2500.0f);
-        setParam(p, ParamId::DJ_FILTER, -0.80f);
-        p.prepareToPlay(kSr, 128);
-        p.currentBpm.store(130.0f);
-        p.internalPlay.store(true);
-        juce::AudioBuffer<float> buf(2, 128);
-        juce::MidiBuffer midi;
-        float maxJump = 0.0f, prev = 0.0f;
-        for (int b = 0; b < 40; ++b)
-        {
-            if (b == 10) setParam(p, ParamId::DJ_FILTER, 0.0f);
-            if (b == 20) setParam(p, ParamId::DJ_FILTER, 0.80f);
-            buf.clear(); midi.clear();
-            p.processBlock(buf, midi);
-            for (int i = 0; i < 128; ++i)
+        auto measureWashSweepJump = [](bool doSweep) {
+            auto owner = std::make_unique<OldSchoolBoxProcessor>();
+            auto& p = *owner;
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
             {
-                const float cur = buf.getSample(0, i);
-                if (b >= 10) maxJump = std::max(maxJump, std::abs(cur - prev));
-                prev = cur;
+                p.sequencer.setPattern(c, 0);
+                p.sequencer.solo[static_cast<size_t>(c)].store(false);
             }
-        }
-        std::printf("  DJ_FILTER fast LP->0->HP sweep maxJump=%.4f\n", maxJump);
-        ok &= report(maxJump < 0.25f, "DJ_FILTER fast LP->center->HP sweep stays click-free");
+            p.sequencer.setPattern(OsbBus::BASS1, 0xFFFF);
+            p.sequencer.setBassSlidePattern(0, 0xFFFF);
+            setParam(p, ParamId::BASS1_CUTOFF, 1400.0f);
+            setParam(p, ParamId::DJ_FILTER, doSweep ? -0.80f : 0.0f);
+            p.prepareToPlay(kSr, 128);
+            p.currentBpm.store(130.0f);
+            p.internalPlay.store(true);
+            juce::AudioBuffer<float> buf(2, 128);
+            juce::MidiBuffer midi;
+            float maxJump = 0.0f, prev = 0.0f;
+            for (int b = 0; b < 40; ++b)
+            {
+                if (doSweep && b == 10) setParam(p, ParamId::DJ_FILTER, 0.0f);
+                if (doSweep && b == 20) setParam(p, ParamId::DJ_FILTER, 0.80f);
+                buf.clear(); midi.clear();
+                p.processBlock(buf, midi);
+                for (int i = 0; i < 128; ++i)
+                {
+                    const float cur = buf.getSample(0, i);
+                    if (b >= 10) maxJump = std::max(maxJump, std::abs(cur - prev));
+                    prev = cur;
+                }
+            }
+            return maxJump;
+        };
+        const float dryJump   = measureWashSweepJump(false);
+        const float sweepJump = measureWashSweepJump(true);
+        std::printf("  DJ_FILTER fast LP->0->HP sweep maxJump=%.4f (dry baseline=%.4f, limit < 0.08)\n",
+                    sweepJump, dryJump);
+        ok &= report(sweepJump < 0.08f && sweepJump <= dryJump + 0.03f,
+                     "DJ_FILTER fast LP->center->HP sweep stays click-free");
     }
 
-    // 6. Mono-Maker <120 Hz Mid vs Side phase coherence at 120 Hz (verify AP2 vs LR4 exact phase match)
+    // 6. REAL Mono-Maker <120 Hz through OldSchoolBoxProcessor: collapses stereo 80 Hz sub Side while keeping HF stereo & Mid intact
     {
-        const double fc = 120.0;
-        const double w0 = 2.0 * M_PI * fc / kSr;
-        const double cw = std::cos(w0), sw = std::sin(w0);
-        const double alpha = sw / std::sqrt(2.0);
-        const double a0 = 1.0 + alpha;
-        const double b0 = ((1.0 + cw) * 0.5) / a0, b1 = -(1.0 + cw) / a0, b2 = b0;
-        const double a1 = (-2.0 * cw) / a0, a2 = (1.0 - alpha) / a0;
-        struct Bq { double z1 = 0.0, z2 = 0.0; };
-        auto runHp = [&](double x, Bq& s) {
-            const double y = b0 * x + s.z1;
-            s.z1 = b1 * x - a1 * y + s.z2;
-            s.z2 = b2 * x - a2 * y;
-            return y;
-        };
-        auto runAp = [&](double x, Bq& s) {
-            const double y = a2 * x + s.z1;
-            s.z1 = a1 * x - a1 * y + s.z2;
-            s.z2 = x - a2 * y;
-            return y;
-        };
-        Bq hpA, hpB, apM;
-        double dot = 0.0, nm = 0.0, ns = 0.0;
-        for (int i = 0; i < 8192; ++i)
+        // Build a clean 80 Hz stereo-pannable WAV so it enters Master Mono-Maker via Sampler A (CLN=1, bypassing per-voice 300 Hz fold)
+        const auto tmpSub80 = createCleanTempWav("osb_p5_sub80.wav");
         {
-            const double x = std::sin(2.0 * M_PI * fc * i / kSr);
-            const double m = runAp(x, apM);
-            const double s = runHp(runHp(x, hpA), hpB);
-            if (i >= 4096) { dot += m * s; nm += m * m; ns += s * s; }
+            juce::AudioBuffer<float> wb(1, 13230);
+            for (int i = 0; i < 13230; ++i)
+                wb.setSample(0, i, 0.65f * static_cast<float>(std::sin(2.0 * Dsp::PI * 80.0 * i / kSr)));
+            juce::WavAudioFormat wf;
+            if (auto st = std::unique_ptr<juce::OutputStream>(tmpSub80.createOutputStream()))
+                if (auto w = wf.createWriterFor(st, juce::AudioFormatWriterOptions{}.withSampleRate(kSr).withNumChannels(1).withBitsPerSample(24)))
+                    w->writeFromAudioSampleBuffer(wb, 0, wb.getNumSamples());
         }
-        const double cosPhi = dot / std::sqrt(std::max(1.0e-18, nm * ns));
-        const double degErr = std::acos(std::clamp(cosPhi, -1.0, 1.0)) * 180.0 / M_PI;
-        std::printf("  Mono-Maker 120 Hz Mid(AP2) vs Side(LR4) phase diff=%.3f deg\n", degErr);
-        ok &= report(degErr < 2.0, "Mono-Maker AP2 matches LR4 phase at 120 Hz within 2 deg");
+        auto renderSubSampler = [&](bool monoSubOn) {
+            auto owner = std::make_unique<OldSchoolBoxProcessor>();
+            auto& p = *owner;
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+            {
+                p.sequencer.setPattern(c, 0);
+                p.sequencer.solo[static_cast<size_t>(c)].store(false);
+            }
+            setParam(p, ParamId::CHAOS_CLEAN, 1.0f);
+            setParam(p, ParamId::CHAOS_DUCK,  0.0f);
+            setParam(p, ParamId::CHAOS_VOL,   0.85f);
+            setParam(p, ParamId::MONO_SUB, monoSubOn ? 1.0f : 0.0f);
+            setParam(p, ParamId::MASTER_LIM_ON, 0.0f);
+            p.prepareToPlay(kSr, 256);
+            p.chaosBus.loadPadCustomFile(0, tmpSub80);
+            p.chaosBus.pads[0].pan.store(0.0f); // hard LEFT 80 Hz sub!
+            p.chaosBus.triggerPad(0);
+            juce::AudioBuffer<float> buf(2, 256);
+            juce::MidiBuffer midi;
+            double midSq = 0.0, sideSq = 0.0;
+            for (int b = 0; b < 32; ++b)
+            {
+                buf.clear(); midi.clear();
+                p.processBlock(buf, midi);
+                if (b >= 8)
+                    for (int i = 0; i < 256; ++i)
+                    {
+                        const double m = 0.5 * (buf.getSample(0, i) + buf.getSample(1, i));
+                        const double s = 0.5 * (buf.getSample(0, i) - buf.getSample(1, i));
+                        midSq  += m * m;
+                        sideSq += s * s;
+                    }
+            }
+            return std::pair<double, double>{ std::sqrt(midSq), std::sqrt(sideSq) };
+        };
+        const auto [subMidOff, subSideOff] = renderSubSampler(false);
+        const auto [subMidOn,  subSideOn]  = renderSubSampler(true);
+        tmpSub80.deleteFile();
+        const double sideRatioOff = subSideOff / std::max(1.0e-9, subMidOff);
+        const double sideRatioOn  = subSideOn  / std::max(1.0e-9, subMidOn);
+        const double midPreserve  = subMidOn   / std::max(1.0e-9, subMidOff);
+
+        // Hard-left Hats (HF dominant): MONO_SUB=1 must keep stereo width intact!
+        double hatMidSq = 0.0, hatSideSq = 0.0;
+        {
+            auto owner = std::make_unique<OldSchoolBoxProcessor>();
+            auto& p = *owner;
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+            {
+                p.sequencer.setPattern(c, 0);
+                p.sequencer.solo[static_cast<size_t>(c)].store(false);
+            }
+            p.sequencer.setPattern(OsbBus::HAT, 0x0001);
+            setParam(p, ParamId::pan(OsbBus::HAT), 0.0f);
+            setParam(p, ParamId::MONO_SUB, 1.0f);
+            setParam(p, ParamId::MASTER_LIM_ON, 0.0f);
+            p.prepareToPlay(kSr, 256);
+            p.currentBpm.store(130.0f);
+            p.internalPlay.store(true);
+            juce::AudioBuffer<float> buf(2, 256);
+            juce::MidiBuffer midi;
+            for (int b = 0; b < 16; ++b)
+            {
+                buf.clear(); midi.clear();
+                p.processBlock(buf, midi);
+                for (int i = 0; i < 256; ++i)
+                {
+                    const double m = 0.5 * (buf.getSample(0, i) + buf.getSample(1, i));
+                    const double s = 0.5 * (buf.getSample(0, i) - buf.getSample(1, i));
+                    hatMidSq += m * m; hatSideSq += s * s;
+                }
+            }
+        }
+        const double hatWidth = std::sqrt(hatSideSq) / std::max(1.0e-9, std::sqrt(hatMidSq));
+        std::printf("  Real Mono-Maker <120 Hz: 80Hz Side/Mid off=%.3f on=%.3f midRatio=%.3f | hat Side/Mid=%.3f\n",
+                    sideRatioOff, sideRatioOn, midPreserve, hatWidth);
+        ok &= report(sideRatioOff > 0.90 && sideRatioOn < 0.25 && std::abs(midPreserve - 1.0) < 0.08 && hatWidth > 0.80,
+                     "Real Mono-Maker <120 Hz folds sub Side in OldSchoolBoxProcessor while keeping HF stereo & Mid intact");
     }
 
     // 7. LoopExporter::exportStems4Bars parity: Kick FX1 applied + 4-pad Sampler A stem non-silent
@@ -1495,7 +1606,7 @@ bool checkPhase5AuditClosure()
                      "exportStems4Bars applies ChannelInsertFx and renders active 4-pad Sampler stem");
     }
 
-    // 8. SidechainDucker fast attack (<0.5 ms) + SC_SYNC BPM scaling
+    // 8. SidechainDucker fast attack (<0.6 ms) + REAL SC_SYNC BPM scaling inside OldSchoolBoxProcessor
     {
         SidechainDucker sc;
         sc.prepare(kSr, 0.20f);
@@ -1503,31 +1614,61 @@ bool checkPhase5AuditClosure()
         float gAt06ms = 1.0f;
         const int n06 = static_cast<int>(0.0006 * kSr);
         for (int i = 0; i < n06; ++i) gAt06ms = sc.tick();
-        // BPM sync comparison via VoiceBank / SidechainDucker release formula: 1/4 beat * 0.45
-        auto gAt100ms = [](float bpm) {
-            SidechainDucker s;
-            const float rel = std::clamp((60.0f / bpm) * 1.0f * 0.45f, 0.015f, 0.80f);
-            s.prepare(kSr, rel);
-            s.trigger(0.90f);
-            float g = 1.0f;
-            for (int i = 0; i < static_cast<int>(0.100 * kSr); ++i) g = s.tick();
-            return g;
+
+        // Real OldSchoolBoxProcessor SC_SYNC = 4 (1/4 beat): Bass1 recovers faster at 180 BPM than 100 BPM
+        auto measureSyncedBassRecovery = [](float bpm) {
+            auto owner = std::make_unique<OldSchoolBoxProcessor>();
+            auto& p = *owner;
+            for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+            {
+                p.sequencer.setPattern(c, 0);
+                p.sequencer.solo[static_cast<size_t>(c)].store(false);
+            }
+            p.sequencer.setPattern(OsbBus::KICK,  0x0001);
+            p.sequencer.setPatternLength(OsbBus::KICK, 64);
+            p.sequencer.mute[OsbBus::KICK].store(true); // Ghost kick ducks Bass1 cleanly without Kick bleed!
+            p.sequencer.setPattern(OsbBus::BASS1, 0xFFFF);
+            p.sequencer.setBassSlidePattern(0, 0xFFFF);
+            setParam(p, ParamId::SC_GHOST, 1.0f);
+            setParam(p, ParamId::SC_BASS1, 0.95f);
+            setParam(p, ParamId::SC_BASS1_LOWBAND, 0.0f);
+            setParam(p, ParamId::SC_SYNC, 4.0f); // 1/4 beat
+            setParam(p, ParamId::BASS1_CUTOFF, 1800.0f);
+            setParam(p, ParamId::MASTER_LIM_ON, 0.0f);
+            p.prepareToPlay(kSr, 128);
+            p.currentBpm.store(bpm);
+            p.internalPlay.store(true);
+            juce::AudioBuffer<float> buf(2, 128);
+            juce::MidiBuffer midi;
+            double sq = 0.0;
+            int cnt = 0;
+            // Measure Bass1 RMS in [110..150 ms] window after Beat 1
+            for (int b = 0; b < 60; ++b)
+            {
+                buf.clear(); midi.clear();
+                p.processBlock(buf, midi);
+                const double tMs = (b * 128.0 / kSr) * 1000.0;
+                if (tMs >= 110.0 && tMs <= 150.0)
+                    for (int i = 0; i < 128; ++i) { const float v = buf.getSample(0, i); sq += v * v; ++cnt; }
+            }
+            return static_cast<float>(std::sqrt(sq / std::max(1, cnt)));
         };
-        const float g120 = gAt100ms(120.0f);
-        const float g180 = gAt100ms(180.0f);
-        std::printf("  SidechainDucker: g@0.6ms=%.3f | SC_SYNC 1/4 @100ms: 120bpm=%.3f 180bpm=%.3f\n", gAt06ms, g120, g180);
-        ok &= report(gAt06ms < 0.30f && g180 > g120 + 0.08f,
-                     "SidechainDucker attacks in <0.6 ms and SC_SYNC tracks BPM");
+        const float rms100 = measureSyncedBassRecovery(100.0f);
+        const float rms180 = measureSyncedBassRecovery(180.0f);
+        std::printf("  SidechainDucker g@0.6ms=%.3f | REAL SC_SYNC 1/4 Bass1 RMS @110-150ms: 100bpm=%.4f 180bpm=%.4f\n",
+                    gAt06ms, rms100, rms180);
+        ok &= report(gAt06ms < 0.30f && rms180 > rms100 * 1.15f,
+                     "SidechainDucker attacks in <0.6 ms and REAL SC_SYNC scales recovery with processor BPM");
     }
 
     // 9. ChaosSampleBus: pitch-up antialias (+12 st on 15 kHz sine), 44.1->96 kHz pitch invariance, clearPadCustomFile & Scene recall
     {
         // Build a 0.2 s 15 kHz sine WAV @ 44.1 kHz
-        const auto tmpWav = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("osb_p5_15k.wav");
+        const auto tmpWav = createCleanTempWav("osb_p5_15k.wav");
         {
             juce::AudioBuffer<float> wb(1, 8820);
             for (int i = 0; i < 8820; ++i)
-                wb.setSample(0, i, 0.8f * static_cast<float>(std::sin(2.0 * M_PI * 15000.0 * i / 44100.0)));
+                wb.setSample(0, i, 0.8f * static_cast<float>(std::sin(2.0 * Dsp::PI * 15000.0 * i / 44100.0)));
             juce::WavAudioFormat wf;
             if (auto st = std::unique_ptr<juce::OutputStream>(tmpWav.createOutputStream()))
                 if (auto w = wf.createWriterFor(st, juce::AudioFormatWriterOptions{}.withSampleRate(44100.0).withNumChannels(1).withBitsPerSample(24)))
@@ -1552,9 +1693,39 @@ bool checkPhase5AuditClosure()
         bus.clearPadCustomFile(0, 2);
         const bool clearedOk = !bus.pads[0].hasCustom.load() && bus.pads[0].bankIdx.load() == 2;
         tmpWav.deleteFile();
-        std::printf("  ChaosSampleBus +12st 15kHz alias RMS=%.4f (clean full-range), clearPadCustom=%d\n", aliasRms, (int)clearedOk);
-        ok &= report(loaded && aliasRms < 0.08 && clearedOk,
-                     "ChaosSampleBus suppresses +12 st pitch-up foldover and clears custom WAV cleanly");
+        std::printf("  ChaosSampleBus +12st 15kHz alias RMS=%.4f (limit < 0.025), clearPadCustom=%d\n", aliasRms, (int)clearedOk);
+        ok &= report(loaded && aliasRms < 0.025 && clearedOk,
+                     "ChaosSampleBus suppresses +12 st pitch-up foldover (<0.025 RMS) and clears custom WAV cleanly");
+
+        // 44.1 kHz -> 96 kHz sample-rate switch pitch invariance (1 kHz WAV must still play at ~1 kHz @ 96 kHz)
+        const auto tmp1k = createCleanTempWav("osb_p5_1k_44k.wav");
+        {
+            juce::AudioBuffer<float> wb(1, 17640);
+            for (int i = 0; i < 17640; ++i)
+                wb.setSample(0, i, 0.75f * static_cast<float>(std::sin(2.0 * Dsp::PI * 1000.0 * i / 44100.0)));
+            juce::WavAudioFormat wf;
+            if (auto st = std::unique_ptr<juce::OutputStream>(tmp1k.createOutputStream()))
+                if (auto w = wf.createWriterFor(st, juce::AudioFormatWriterOptions{}.withSampleRate(44100.0).withNumChannels(1).withBitsPerSample(24)))
+                    w->writeFromAudioSampleBuffer(wb, 0, wb.getNumSamples());
+        }
+        ChaosSampleBus busSr;
+        busSr.prepare(44100.0);
+        const bool l1k = busSr.loadPadCustomFile(0, tmp1k);
+        tmp1k.deleteFile();
+        busSr.prepare(96000.0); // Host switches sample rate from 44.1 -> 96 kHz!
+        busSr.triggerPad(0);
+        busSr.consumeManualTrigger(0);
+        std::vector<float> srOut(16384, 0.0f);
+        for (int i = 0; i < 16384; ++i)
+        {
+            float L = 0.0f, R = 0.0f;
+            busSr.process(L, R, 0.0f, 1.0f, 1.0f, 0.35f, false, true);
+            srOut[static_cast<size_t>(i)] = L;
+        }
+        const double f0 = spec::detectF0(srOut, 96000.0, 8192, 200.0, 4000.0, 2048);
+        std::printf("  ChaosSampleBus 44.1->96 kHz pitch invariance: 1000 Hz WAV -> %.1f Hz\n", f0);
+        ok &= report(l1k && std::abs(f0 - 1000.0) < 40.0,
+                     "ChaosSampleBus preserves exact WAV pitch across 44.1 kHz -> 96 kHz SR switch");
 
         // Scene capture/apply + XML round-trip for Sampler A/B state
         auto o1 = std::make_unique<OldSchoolBoxProcessor>();
@@ -1650,6 +1821,275 @@ bool checkPhase5AuditClosure()
 
     return ok;
 }
+
+bool checkAudit2Regressions()
+{
+    std::printf("\n[Audit 2 Regressions: DSP, Sidechain, Concurrency, State, Transport & Export]\n");
+    bool ok = true;
+
+    // 1. SlotOneShotFx: BeatRepeat 1/16 StepLock actually repeats + TapeStop click-free release + CombResonator DC < 0.005
+    {
+        SlotOneShotFx sfx;
+        sfx.prepare(kSr);
+        sfx.config[0].type.store(SlotOneShotFx::BeatRepeat);
+        sfx.config[0].mode.store(SlotOneShotFx::StepLock);
+        sfx.config[0].param.store(0.25f); // 1/16 slice
+        sfx.config[0].mix.store(1.0f);
+        // Trigger a 1-step (1/16) duration at 140 BPM (~4725 smp): must auto-extend to >= 2*sliceLen so repeat plays!
+        { float zL = 0.0f, zR = 0.0f; sfx.processSample(0, zL, zR, 140.0f, 0); }
+        sfx.triggerOneShot(0, 4725);
+        float repOutPk = 0.0f, prev = 0.0f, maxRelJump = 0.0f;
+        for (int i = 0; i < 12000; ++i)
+        {
+            const float env = (i < 4500) ? 1.0f : (i < 4725 ? static_cast<float>(4725 - i) / 225.0f : 0.0f);
+            float L = env * 0.6f * static_cast<float>(std::sin(2.0 * Dsp::PI * 330.0 * i / kSr));
+            float R = L;
+            sfx.processSample(0, L, R, 140.0f, 0);
+            if (i >= 5000 && i < 8800) repOutPk = std::max(repOutPk, std::abs(L));
+            if (i >= 9000 && i < 10200) maxRelJump = std::max(maxRelJump, std::abs(L - prev));
+            prev = L;
+        }
+
+        // TapeStop: release fade must be click-free (no 5 ms dry-snap jump)
+        sfx.config[1].type.store(SlotOneShotFx::TapeStop);
+        sfx.config[1].mode.store(SlotOneShotFx::StepLock);
+        sfx.config[1].mix.store(1.0f);
+        sfx.triggerOneShot(1, 5000);
+        float prevT = 0.0f, maxTapeJump = 0.0f;
+        for (int i = 0; i < 6500; ++i)
+        {
+            float L = 0.55f * static_cast<float>(std::sin(2.0 * Dsp::PI * 180.0 * i / kSr));
+            float R = L;
+            sfx.processSample(1, L, R, 140.0f, 0);
+            if (i >= 4800 && i <= 5600) maxTapeJump = std::max(maxTapeJump, std::abs(L - prevT));
+            prevT = L;
+        }
+
+        // CombResonator DC rejection with asymmetric rectified input
+        sfx.config[2].type.store(SlotOneShotFx::CombResonator);
+        sfx.config[2].mode.store(SlotOneShotFx::Latch);
+        sfx.config[2].mix.store(1.0f);
+        sfx.config[2].param.store(0.8f);
+        double dcSum = 0.0;
+        int dcCnt = 0;
+        for (int i = 0; i < 20000; ++i)
+        {
+            const float raw = (i < 2000) ? (0.4f + 0.3f * static_cast<float>(std::sin(2.0 * Dsp::PI * 220.0 * i / kSr))) : 0.0f;
+            float L = raw, R = raw;
+            sfx.processSample(2, L, R, 140.0f, 0);
+            if (i >= 4000) { dcSum += L; ++dcCnt; }
+        }
+        const double combDc = std::abs(dcSum / std::max(1, dcCnt));
+        std::printf("  SlotOneShotFx Audit2: BeatRepeat 1/16 repPk=%.3f relJump=%.4f | TapeStop relJump=%.4f | Comb DC=%.5f\n",
+                    repOutPk, maxRelJump, maxTapeJump, combDc);
+        ok &= report(repOutPk > 0.20f && maxRelJump < 0.08f && maxTapeJump < 0.08f && combDc < 0.005,
+                     "SlotOneShotFx BeatRepeat/TapeStop click-free release & CombResonator DC blocked");
+    }
+
+    // 2. ChannelInsertFx: DubDelay echo 2 survives inter-echo silence and hasAudibleTail() drains cleanly
+    {
+        ChannelInsertFx fx;
+        fx.prepare(kSr);
+        fx.setEnabled(OsbBus::TOM, 0, true); // TOM FX1 = 3/16 Dub Delay
+        float echo2Pk = 0.0f;
+        int drainedAt = -1;
+        // 3/16 @ 150 BPM = 0.30 s = 13230 smp; echo 1 @ ~0.30 s, echo 2 @ ~0.60 s (26460 smp)
+        for (int i = 0; i < 140000; ++i)
+        {
+            float L = (i < 300) ? (0.7f * static_cast<float>(std::sin(2.0 * Dsp::PI * 800.0 * i / kSr))) : 0.0f;
+            float R = L;
+            fx.processSample(OsbBus::TOM, L, R, 150.0f, 0.0);
+            if (i >= 25000 && i <= 29000) echo2Pk = std::max(echo2Pk, std::abs(L));
+            if (i > 40000 && !fx.hasAudibleTail(OsbBus::TOM) && drainedAt < 0) drainedAt = i;
+        }
+        std::printf("  ChannelInsertFx DubDelay echo2Pk=%.4f drainedAt=%d smp\n", echo2Pk, drainedAt);
+        ok &= report(echo2Pk > 0.02f && drainedAt > 0,
+                     "ChannelInsertFx DubDelay preserves echo 2 across silent gap and drains cleanly");
+    }
+
+    // 3. SidechainDucker: softer kick retrigger zero jump + idle curve switch zero ghost duck
+    {
+        SidechainDucker sc;
+        sc.prepare(kSr, 0.25f);
+        sc.trigger(0.95f); // strong hit -> gain drops near 0.05
+        float gBefore = 1.0f;
+        for (int i = 0; i < 600; ++i) gBefore = sc.tick();
+        sc.trigger(0.40f); // softer ghost hit while deeply ducked -> must NOT jump upward!
+        const float gAfter = sc.tick();
+        const float retriggerJump = gAfter - gBefore;
+
+        SidechainDucker idleSc;
+        idleSc.prepare(kSr, 0.15f);
+        idleSc.setCurve(0);
+        for (int i = 0; i < 100; ++i) idleSc.tick();
+        idleSc.setCurve(1); // switch to Linear while idle -> must stay 1.0!
+        float minIdleGain = 1.0f;
+        for (int i = 0; i < 100; ++i) minIdleGain = std::min(minIdleGain, idleSc.tick());
+        std::printf("  SidechainDucker: soft-retrigger jump=%.5f | idle curve switch minGain=%.4f\n",
+                    retriggerJump, minIdleGain);
+        ok &= report(retriggerJump < 0.02f && minIdleGain > 0.999f,
+                     "SidechainDucker softer retrigger has zero click jump and idle curve switch has zero ghost duck");
+    }
+
+    // 4. HatsVoice @ 32 kHz finite + BandIsolator recovers from NaN input
+    {
+        HatsVoice h32;
+        h32.prepare(32000.0);
+        h32.trigger(1.0f);
+        bool hatFinite = true;
+        float hatPk = 0.0f;
+        for (int i = 0; i < 2048; ++i)
+        {
+            const float s = h32.tick();
+            if (!std::isfinite(s)) hatFinite = false;
+            hatPk = std::max(hatPk, std::abs(s));
+        }
+
+        BandIsolator iso;
+        iso.prepare(kSr);
+        float bL[64], bR[64];
+        for (int i = 0; i < 64; ++i) { bL[i] = bR[i] = (i == 0) ? std::numeric_limits<float>::quiet_NaN() : 0.3f; }
+        iso.processBlock(bL, bR, 64, false, false, false);
+        bool isoFinite = true;
+        for (int i = 0; i < 64; ++i) isoFinite = isoFinite && std::isfinite(bL[i]) && std::isfinite(bR[i]);
+        std::printf("  HatsVoice@32kHz finite=%d pk=%.3f | BandIsolator NaN recovery=%d\n",
+                    (int)hatFinite, hatPk, (int)isoFinite);
+        ok &= report(hatFinite && hatPk > 0.05f && isoFinite,
+                     "HatsVoice @32 kHz stays finite and BandIsolator recovers cleanly from NaN");
+    }
+
+    // 5. Processor regressions: Glue GR meter @ 0% NY mix, setStateInformation -> RT Scene param recall,
+    //    loopMode 3/4 persistence, and XY_TARGET mid-stream switch
+    {
+        auto o1 = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p1 = *o1;
+        setParam(p1, ParamId::COMP_AMOUNT, 1.0f);
+        setParam(p1, ParamId::MASTER_COMP_MIX, 0.0f); // 0% wet -> applied GR must read ~0 dB!
+        p1.prepareToPlay(kSr, 256);
+        p1.currentBpm.store(130.0f);
+        p1.internalPlay.store(true);
+        juce::AudioBuffer<float> buf(2, 256);
+        juce::MidiBuffer midi;
+        float maxGrZeroMix = 0.0f;
+        for (int b = 0; b < 12; ++b)
+        {
+            buf.clear(); midi.clear();
+            p1.processBlock(buf, midi);
+            maxGrZeroMix = std::max(maxGrZeroMix, p1.analyzer.getCompGrDb());
+        }
+
+        // Save Scene 2 with distinctive MASTER_DRIVE=0.92 + loopMode=4, reload into p2, recall Scene 2 on RT path
+        setParam(p1, ParamId::MASTER_DRIVE, 0.92f);
+        p1.captureSceneParams(2);
+        setParam(p1, ParamId::MASTER_DRIVE, 0.05f);
+        p1.chaosBus.loopMode.store(4);
+        juce::MemoryBlock state;
+        p1.getStateInformation(state);
+
+        auto o2 = std::make_unique<OldSchoolBoxProcessor>();
+        auto& p2 = *o2;
+        p2.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        const int recalledLoopMode = p2.chaosBus.loopMode.load();
+        p2.applySceneParamsAudioThread(2);
+        const float recalledDrive = p2.apvts.getRawParameterValue(ParamId::MASTER_DRIVE)->load();
+
+        // XY_TARGET switch mid-stream produces finite, non-silent audio
+        p2.prepareToPlay(kSr, 128);
+        p2.internalPlay.store(true);
+        setParam(p2, ParamId::XY_HOLD, 1.0f);
+        bool xySwitchFinite = true;
+        for (int b = 0; b < 16; ++b)
+        {
+            setParam(p2, ParamId::XY_TARGET, static_cast<float>(b % Chaosillator::TargetCount));
+            juce::AudioBuffer<float> xb(2, 128);
+            xb.clear(); midi.clear();
+            p2.processBlock(xb, midi);
+            for (int i = 0; i < 128; ++i)
+                if (!std::isfinite(xb.getSample(0, i)) || !std::isfinite(xb.getSample(1, i)))
+                    xySwitchFinite = false;
+        }
+        std::printf("  Processor Audit2: GlueGR@0%%mix=%.3f dB | Scene2 drive=%.2f | loopMode=%d | xySwitchFinite=%d\n",
+                    maxGrZeroMix, recalledDrive, recalledLoopMode, (int)xySwitchFinite);
+        ok &= report(maxGrZeroMix < 0.05f && std::abs(recalledDrive - 0.92f) < 0.02f
+                     && recalledLoopMode == 4 && xySwitchFinite,
+                     "Glue GR respects NY mix, RT Scene recall restores loaded params, loopMode 4 persists, XY switch safe");
+    }
+
+    // 6. LoopExporter: MIDI PERC1/PERC2 notes (48/50) + prob==0 skipped + exportStems4Bars SlotOneShotFx parity
+    {
+        Sequencer seq;
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            seq.setPattern(c, 0);
+            seq.solo[static_cast<size_t>(c)].store(false);
+        }
+        seq.setStep(OsbBus::PERC1, 0, true);
+        seq.setStep(OsbBus::PERC2, 1, true);
+        seq.setStep(OsbBus::KICK,  2, true);
+        seq.setProbability(OsbBus::KICK, 2, 0); // prob==0 must NOT be exported!
+        const auto midF = LoopExporter::exportMidi4Bars(seq, 130.0f, 0.0f);
+        bool saw48 = false, saw50 = false, sawKick36 = false;
+        if (auto st = midF.createInputStream())
+        {
+            juce::MidiFile mf;
+            if (mf.readFrom(*st) && mf.getNumTracks() > 0)
+            {
+                const auto* tr = mf.getTrack(0);
+                for (int i = 0; i < tr->getNumEvents(); ++i)
+                {
+                    const auto& m = tr->getEventPointer(i)->message;
+                    if (m.isNoteOn())
+                    {
+                        if (m.getNoteNumber() == 48) saw48 = true;
+                        if (m.getNoteNumber() == 50) saw50 = true;
+                        if (m.getNoteNumber() == 36) sawKick36 = true;
+                    }
+                }
+            }
+        }
+        midF.deleteFile();
+        std::printf("  LoopExporter MIDI Audit2: PERC1(48)=%d PERC2(50)=%d prob0Kick(36)=%d\n",
+                    (int)saw48, (int)saw50, (int)sawKick36);
+        ok &= report(saw48 && saw50 && !sawKick36,
+                     "exportMidi4Bars exports PERC1=48, PERC2=50 and skips probability=0 steps");
+
+        // exportStems4Bars with SlotOneShotFx DubThrow on Snare
+        auto oStem = std::make_unique<OldSchoolBoxProcessor>();
+        auto& pSt = *oStem;
+        for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+        {
+            pSt.sequencer.setPattern(c, 0);
+            pSt.sequencer.solo[static_cast<size_t>(c)].store(false);
+        }
+        pSt.sequencer.setPattern(OsbBus::SNARE, 0x0001);
+        pSt.sequencer.setPatternLength(OsbBus::SNARE, 64);
+        pSt.sequencer.setFxLock(OsbBus::SNARE, 0, true);
+        pSt.slotFx.config[OsbBus::SNARE].type.store(SlotOneShotFx::DubThrow);
+        pSt.slotFx.config[OsbBus::SNARE].mode.store(SlotOneShotFx::StepLock);
+        const auto dirSfx = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("osb_audit2_stems_sfx");
+        dirSfx.deleteRecursively();
+        const int nSfx = LoopExporter::exportStems4Bars(
+            pSt.sequencer, pSt.apvts, 130.0f, kSr, dirSfx,
+            &pSt.chaosBus, &pSt.chaosBusB, &pSt.beatLfo, &pSt.channelFx,
+            &pSt.slotFx, &pSt.samplerMute, &pSt.samplerSolo);
+        float stemEchoPk = 0.0f;
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        if (auto r = std::unique_ptr<juce::AudioFormatReader>(fm.createReaderFor(dirSfx.getChildFile("02_SNARE_130bpm.wav"))))
+        {
+            const int nRead = static_cast<int>(std::min<int64_t>(r->lengthInSamples, 26000));
+            juce::AudioBuffer<float> sb(static_cast<int>(r->numChannels), nRead);
+            r->read(&sb, 0, nRead, 0, true, true);
+            for (int i = 14000; i < std::min(nRead, 20000); ++i) // 317..453 ms: 3/16 dub echo window
+                stemEchoPk = std::max(stemEchoPk, std::abs(sb.getSample(0, i)));
+        }
+        dirSfx.deleteRecursively();
+        std::printf("  exportStems4Bars SlotOneShotFx Snare DubThrow echo=%.4f (stems=%d)\n", stemEchoPk, nSfx);
+        ok &= report(nSfx >= 8 && stemEchoPk > 0.02f,
+                     "exportStems4Bars renders SlotOneShotFx Step-Lock DubThrow echo into Snare stem");
+    }
+
+    return ok;
+}
 } // namespace
 
 int main()
@@ -1667,6 +2107,7 @@ int main()
     ok &= checkPhase3SamplersAndChaosillator();
     ok &= checkPhase4SlotOneShotFx();
     ok &= checkPhase5AuditClosure();
+    ok &= checkAudit2Regressions();
     std::printf("\n%s: p0_quality_probe\n", ok ? "PASS" : "FAIL");
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

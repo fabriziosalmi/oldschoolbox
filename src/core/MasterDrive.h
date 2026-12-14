@@ -45,8 +45,13 @@ public:
         }
         wasActive = true;
 
-        L = processOversampled(L, upL, dnL, dcPrevL, dcOutL, chL, amount);
-        R = processOversampled(R, upR, dnR, dcPrevR, dcOutR, chR, amount);
+        const float outL = processOversampled(L, upL, dnL, dcPrevL, dcOutL, chL, amount);
+        const float outR = processOversampled(R, upR, dnR, dcPrevR, dcOutR, chR, amount);
+        // Smooth 0..1 crossfade across [0, 0.05] prevents phase-step click when leaving bypass,
+        // while keeping dry/wet blending 100% inside the 2x domain for amount >= 0.05 (zero HF comb notches).
+        const float engage = std::min(1.0f, amount * 20.0f);
+        L = L + engage * (outL - L);
+        R = R + engage * (outR - R);
     }
 
 private:
@@ -109,18 +114,22 @@ private:
                              float& dcPrev, float& dcOut,
                              ShaperState& st, float amount) noexcept
     {
+        const float engage = std::min(1.0f, amount * 20.0f);
         float u0 = 0.0f, u1 = 0.0f;
         up.upsample(x, u0, u1);
 
-        const float y0 = saturateMackie(u0, amount, st);
-        const float y1 = saturateMackie(u1, amount, st);
+        // Blend dry and saturated INSIDE the 2x HalfBand2x domain so both paths share
+        // identical allpass phase (eliminates HF comb notches at low drive amounts).
+        const float s0 = saturateMackie(u0, amount, st);
+        const float s1 = saturateMackie(u1, amount, st);
+        const float y0 = u0 + engage * (s0 - u0);
+        const float y1 = u1 + engage * (s1 - u1);
         const float y  = dn.downsample(y0, y1);
 
         // Post-saturation DC blocker (~14 Hz)
         dcOut = (y - dcPrev) + dcAlpha * dcOut;
         dcPrev = y;
-        const float engage = std::min(1.0f, amount * 20.0f);
-        return x + engage * (dcOut - x);
+        return dcOut;
     }
 
     double sampleRate = 44100.0;

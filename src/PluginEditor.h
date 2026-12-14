@@ -92,7 +92,9 @@ private:
     juce::TextButton samplerMuteBtn[2];
     juce::TextButton samplerSoloBtn[2];
     juce::TextButton samplerFxBtn[2];
+    std::array<int, 2> lastSamplerFxType { SlotOneShotFx::DubThrow, SlotOneShotFx::DubThrow };
     void showSamplerFxMenu(int deckIdx);
+    void showExportMenu();
     juce::TextButton samplerStopBtn[2];
     juce::TextButton samplerWavBtn[2];
     juce::TextButton samplerDuckBtn[2];
@@ -172,6 +174,7 @@ private:
 
     int lastDrawnActive = -1;
     int lastDrawnQueued = -2;
+    bool lastDrawnRevertQueued = false;
     int64_t lastDrawnFillBar = -2;
     int lastDrawnSyncDiv = -1;
     int lastDrawnChaosBank = -1;

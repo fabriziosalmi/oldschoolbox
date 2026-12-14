@@ -44,6 +44,7 @@ public:
 
     void triggerMuteToggle(int ch);
     void setBpmNudgePtr(std::atomic<float>* p) { bpmNudgePtr = p; }
+    void setSceneLock(juce::SpinLock* lock) noexcept { sceneLockPtr = lock; }
     void recordTapTempo();
     void syncGhosts(juce::AudioProcessorValueTreeState& apvts, const juce::ValueTree& savedState);
 
@@ -174,6 +175,7 @@ private:
     static constexpr int SCOPE_HIST = 4;
     std::array<std::array<float, OutputAnalyzer::SCOPE_SIZE>, SCOPE_HIST> scopeHistory {};
     int scopeHistWrite = 0;
+    bool lastScopeWasKick = false;
 
     // Per-channel optical trigger meter + 500ms Peak-Hold (#16)
     std::array<std::array<float, VISIBLE_STEPS>, NUM_CH> stepLedGlow {};
@@ -193,11 +195,15 @@ private:
     DragMode dragMode     = DragMode::None;
     int      dragCh       = -1;
     int      dragStep     = -1;
+    int      dragStartX   = 0;
     int      dragStartY   = 0;
     int      dragStartVal = 0;
+    bool     dragStepInitiallyOn = false;
     float    dragStartBpm = 155.0f;
+    juce::SpinLock*  sceneLockPtr = nullptr;
     ChannelInsertFx* channelFxPtr = nullptr;
     SlotOneShotFx*   slotFxPtr    = nullptr;
+    std::array<int, NUM_CH> lastSlotFxType;
     std::array<juce::TextButton, NUM_CH> fx1Buttons;
     std::array<juce::TextButton, NUM_CH> fx2Buttons;
     std::array<juce::TextButton, NUM_CH> oneShotButtons;

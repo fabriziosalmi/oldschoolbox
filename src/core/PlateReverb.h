@@ -78,10 +78,13 @@ public:
         inHpAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 160.0 / sampleRate));
         inBwAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 8500.0 / sampleRate));
         dcAlpha   = static_cast<float>(std::exp(-Dsp::TWO_PI * 18.0 / sampleRate));
+        paramSmooth = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate)));
         lfoIncL   = static_cast<float>(Dsp::TWO_PI * 0.55 / sampleRate);
         lfoIncR   = static_cast<float>(Dsp::TWO_PI * 0.73 / sampleRate);
 
         setParams(lastSize, lastDamp);
+        smDecay = decay;
+        smDampAlpha = dampAlpha;
         reset();
     }
 
@@ -136,22 +139,25 @@ public:
         const float modL = fastSin(lfoPhaseL) * modExcursion;
         const float modR = fastSin(lfoPhaseR) * modExcursion;
 
-        // 4. Figure-8 Cross-Coupled Stereo Plate Tank
+        // 4. Figure-8 Cross-Coupled Stereo Plate Tank (smoothed decay & damping)
+        smDecay     += paramSmooth * (decay     - smDecay);
+        smDampAlpha += paramSmooth * (dampAlpha - smDampAlpha);
+
         // Left tank fed by diffused input + Right tank output
-        float sL = fastTanh(x + tankOutR * decay);
+        float sL = fastTanh(x + tankOutR * smDecay);
         sL = tickModAllpass(tankModApL, sL, -0.70f, modL);
         const float d1L = tickDelay(tankDel1L, sL);
-        dampStateL += dampAlpha * (d1L - dampStateL);
-        float sL2 = dampStateL * decay;
+        dampStateL += smDampAlpha * (d1L - dampStateL);
+        float sL2 = dampStateL * smDecay;
         sL2 = tickAllpass(tankDecApL, sL2, 0.50f);
         tankOutL = tickDelay(tankDel2L, sL2);
 
         // Right tank fed by diffused input + Left tank output
-        float sR = fastTanh(x + tankOutL * decay);
+        float sR = fastTanh(x + tankOutL * smDecay);
         sR = tickModAllpass(tankModApR, sR, -0.70f, modR);
         const float d1R = tickDelay(tankDel1R, sR);
-        dampStateR += dampAlpha * (d1R - dampStateR);
-        float sR2 = dampStateR * decay;
+        dampStateR += smDampAlpha * (d1R - dampStateR);
+        float sR2 = dampStateR * smDecay;
         sR2 = tickAllpass(tankDecApR, sR2, 0.50f);
         tankOutR = tickDelay(tankDel2R, sR2);
 
@@ -260,6 +266,9 @@ private:
     float  lastDamp     = 0.35f;
     float  decay        = 0.65f;
     float  dampAlpha    = 0.35f;
+    float  smDecay      = 0.65f;
+    float  smDampAlpha  = 0.35f;
+    float  paramSmooth  = 0.0045f;
     float  inHpAlpha    = 0.977f;
     float  inBwAlpha    = 0.70f;
     float  dcAlpha      = 0.997f;
