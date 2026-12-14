@@ -28,6 +28,10 @@ Run the full test and DSP probe suite after any change:
 ./build/master_output_probe
 ```
 
+## Releases
+
+Set the version in `CMakeLists.txt` and write its `CHANGELOG.md` section, then run `python3 scripts/sync_citation.py` before the tag: it moves `CITATION.cff` to that version and day. CI fails when it was not run.
+
 ## Pull Requests
 
 - Use Conventional Commits with scope (for example: `feat(dsp):`, `fix(ui):`, `docs:`).
