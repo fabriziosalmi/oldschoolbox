@@ -109,10 +109,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     addF(ParamId::BASS2_DECAY,  "Bass2 Decay",   0.01f, 1.f,    0.001f, 0.20f);
     addF(ParamId::BASS2_ACCENT, "Bass2 Accent",  0.f,  1.f,     0.01f, 0.50f);
 
-    // ── Sidechain (kick → bass ducking) ──
-    addF(ParamId::SC_BASS1,   "SC Bass1 Amt",  0.f, 1.f,   0.01f, 0.50f);
-    addF(ParamId::SC_BASS2,   "SC Bass2 Amt",  0.f, 1.f,   0.01f, 0.30f);
-    addF(ParamId::SC_RELEASE, "SC Release",     0.01f, 0.5f, 0.001f, 0.15f);
+    // ── Sidechain (kick → bass/FX/sampler/tom ducking) ──
+    addF(ParamId::SC_BASS1,         "SC Bass1 Amt",    0.f, 1.f,    0.01f,  0.50f);
+    addF(ParamId::SC_BASS2,         "SC Bass2 Amt",    0.f, 1.f,    0.01f,  0.30f);
+    addF(ParamId::SC_RELEASE,       "SC Release",      0.01f, 0.5f, 0.001f, 0.15f);
+    addF(ParamId::SC_HOLD,          "SC Hold",         0.f, 0.080f, 0.001f, 0.0f);
+    layout.add(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{ ParamId::SC_CURVE, 1 }, "SC Curve", 0, 3, 0));
+    layout.add(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{ ParamId::SC_SYNC, 1 }, "SC Sync", 0, 5, 0));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::SC_GHOST, 1 }, "SC Ghost Kick", true));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::SC_BASS1_LOWBAND, 1 }, "SC Bass1 Low-Band", true));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::SC_BASS2_LOWBAND, 1 }, "SC Bass2 Low-Band", false));
+    addF(ParamId::SC_SHELF_HZ,      "SC Shelf Hz",     80.f, 320.f, 1.f,    150.f);
+    addF(ParamId::SC_FX_DEPTH,      "SC FX Depth",     0.f, 1.f,    0.01f,  0.45f);
+    addF(ParamId::SC_SAMPLER_DEPTH, "SC Sampler Depth", 0.f, 1.f,   0.01f,  0.45f);
+    addF(ParamId::SC_TOM_DEPTH,     "SC Tom/Perc Depth", 0.f, 1.f,  0.01f,  0.0f);
 
     // ── Global ──
     addF(ParamId::SWING, "Swing", 0.f, 1.f, 0.01f, 0.f);
@@ -155,8 +170,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     addF(ParamId::CHAOS_DENSITY, "Chaos Density", 0.f, 1.f, 0.01f, 0.45f);
     addF(ParamId::CHAOS_GATE,    "Chaos Gate",    0.f, 1.f, 0.01f, 0.50f);
     addF(ParamId::CHAOS_GRIT,    "Chaos Grit",    0.f, 1.f, 0.01f, 0.45f);
-    addF(ParamId::CHAOS_PITCH,   "Chaos Pitch",   0.f, 1.f, 0.01f, 0.40f);
+    addF(ParamId::CHAOS_PITCH,   "Chaos Pitch",   0.f, 1.f, 0.01f, 0.35f);
     addF(ParamId::CHAOS_VOL,     "Chaos Volume",  0.f, 1.f, 0.01f, 0.65f);
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::CHAOS_CLEAN, 1 }, "Sampler A Clean", false));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::CHAOS_DUCK, 1 }, "Sampler A Duck", true));
 
     layout.add(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamId::CHAOS_B_ENABLE, 1 }, "Sampler B Bus", false));
@@ -165,8 +184,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     addF(ParamId::CHAOS_B_DENSITY, "Sampler B Density", 0.f, 1.f, 0.01f, 0.40f);
     addF(ParamId::CHAOS_B_GATE,    "Sampler B Gate",    0.f, 1.f, 0.01f, 0.50f);
     addF(ParamId::CHAOS_B_GRIT,    "Sampler B Grit",    0.f, 1.f, 0.01f, 0.35f);
-    addF(ParamId::CHAOS_B_PITCH,   "Sampler B Pitch",   0.f, 1.f, 0.01f, 0.45f);
+    addF(ParamId::CHAOS_B_PITCH,   "Sampler B Pitch",   0.f, 1.f, 0.01f, 0.35f);
     addF(ParamId::CHAOS_B_VOL,     "Sampler B Volume",  0.f, 1.f, 0.01f, 0.65f);
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::CHAOS_B_CLEAN, 1 }, "Sampler B Clean", false));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::CHAOS_B_DUCK, 1 }, "Sampler B Duck", true));
+
+    // Chaosillator XY Pad (automatable & MIDI-learnable)
+    addF(ParamId::XY_X,   "XY Pad X",   0.f, 1.f, 0.005f, 0.50f);
+    addF(ParamId::XY_Y,   "XY Pad Y",   0.f, 1.f, 0.005f, 0.50f);
+    addF(ParamId::XY_MIX, "XY Pad Mix", 0.f, 1.f, 0.01f,  1.00f);
+    layout.add(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{ ParamId::XY_MODE, 1 }, "XY Mode", 0, 3, 0));
+    layout.add(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{ ParamId::XY_TARGET, 1 }, "XY Target", 0, 12, 0));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::XY_HOLD, 1 }, "XY Hold", false));
 
     // Live Dub-Throw + Spiral FX Drive + Master Mono-Maker < 120 Hz + Bipolar DJ Isolator ("WASH")
     layout.add(std::make_unique<juce::AudioParameterBool>(
@@ -182,6 +216,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout create()
     layout.add(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ ParamId::ISO_KILL_HIGH, 1 }, "Kill High", false));
     addF(ParamId::MASTER_VOL, "Master Volume", 0.f, 1.25f, 0.005f, 1.0f);
+    addF(ParamId::MASTER_CLIP, "Master Pre-Clip", 0.f, 1.f, 0.01f, 0.0f);
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::MASTER_LIM_ON, 1 }, "Master Limiter", true));
+    addF(ParamId::MASTER_LIM_CEIL, "Master Ceiling", -3.0f, -0.3f, 0.1f, -0.3f);
+    addF(ParamId::MASTER_LIM_TRIM, "Master Lim Trim", -6.0f, 6.0f, 0.1f, 0.0f);
+    addF(ParamId::MASTER_COMP_MIX, "Glue NY Mix", 0.f, 1.f, 0.01f, 1.0f);
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::MASTER_DRIVE_POST, 1 }, "Drive Post-FX", false));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::MASTER_FX_BYPASS, 1 }, "Master FX Bypass", false));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::MASTER_MONO_CHECK, 1 }, "Master Mono Check", false));
+    layout.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ ParamId::MASTER_DIM, 1 }, "Master Dim -18dB", false));
 
     return layout;
 }

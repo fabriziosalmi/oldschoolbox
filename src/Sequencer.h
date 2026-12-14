@@ -14,6 +14,7 @@ struct Sequencer
     Sequencer()
     {
         for (auto& p : patterns)       p.store(0, std::memory_order_relaxed);
+        for (auto& f : fxLockMask)     f.store(0, std::memory_order_relaxed);
         for (auto& m : mute)           m.store(false, std::memory_order_relaxed);
         for (auto& s : solo)           s.store(false, std::memory_order_relaxed);
         solo[0].store(true, std::memory_order_relaxed); // Default: Kick in Solo ready to jam
@@ -75,6 +76,23 @@ struct Sequencer
 
     uint64_t getPattern(int ch) const { return validChannel(ch) ? patterns[chIndex(ch)].load(std::memory_order_acquire) : 0; }
     void     setPattern(int ch, uint64_t pat) { if (validChannel(ch)) patterns[chIndex(ch)].store(pat, std::memory_order_release); }
+
+    // ── Per-Step One-Shot FX Step-Lock (Elektron-style 64-step mask) ─────────
+    bool     getFxLock(int ch, int step) const { return valid(ch, step) && (((fxLockMask[chIndex(ch)].load(std::memory_order_acquire) >> step) & 1ULL) != 0); }
+    void     setFxLock(int ch, int step, bool on)
+    {
+        if (!valid(ch, step)) return;
+        const uint64_t mask = 1ULL << step;
+        if (on) fxLockMask[chIndex(ch)].fetch_or(mask, std::memory_order_acq_rel);
+        else    fxLockMask[chIndex(ch)].fetch_and(~mask, std::memory_order_acq_rel);
+    }
+    void     toggleFxLock(int ch, int step)
+    {
+        if (!valid(ch, step)) return;
+        fxLockMask[chIndex(ch)].fetch_xor(1ULL << step, std::memory_order_acq_rel);
+    }
+    uint64_t getFxLockPattern(int ch) const { return validChannel(ch) ? fxLockMask[chIndex(ch)].load(std::memory_order_acquire) : 0; }
+    void     setFxLockPattern(int ch, uint64_t mask) { if (validChannel(ch)) fxLockMask[chIndex(ch)].store(mask, std::memory_order_release); }
 
     // ── Velocity ─────────────────────────────────────────────────────────────
 
@@ -163,6 +181,7 @@ struct Sequencer
         if (ch >= 0 && ch < NUM_CHANNELS)
         {
             patterns[chIndex(ch)].store(0, std::memory_order_release);
+            fxLockMask[chIndex(ch)].store(0, std::memory_order_release);
             if (ch >= 6) { // bass channels
                 const int bi = ch - 6;
                 bassSlide[biIndex(bi)].store(0, std::memory_order_release);
@@ -497,6 +516,7 @@ private:
     static std::size_t biIndex(int bi) { return static_cast<std::size_t>(bi); }
 
     std::array<std::atomic<uint64_t>, NUM_CHANNELS>                          patterns {};
+    std::array<std::atomic<uint64_t>, NUM_CHANNELS>                          fxLockMask {};
     std::array<std::array<std::atomic<uint8_t>, MAX_STEPS>, NUM_CHANNELS>    velocities;
     std::array<std::array<std::atomic<uint8_t>, MAX_STEPS>, NUM_CHANNELS>    probabilities;
     std::array<std::array<std::atomic<int8_t>,  MAX_STEPS>, NUM_CHANNELS>    microTiming;

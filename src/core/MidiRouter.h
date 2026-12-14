@@ -17,7 +17,9 @@ struct MidiRouter
     static void process(const juce::MidiBuffer& midi, VoiceBank& voices,
                         TransportSync::EventQueue* outQueue = nullptr, int numSamples = 0,
                         Sequencer* seq = nullptr, std::atomic<bool>* internalPlay = nullptr,
-                        Scenes::Snapshot* preFillSnapshot = nullptr)
+                        Scenes::Snapshot* preFillSnapshot = nullptr,
+                        juce::SpinLock* sceneLock = nullptr,
+                        std::array<int, 2>* heldBassNotes = nullptr)
     {
         const int maxOffset = std::max(0, numSamples - 1);
         for (const auto meta : midi)
@@ -34,8 +36,15 @@ struct MidiRouter
                     const int n = msg.getNoteNumber();
                     if (n >= 36 && n <= 43)
                     {
-                        const auto c = static_cast<size_t>(n - 36);
-                        seq->mute[c].store(!seq->mute[c].load(std::memory_order_relaxed), std::memory_order_release);
+                        const int c = n - 36;
+                        if (seq->isPlaying.load(std::memory_order_relaxed)
+                            && seq->quantizeMode.load(std::memory_order_relaxed) > 0)
+                            seq->queuedMuteMask.fetch_xor(static_cast<uint8_t>(1u << c), std::memory_order_acq_rel);
+                        else
+                        {
+                            const auto ci = static_cast<size_t>(c);
+                            seq->mute[ci].store(!seq->mute[ci].load(std::memory_order_relaxed), std::memory_order_release);
+                        }
                     }
                     else if (n >= 44 && n <= 51)
                     {
@@ -49,15 +58,34 @@ struct MidiRouter
                     else if (n == 56)
                     {
                         const int64_t cur = seq->fillStartBar.load(std::memory_order_relaxed);
+                        const int64_t cb  = seq->currentBar.load(std::memory_order_acquire);
                         if (cur >= 0)
                         {
+                            // Cancelling an active fill mid-bar restores preFillSnapshot patterns immediately
+                            if (cur == cb && preFillSnapshot != nullptr)
+                            {
+                                const bool locked = (sceneLock == nullptr) || sceneLock->tryEnter();
+                                if (locked)
+                                {
+                                    for (int c = 0; c < Sequencer::NUM_CHANNELS; ++c)
+                                        if (!seq->autoVar[static_cast<size_t>(c)].load(std::memory_order_relaxed))
+                                            seq->setPattern(c, preFillSnapshot->patterns[c]);
+                                    if (sceneLock != nullptr) sceneLock->exit();
+                                }
+                            }
                             seq->fillStartBar.store(-1, std::memory_order_release);
                         }
                         else
                         {
                             if (preFillSnapshot != nullptr)
-                                Scenes::capture(*preFillSnapshot, *seq);
-                            const int64_t cb = seq->currentBar.load(std::memory_order_acquire);
+                            {
+                                const bool locked = (sceneLock == nullptr) || sceneLock->tryEnter();
+                                if (locked)
+                                {
+                                    Scenes::capture(*preFillSnapshot, *seq);
+                                    if (sceneLock != nullptr) sceneLock->exit();
+                                }
+                            }
                             seq->fillStartBar.store(std::max<int64_t>(0, cb + 1), std::memory_order_release);
                         }
                     }
@@ -132,6 +160,8 @@ struct MidiRouter
                 if (ch == MidiMap::BASS1_CH || ch == MidiMap::BASS2_CH)
                 {
                     const int bi = (ch == MidiMap::BASS1_CH) ? 0 : 1;
+                    if (heldBassNotes != nullptr)
+                        (*heldBassNotes)[static_cast<size_t>(bi)] = note;
                     if (outQueue != nullptr)
                         outQueue->push({ pos, OsbBus::BASS1 + bi, TransportSync::ScheduledEvent::Type::MidiBassNoteOn, vel, note, false, false });
                     else
@@ -144,6 +174,15 @@ struct MidiRouter
                 if (ch == MidiMap::BASS1_CH || ch == MidiMap::BASS2_CH)
                 {
                     const int bi = (ch == MidiMap::BASS1_CH) ? 0 : 1;
+                    const int note = msg.getNoteNumber();
+                    // Legato safety: ignore stale note-off from an earlier note when a newer note is held
+                    if (heldBassNotes != nullptr)
+                    {
+                        const int curHeld = (*heldBassNotes)[static_cast<size_t>(bi)];
+                        if (curHeld >= 0 && curHeld != note)
+                            continue;
+                        (*heldBassNotes)[static_cast<size_t>(bi)] = -1;
+                    }
                     if (outQueue != nullptr)
                         outQueue->push({ pos, OsbBus::BASS1 + bi, TransportSync::ScheduledEvent::Type::BassNoteOff, 0.0f, 0, false, false });
                     else

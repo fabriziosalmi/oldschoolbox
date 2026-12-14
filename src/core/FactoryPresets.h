@@ -381,7 +381,7 @@ namespace FactoryPresets
                     { ParamId::DELAY_SYNC,    4.0f  }, { ParamId::DELAY_FB,      0.46f },
                     { ParamId::DELAY_MIX,     0.18f }, { ParamId::TIGHT,         1.0f  },
                 },
-                -3.7f  // loudness trim (dB) to kLoudnessTargetLufs
+                -2.4f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Hardtek 185",
@@ -397,7 +397,7 @@ namespace FactoryPresets
                     { ParamId::BASS2_RESO,    0.74f }, { ParamId::MASTER_DRIVE,  0.52f },
                     { ParamId::COMP_AMOUNT,   0.58f }, { ParamId::TIGHT,         1.0f  },
                 },
-                -2.8f  // loudness trim (dB) to kLoudnessTargetLufs
+                -1.6f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Tribecore 190",
@@ -413,7 +413,7 @@ namespace FactoryPresets
                     { ParamId::MASTER_DRIVE,  0.65f }, { ParamId::COMP_AMOUNT,   0.62f },
                     { ParamId::TIGHT,         1.0f  },
                 },
-                -4.5f  // loudness trim (dB) to kLoudnessTargetLufs
+                -2.0f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Jungletek / Raggatek",
@@ -447,7 +447,7 @@ namespace FactoryPresets
                     { ParamId::DELAY_MIX,     0.34f }, { ParamId::REVERB_SIZE,   0.78f },
                     { ParamId::REVERB_MIX,    0.28f }, { ParamId::TIGHT,         1.0f  },
                 },
-                1.2f  // loudness trim (dB) to kLoudnessTargetLufs
+                0.2f  // loudness trim (dB) to kLoudnessTargetLufs
             },
             Preset{
                 "Detroit Techno",

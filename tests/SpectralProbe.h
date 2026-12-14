@@ -15,6 +15,8 @@
 
 namespace spec
 {
+constexpr double kPi = 3.14159265358979323846;
+
 inline bool isPow2(int n) { return n > 0 && (n & (n - 1)) == 0; }
 
 // Iterative Cooley-Tukey radix-2 FFT (in place). size must be a power of 2.
@@ -30,7 +32,7 @@ inline void fft(std::vector<std::complex<double>>& a, bool inverse)
     }
     for (int len = 2; len <= n; len <<= 1)
     {
-        const double ang = 2.0 * M_PI / len * (inverse ? 1.0 : -1.0);
+        const double ang = 2.0 * kPi / len * (inverse ? 1.0 : -1.0);
         const std::complex<double> wlen(std::cos(ang), std::sin(ang));
         for (int i = 0; i < n; i += len)
         {
@@ -58,7 +60,7 @@ inline std::vector<double> magSpectrum(const std::vector<float>& x, int fftSize,
     {
         const int idx = offset + i;
         const double s = (idx < static_cast<int>(x.size())) ? static_cast<double>(x[static_cast<size_t>(idx)]) : 0.0;
-        const double w = 0.5 - 0.5 * std::cos(2.0 * M_PI * i / (fftSize - 1));  // Hann
+        const double w = 0.5 - 0.5 * std::cos(2.0 * kPi * i / (fftSize - 1));  // Hann
         buf[static_cast<size_t>(i)] = { s * w, 0.0 };
     }
     fft(buf, false);
@@ -121,14 +123,14 @@ inline std::vector<float> decimateFir(const std::vector<float>& x, int factor, d
 {
     const int taps = 32 * factor | 1;
     std::vector<double> h(static_cast<size_t>(taps));
-    const double wc = 2.0 * M_PI * fcHz / srHigh;
+    const double wc = 2.0 * kPi * fcHz / srHigh;
     const double m = (taps - 1) / 2.0;
     double sum = 0.0;
     for (int i = 0; i < taps; ++i)
     {
         const double t = i - m;
-        const double sinc = (std::abs(t) < 1e-9) ? (wc / M_PI) : (std::sin(wc * t) / (M_PI * t));
-        const double w = 0.42 - 0.5 * std::cos(2.0 * M_PI * i / (taps - 1)) + 0.08 * std::cos(4.0 * M_PI * i / (taps - 1));
+        const double sinc = (std::abs(t) < 1e-9) ? (wc / kPi) : (std::sin(wc * t) / (kPi * t));
+        const double w = 0.42 - 0.5 * std::cos(2.0 * kPi * i / (taps - 1)) + 0.08 * std::cos(4.0 * kPi * i / (taps - 1));
         h[static_cast<size_t>(i)] = sinc * w;
         sum += h[static_cast<size_t>(i)];
     }

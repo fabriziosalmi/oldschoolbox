@@ -86,9 +86,21 @@ private:
     std::unique_ptr<juce::Slider> masterVolFader;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterVolAttachment;
 
-    // Chaos Sample Bus A & B controls (symmetric bottom-left & bottom-right 416px bays)
+    // Chaos Sample Bus A & B controls (symmetric bottom-left & bottom-right 424px bays)
     juce::TextButton chaosEnableButton, chaosBEnableButton;
     juce::TextButton chaosOpenButton, chaosBOpenButton;
+    juce::TextButton samplerMuteBtn[2];
+    juce::TextButton samplerSoloBtn[2];
+    juce::TextButton samplerFxBtn[2];
+    std::array<int, 2> lastSamplerFxType { SlotOneShotFx::DubThrow, SlotOneShotFx::DubThrow };
+    void showSamplerFxMenu(int deckIdx);
+    void showExportMenu();
+    juce::TextButton samplerStopBtn[2];
+    juce::TextButton samplerWavBtn[2];
+    juce::TextButton samplerDuckBtn[2];
+    juce::TextButton samplerCleanBtn[2];
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> samplerDuckAtt[2];
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> samplerCleanAtt[2];
     juce::TextButton chaosTrigButton;
     juce::TextButton chaosLoopButton;
     juce::TextButton chaosRevButton;
@@ -104,6 +116,22 @@ private:
 
     bool masterFlipped = false;
     juce::TextButton masterFlipButton;
+    juce::TextButton masterFxBypassButton;
+    juce::TextButton masterLimButton;
+    juce::TextButton masterMonoCheckButton;
+    juce::TextButton masterDimButton;
+    juce::TextButton masterPanicButton;
+    juce::TextButton masterDrivePostButton;
+    juce::TextButton masterClipButton;
+    juce::TextButton masterCompMixButton;
+    juce::TextButton masterScButton;
+    void showSidechainMenu(juce::Component* target);
+    void showLimiterMenu();
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterFxBypassAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterLimAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterMonoCheckAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterDimAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterDrivePostAtt;
 
     // Master FX extra controls + Top-bar THEME switch
     juce::TextButton dubThrowButton;
@@ -146,6 +174,7 @@ private:
 
     int lastDrawnActive = -1;
     int lastDrawnQueued = -2;
+    bool lastDrawnRevertQueued = false;
     int64_t lastDrawnFillBar = -2;
     int lastDrawnSyncDiv = -1;
     int lastDrawnChaosBank = -1;
@@ -159,12 +188,12 @@ private:
     float masterMeterL = 0.0f, masterMeterR = 0.0f;
     float masterPeakHoldL = 0.0f, masterPeakHoldR = 0.0f;
     int   masterPeakTicksL = 0, masterPeakTicksR = 0;
+    int   masterLoudnessMode = 0; // 0=LUFS-S, 1=LUFS-M, 2=LUFS-I, 3=dBTP max
+    bool  masterClipLatched  = false;
     double bootStartMs = 0.0;
     bool   bootDone    = false;
     SpaceColours::NegativeInvertEffect negativeFx;
     bool   negativeEffectAttached = false;
-    std::array<double, 4> tapTimesMs {};
-    int    tapCount    = 0;
     uint32_t lastMidiInCount = 0;
     int      midiInFlashTicks = 0;
     int      lastDisplayedQntMode = -1;

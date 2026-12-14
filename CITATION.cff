@@ -2,7 +2,7 @@ cff-version: 1.2.0
 type: software
 message: "If you use oldschoolbox in research, benchmarks, or production documentation, please cite it as below."
 title: "oldschoolbox"
-abstract: "8-channel procedural groovebox VST3/AU plugin + standalone (Win, Mac, Linux)"
+abstract: "Procedural Acid and Free Tekno groovebox (8 synthesized voices + dual 4-pad Sampler A/B) VST3/AU plugin + standalone (Win, Mac, Linux)"
 authors:
   - family-names: "Salmi"
     given-names: "Fabrizio"
@@ -10,8 +10,8 @@ authors:
 repository-code: "https://github.com/fabriziosalmi/oldschoolbox"
 url: "https://github.com/fabriziosalmi/oldschoolbox"
 license: "MIT"
-version: "0.9.7"
-date-released: "2026-12-08"
+version: "0.9.8"
+date-released: "2026-12-14"
 keywords:
   - "303"
   - "909"

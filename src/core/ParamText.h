@@ -19,7 +19,7 @@
 // Anything else on a 0..1 range is an amount and reads as percent.
 namespace ParamText
 {
-    enum class Kind { Percent, Hz, Cutoff, Seconds, Gain, Pan, DjFilter, Drive };
+    enum class Kind { Percent, Hz, Cutoff, Seconds, Gain, Pan, DjFilter, Drive, Db };
 
     struct Spec
     {
@@ -33,14 +33,16 @@ namespace ParamText
         using namespace ParamId;
         if (id == KICK_TUNE)
             return { Kind::Hz, 0.0f, 1 }; // 0.1 Hz step
-        if (id == SNARE_TUNE || id == TOM_TUNE || id == PERC1_TUNE || id == PERC2_TUNE)
+        if (id == SNARE_TUNE || id == TOM_TUNE || id == PERC1_TUNE || id == PERC2_TUNE || id == SC_SHELF_HZ)
             return { Kind::Hz };          // 1 Hz step
         if (id == BASS1_CUTOFF || id == BASS2_CUTOFF)
             return { Kind::Cutoff };
         if (id == KICK_DECAY || id == SNARE_DECAY || id == HATS_DECAY || id == TOM_DECAY
             || id == PERC1_DECAY || id == PERC2_DECAY || id == BASS1_DECAY || id == BASS2_DECAY
-            || id == SC_RELEASE || id == DELAY_TIME)
+            || id == SC_RELEASE || id == SC_HOLD || id == DELAY_TIME)
             return { Kind::Seconds };
+        if (id == MASTER_LIM_CEIL || id == MASTER_LIM_TRIM)
+            return { Kind::Db };
         if (id.startsWith("vol_") || id == CHAOS_VOL || id == CHAOS_B_VOL || id == MASTER_VOL)
             return { Kind::Gain };
         if (id.startsWith("pan_"))
@@ -124,6 +126,8 @@ namespace ParamText
             case Kind::Drive:
                 if (v < kDriveOff) return "Off";
                 return dbText(20.0 * std::log10(1.0 + s.driveSlope * v), 1);
+            case Kind::Db:
+                return dbText(v, 1);
             case Kind::Percent:
             default:
                 return juce::String(static_cast<int>(std::lround(v * 100.0))) + "%";
@@ -154,6 +158,8 @@ namespace ParamText
             case Kind::Drive:
                 if (v < kDriveOff) return "Off";
                 return dbText(20.0 * std::log10(1.0 + s.driveSlope * v), 0);
+            case Kind::Db:
+                return dbText(v, 1);
             case Kind::Seconds:
             case Kind::Pan:
             case Kind::Percent:
@@ -291,6 +297,8 @@ namespace ParamText
                 if (all == "off") return 0.0f;
                 if (!p.ok || p.prefix.isNotEmpty()) return fallback;
                 return static_cast<float>(std::max(0.0, (std::pow(10.0, p.number / 20.0) - 1.0) / s.driveSlope));
+            case Kind::Db:
+                return (p.ok && p.prefix.isEmpty()) ? static_cast<float>(p.number) : fallback;
             case Kind::Percent:
             default:
                 return (p.ok && p.prefix.isEmpty()) ? static_cast<float>(p.number / 100.0) : fallback;

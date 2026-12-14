@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include "DspConstants.h"
+#include "../core/HalfBand2x.h"
 
 // State-of-the-art tom: dual-stage pitch sweep, LP filtered body,
 // HP-filtered click, output saturation.
@@ -23,17 +24,20 @@ public:
         noiseGen.setSampleRate(sr);
         pitchFastCoeff = static_cast<float>(std::exp(-1.0 / (0.015 * sr)));
         pitchSlowCoeff = static_cast<float>(std::exp(-1.0 / (0.060 * sr)));
-        bodyLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 8000.0 / sr));
-        clickHpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 1500.0 / sr));
+        bodyLpAlpha = voicedOnePoleLp(8000.0, sr);
+        const auto clickHpV = voicedOnePoleHp(1500.0, sr);
+        clickHpAlpha = clickHpV.alpha;
+        clickHpGain  = clickHpV.gain;
+        clickLpAlpha = voicedOnePoleLp(16000.0, sr);
+        clickLpState = 0.0f;
         dcCoeff = static_cast<float>(std::exp(-Dsp::TWO_PI * 28.0 / sr));
         dcX1 = dcY1 = 0.0f;
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
         declickTail = lastOut = 0.0f;
         attackCoeff = static_cast<float>(std::exp(-1.0 / (0.008 * sr)));
         clickCoeff  = static_cast<float>(std::exp(-1.0 / (0.005 * sr)));
-        prevPreSat  = 0.0f;
-        decA.reset();
-        decB.reset();
+        up2x.reset();
+        dn2x.reset();
     }
 
     void setParams(const Params& p)
@@ -59,10 +63,10 @@ public:
         noiseGen.reset(55555u ^ (++hitCounter * 2654435761u));
         bodyLpState = 0.0f;
         clickHpState = 0.0f;
+        clickLpState = 0.0f;
         dcX1 = dcY1 = 0.0f;
-        prevPreSat = 0.0f;
-        decA.reset();
-        decB.reset();
+        up2x.reset();
+        dn2x.reset();
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
 
@@ -108,23 +112,23 @@ public:
         bodyLpState += bodyLpAlpha * (body - bodyLpState);
         body = bodyLpState;
 
-        // HP-filtered click transient (clean, audible stick attack)
+        // Band-limited click transient (1.5–16 kHz, SR-invariant)
         float click = 0.0f;
         if (clickEnv > 0.0001f)
         {
             float raw = noiseGen.tick() * clickEnv;
             clickHpState += clickHpAlpha * (raw - clickHpState);
-            click = (raw - clickHpState) * params.attack * 0.75f * (0.6f + 0.4f * vel);
+            const float hp = (raw - clickHpState) * clickHpGain;
+            clickLpState += clickLpAlpha * (hp - clickLpState);
+            click = clickLpState * params.attack * 0.75f * (0.6f + 0.4f * vel);
             clickEnv *= clickCoeff;
         }
 
-        // 2x oversampled polyphase half-band saturation + 0.9x headroom + 28 Hz DC/sub guard
+        // True 4-coef HIIR 2x oversampled saturation + 0.9x headroom + 28 Hz DC/sub guard
         const float preSat = body * 0.85f + click;
-        const float midSat = 0.5f * (prevPreSat + preSat);
-        prevPreSat = preSat;
-        const float s0 = fastTanh(midSat * 1.2f);
-        const float s1 = fastTanh(preSat * 1.2f);
-        float out = 0.5f * (decB.tick(s0, 0.28382934f) + decA.tick(s1, 0.07986643f)) * 0.90f;
+        float u0 = 0.0f, u1 = 0.0f;
+        up2x.upsample(preSat, u0, u1);
+        float out = dn2x.downsample(fastTanh(u0 * 1.2f), fastTanh(u1 * 1.2f)) * 0.90f;
         dcY1 = out - dcX1 + dcCoeff * dcY1;
         dcX1 = out;
         out = dcY1;
@@ -148,20 +152,15 @@ private:
     double   sampleRate = 44100.0;
     int      samplesRemaining = 0, durationSamples = 0;
     double   phase = 0.0, phaseMem = 0.0;
-    float    prevPreSat = 0.0f;
-    struct Ap1 {
-        float x1 = 0.0f, y1 = 0.0f;
-        inline float tick(float x, float c) noexcept { const float y = c * (x - y1) + x1; x1 = x; y1 = y; return y; }
-        void reset() noexcept { x1 = y1 = 0.0f; }
-    };
-    Ap1      decA {}, decB {};
+    HalfBand2x up2x {}, dn2x {};
     float    pitchFast = 1.0f, pitchFastCoeff = 0.999f;
     float    pitchSlow = 1.0f, pitchSlowCoeff = 0.9999f;
     float    bodyEnv = 0.0f, bodyEnvCoeff = 0.999f;
     float    attackEnv = 0.0f, attackCoeff = 0.99f;   // fast attack-punch stage
     float    clickEnv = 0.0f, clickCoeff = 0.0f;
     float    bodyLpState = 0.0f, bodyLpAlpha = 0.1f;
-    float    clickHpState = 0.0f, clickHpAlpha = 0.1f;
+    float    clickHpState = 0.0f, clickHpAlpha = 0.1f, clickHpGain = 1.0f;
+    float    clickLpState = 0.0f, clickLpAlpha = 0.8f;
     float    dcCoeff = 0.996f, dcX1 = 0.0f, dcY1 = 0.0f;
     NoiseGen noiseGen { 55555 };
     uint32_t hitCounter = 0;

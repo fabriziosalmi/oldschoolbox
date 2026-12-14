@@ -1,13 +1,13 @@
 ---
 title: "OldSchoolBox MKII"
 subtitle: "Manuale di riferimento: groovebox procedurale Acid e Free Tekno a 8 canali"
-version: "0.9.7"
+version: "0.9.8"
 author: "Fabrizio Salmi (fabrizio.salmi@gmail.com)"
-date: "2026-12-08"
+date: "2026-12-14"
 lang: it
 toc_title: "Indice"
 cover_image: "screenshot.png"
-spec_strip: "8 voci | Doppio sampler A/B | 91 parametri automatizzabili | VST3 / AU (Osb0/Fblb) / Standalone | MIT"
+spec_strip: "8 voci | Doppio sampler A/B | 120 parametri automatizzabili | VST3 / AU (Osb0/Fblb) / Standalone | MIT"
 ---
 
 # 1. Panoramica e flusso del segnale
@@ -24,15 +24,15 @@ Il manuale segue l'ordine in cui si incontra lo strumento: flusso del segnale (q
 
 | Specifica | Valore |
 |----|----------------|
-| Versione | `v0.9.7 MKII` |
+| Versione | `v0.9.8 MKII` |
 | Formati plugin | VST3, Audio Unit (`aumu Osb0 Fblb` su macOS), app Standalone |
 | Architetture | macOS universal (`arm64` + `x86_64`), Windows (`x64` e `ARM64`, runtime MSVC statico), Linux (`x86_64` e `arm64`) |
-| Bus di uscita | 1 bus stereo principale (`Main`) + 8 bus aux stereo opzionali (Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2) |
-| Parametri | 91 parametri APVTS automatizzabili, smussati con costante di tempo di 10 ms |
+| Bus di uscita | 1 bus stereo principale (`Main`) + 10 bus aux stereo opzionali (Kick, Snare, Hats, Tom, Perc1, Perc2, Bass1, Bass2, SamplerA, SamplerB) |
+| Parametri | 120 parametri APVTS automatizzabili, smussati con costante di tempo di 10 ms |
 | Sequencer | da 1 a 64 step per canale (poliritmi indipendenti); gli eventi sono divisi al campione esatto |
 | Anti-click | rampe lineari di 5 ms su mute, solo, `TIGHT` e `MONO <120`; rampe di 10 ms sui kill dell'isolator e sul pad X-Y; costante di tempo di 12 ms su `KILL SUB` |
 | Latenza | il lookahead del limiter di 1.5 ms più il ritardo di 33 campioni del suo rilevatore di true peak è comunicato all'host (99 campioni a 44.1 kHz, 105 a 48 kHz) |
-| Tetto di uscita | -0.300457 dB (0.966 lineare), vedi sezione 7.9 |
+| Tetto di uscita | configurabile da -3 a -0.3 dBTP (predefinito -0.3 dBTP) con input trim da -6 a +6 dB e bypass a latenza costante, vedi sezione 7.9 |
 | Sicurezza real-time | nessuna allocazione heap dentro `processBlock`; atomici lock-free tra UI e audio |
 
 ## 1.3 Flusso del segnale
@@ -55,7 +55,7 @@ Il diagramma segue l'ordine del codice di elaborazione in `PluginProcessor.cpp`;
 
 ### macOS (Apple Silicon and Intel)
 
-1. Scarica `OldSchoolBox-v0.9.7-macOS-universal.dmg` (o `.zip`) da GitHub Releases.
+1. Scarica `OldSchoolBox-v0.9.8-macOS-universal.dmg` (o `.zip`) da GitHub Releases.
 2. Apri il DMG e trascina `OldSchoolBox.app` in `/Applications`.
 3. Copia `Plugins/OldSchoolBox.vst3` in `~/Library/Audio/Plug-Ins/VST3/`.
 4. Copia `Plugins/OldSchoolBox.component` in `~/Library/Audio/Plug-Ins/Components/`.
@@ -65,13 +65,13 @@ Dalla v0.9.7 l'app, il VST3, l'AU e il DMG sono firmati con un Developer ID e no
 
 ### Windows (x64 and ARM64)
 
-1. Estrai `OldSchoolBox-v0.9.7-Windows-x64.zip` (o lo zip `ARM64`). Il runtime MSVC è collegato staticamente: non serve alcun redistributable.
+1. Estrai `OldSchoolBox-v0.9.8-Windows-x64.zip` (o lo zip `ARM64`). Il runtime MSVC è collegato staticamente: non serve alcun redistributable.
 2. Avvia `OldSchoolBox.exe` per l'uso Standalone.
 3. Copia `OldSchoolBox.vst3` in `C:\Program Files\Common Files\VST3\`.
 
 ### Linux (x86_64 and arm64)
 
-1. Estrai `OldSchoolBox-v0.9.7-Linux-x86_64.tar.gz` (o l'archivio `arm64`).
+1. Estrai `OldSchoolBox-v0.9.8-Linux-x86_64.tar.gz` (o l'archivio `arm64`).
 2. Avvia `./OldSchoolBox` per l'uso Standalone.
 3. Copia `OldSchoolBox.vst3` in `~/.vst3/`.
 
@@ -191,10 +191,10 @@ Il guadagno di feedback $k$ del ladder arriva all'auto-oscillazione con risonanz
 Due inviluppi seguono ogni colpo di kick. Il sidechain dei bassi abbassa `BASS` e `ACID` della quantità impostata in `sc_bass1` e `sc_bass2`; il ducking degli effetti abbassa il segnale wet di delay, riverbero e sampler. Su `BASS` il duck agisce solo sul basso, dove sta il kick: un low shelf a 150 Hz il cui guadagno segue l'inviluppo, così le armoniche alte del basso mantengono il loro livello. Con `sc_bass1` a 0.5 lo shelf toglie -5.9 dB a 60 Hz, -4.2 dB a 120 Hz, -1.5 dB a 200 Hz e -0.4 dB a 300 Hz; a riposo lascia passare il basso intatto. `ACID` è abbassato su tutta la banda: il suo passa-alto a 135 Hz lascia quasi nulla sotto 120 Hz.
 
 $$
-\begin{aligned} g_{bass} = 1 - e(t)\ (\texttt{BASS}:\ \text{low-shelf gain at}\ 150\ \mathrm{Hz},\ S = 1),\quad e \to \min(A,\,0.98)\ \text{in}\ 1\ \mathrm{ms},\quad \tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to 0.45\,v\ \text{with release}\ 0.12\ \mathrm{s} \end{aligned}
+\begin{aligned} g_{bass} = 1 - e(t)\ (\texttt{BASS}:\ \text{low-shelf gain at}\ 150\ \mathrm{Hz},\ S = 1),\quad e \to \min(A,\,0.98)\ \text{in}\ 0.3\ \mathrm{ms},\quad \tau_{rel} = \max(10\ \mathrm{ms},\,\mathrm{sc\_release}) \\ g_{fx} = 1 - e_{fx}(t),\quad e_{fx} \to 0.45\,v\ \text{sharing}\ \tau_{rel}\ (\mathrm{sc\_release}/\mathrm{sc\_sync}) \end{aligned}
 $$
 
-$A$ è `sc_bass1` o `sc_bass2` e $v$ la velocity del kick. A velocity massima il segnale wet degli effetti scende di 5.2 dB al picco del duck.
+$A$ è `sc_bass1` o `sc_bass2` e $v$ la velocity del kick. A velocity massima il segnale wet degli effetti scende di 5.2 dB al picco del duck. Il menu `SC` nella sezione Master espone i controlli Sidechain Pro: peak hold (da 0 a 80 ms), quattro curve di rilascio (`EXP`, `LIN`, `S-CURVE`, `CONVEX`), rilascio sincronizzato al BPM (`FREE`, `1/16`, `1/8`, `1/8d`, `1/4`, `1/2`), ghost kick (duck anche con `KICK` in mute), frequenza del low-band shelf selezionabile (`sc_shelf_hz`, da 80 a 350 Hz) e profondità indipendenti per effetti master (`sc_fx_depth`), sampler (`sc_sampler_depth`) e bus tom/percussioni (`sc_tom_depth`).
 
 ---
 
@@ -219,7 +219,7 @@ Ogni canale possiede un pattern da 1 a 64 step. Il trasporto conta step di sedic
 
 ## 4.3 Modifica degli step e corsie
 
-- **Swipe-to-paint:** il trascinamento sinistro attiva e disattiva gli step, il destro cancella, `Shift + trascinamento sinistro` dipinge la velocity per step (da 1 a 127).
+- **Swipe-to-paint:** il clic sinistro attiva o disattiva uno step e il trascinamento nella corsia velocity disegna la velocity (da 1 a 127); `Clic destro` o `Alt+Clic` su una colonna velocity in `SEQ` attiva o disattiva il `1S FX` Step-Lock dello step.
 - **Corsie per step** (in `SEQ` e `SEQ PRO`): velocity (da 1 a 127), probabilità (da 0 a 100 %), micro-timing (da -50 a +50 % di uno step di sedicesimo) e, sui canali 303, `SLD` (slide), `ACC` (accent), `OCT+`, `OCT-` e un offset in semitoni (da -24 a +24).
 - **Slot quick-jam** (`1 | 2 | 3 | 4`): preset di pattern per canale salvati col progetto e nei file `.osb`. Il clic carica uno slot, `Shift+Clic` vi salva il pattern corrente, `Alt+Clic` genera una variazione.
 
@@ -332,8 +332,8 @@ Campioni personali: carica qualsiasi WAV/AIFF fino a 8 s dal menu del pad o tras
 
 ## 5.2 Elaborazione e intonazione
 
-- La riproduzione usa interpolazione Hermite a 4 punti con fade-in anti-click di 1.8 ms.
-- Pan stereo per pad, un passa-alto a 24 dB/oct a 400 Hz e un passa-banda risonante (`GRIT` lo sposta da 1600 Hz di 1400 Hz).
+- La riproduzione usa interpolazione Hermite a 4 punti sotto o a velocità unitaria e ricampionamento sinc finestrato adattivo a banda limitata nel pitch-up oltre 1.02x (impedendo l'aliasing), con fade-in anti-click di 1.8 ms.
+- Pan stereo per pad, end-trim (`Shift+Clic` sulla forma d'onda), mute e choke group (`OFF`, `Group A`, `Group B`), controlli di deck `M` / `S` / `STP` / `WAV` / `FX`, interruttore `CLN` full-range (bypassa l'HPF a 400 Hz e il BP megafono per sub e voci puliti) e toggle `DCK` per il ducking dal kick; stato del deck e dei pad vengono salvati e richiamati nelle Scene da `A` a `D`.
 - `GRIT` comanda anche un riduttore di sample rate e un saturatore `tanh`, poi un passa-basso a 13.5 kHz.
 - Un `GATE` euclideo, uno `STUT` a 1/16 e il ducking del kick (sezione 3.4) modellano l'uscita.
 
@@ -373,11 +373,11 @@ $$
 
 ## 6.3 Uscite aux
 
-In un host plugin gli otto bus aux stereo (da `Kick` a `Bass2`) si possono abilitare. Ognuno porta una voce dopo volume, pan, mono dei bassi ed effetti insert, e prima della catena master.
+In un host plugin si possono abilitare tutti i dieci bus aux stereo (da `Kick` a `Bass2`, più `SamplerA` e `SamplerB`). Ogni bus è compensato in latenza rispetto al limiter master e porta la propria voce o deck sampler dopo volume, pan, mono dei bassi, effetti insert e `1S FX` assegnabile, prima della catena master.
 
-## 6.4 Effetti insert (8 x 2)
+## 6.4 Effetti insert (8 x 2) e 1S FX assegnabile (10 slot)
 
-L'intestazione di ogni canale ha due toggle a icona, `FX1` e `FX2`, prima di `LFO`. Gli effetti entrano con una rampa di 5 ms e le code di delay e riverbero si spengono naturalmente dopo il bypass. Le descrizioni qui sotto sono i tooltip dell'applicazione.
+L'intestazione di ogni canale ha due toggle a icona, `FX1` e `FX2`, più un pulsante `[1S]` prima di `LFO`. Gli insert non lineari di saturazione (`KICK` FX1/FX2, `TOM` FX1/FX2, `BASS`/`ACID` FX1/FX2) girano pre-fader in mono così muovere il fader `VOL` non cambia la distorsione; gli insert stereo/temporali girano post-fader. Tutti gli effetti entrano con una rampa di 5 ms e le code di delay e riverbero si spengono naturalmente dopo il bypass.
 
 | Can. | Canale | FX 1 | FX 2 |
 |----|--------|--------------------|--------------------|
@@ -389,6 +389,8 @@ L'intestazione di ogni canale ha due toggle a icona, `FX1` e `FX2`, prima di `LF
 | 6 | **PERC 2** | Jet Flanger (beat-synced Hermite) | Dub Delay 2/3 Beat (BPM synced) |
 | 7 | **BASS** | RAT Acid Overdrive (2x OS diode clip) | Bass Filter HPF 135 Hz (kick clearance) |
 | 8 | **ACID** | RAT Acid Overdrive (2x OS diode clip) | Bass Filter HPF 135 Hz (kick clearance) |
+
+Inoltre tutti gli otto canali (`[1S]`) ed entrambi i sampler (`[FX]`) offrono un motore `SlotOneShotFx` indipendente con cambio algoritmo a caldo anti-click da 5 ms. Fai clic destro su `[1S]` / `[FX]` per scegliere algoritmo (`OFF`, `REPEAT`, `TAPE STOP`, `DUB THROW`, `PUNCH`, `ACID COMB`, `CHORUS`, `FORMANT`), mix wet, intensità e modalità (`STEP-LOCK`, `HOLD`, `LATCH`). In modalità `STEP-LOCK`, fai clic destro o `Alt+Clic` su una colonna step in `SEQ` per agganciare l'effetto one-shot a quello step.
 
 ---
 
@@ -408,7 +410,7 @@ $$
 y = \frac{x\,(1 - 0.5\,w) + 0.78\,w\,s + 0.14\,a\,\tanh\!\big((s - x)(1.4 + 3.2\,a)\big)}{1 + 0.42\,a}
 $$
 
-$a$ è `master_drive` (da 0 a 1). Il guadagno prima del saturatore, $G$, è ciò che mostra l'host: +18.6 dB a fondo scala. I drive di kick e `PERC 1` usano la stessa legge di visualizzazione con pendenze diverse (figura seguente).
+$a$ è `master_drive` (da 0 a 1). Il selettore `PRE` / `PST` (`master_drive_post`) posiziona il Master Drive prima o dopo i send di delay e riverbero. Il guadagno prima del saturatore, $G$, è ciò che mostra l'host: +18.6 dB a fondo scala. I drive di kick e `PERC 1` usano la stessa legge di visualizzazione con pendenze diverse (figura seguente).
 
 ![Figura 6. Guadagno pre-shaper delle tre leggi di drive.](diagrams/drive-laws-it.svg)
 
@@ -443,7 +445,7 @@ $$
 | 6 | `1/32` | 0.125 | 62.5 ms |
 
 $$
-y_{fb} = \tanh(0.42\,\mathrm{lp}(\mathrm{hp}(x + f\,d)))\cdot 2.38 \qquad \mathrm{wet} = \tfrac{1}{2}(d_L + d_R) + 0.3\cdot\tfrac{1}{2}(d_L - d_R)\ \text{(mid + side)}
+y_{fb} = \tanh(0.72\,\mathrm{lp}(\mathrm{hp}(x + f\,d)))\cdot 1.38 \qquad \mathrm{wet} = \tfrac{1}{2}(d_L + d_R) + 0.3\cdot\tfrac{1}{2}(d_L - d_R)\ \text{(mid + side)}
 $$
 
 Il loop è filtrato passa-alto a 300 Hz (due sezioni a un polo) e passa-basso a 6000 Hz. Il ritorno wet è moltiplicato per `delay_mix`, per il ducking del kick e per 0.85. Il tempo di delay scorre con costante di 55 ms e il tempo massimo è 2 s. `TIGHT` scala il feedback di 0.75.
@@ -452,36 +454,34 @@ Il loop è filtrato passa-alto a 300 Hz (due sezioni a un polo) e passa-basso a 
 
 ## 7.4 Riverbero plate
 
-Un tank plate in stile Dattorro con passa-alto d'ingresso a 160 Hz e banda d'ingresso di 8.5 kHz. Il segnale wet è filtrato passa-alto a 250 Hz e subisce il ducking del kick; i guadagni dry e wet sono a potenza costante.
+Un tank plate in stile Dattorro con pre-delay di 18 ms, passa-alto d'ingresso a 160 Hz e banda d'ingresso di 8.5 kHz. Il riverbero lavora come send parallelo (`send = clamp(reverb_mix, 0, 1)`) così il segnale dry mantiene il 100% di punch; il ritorno wet è filtrato passa-alto a 250 Hz, scalato per 0.85 e sottoposto al ducking del kick.
 
 $$
-\mathrm{decay} = 0.35 + 0.57\,z \qquad f_{damp} = 12000\,\big(\tfrac{1400}{12000}\big)^{0.3} \qquad g_{wet} = \sqrt{m}\cdot e_{fx} \qquad g_{dry} = \sqrt{1 - m}
+\mathrm{decay} = 0.35 + 0.57\,z \qquad f_{damp} = 12000\,\big(\tfrac{1400}{12000}\big)^{0.3} \qquad y = x_{dry} + 0.85\,e_{fx}\,\mathrm{HP}_{250}\!\big(\mathrm{plate}(m\,x_{dry})\big)
 $$
 
 $z$ è `reverb_size`, $m$ è `reverb_mix` ed $e_{fx}$ il guadagno del ducking del kick. L'argomento di smorzamento è fisso a 0.3, che dà un passa-basso di smorzamento vicino a 6.3 kHz. Con `TIGHT` attivo la dimensione è scalata di 0.72 prima di entrare nel tank.
 
 ## 7.5 Blocco DC master e compressore glue
 
-Un blocco DC a 8 Hz precede il compressore. `comp_amount` ($a$, da 0 a 1) è un unico controllo che sposta insieme tutte le impostazioni del compressore. Il detector mescola un valore RMS del sidechain (filtrato passa-alto a 90 Hz, 12 dB/oct) con il picco grezzo, 0.5 ciascuno; il link stereo prende il canale più forte. Sotto 0.001 il compressore è escluso.
+Un blocco DC a 8 Hz precede il compressore. `comp_amount` ($a$, da 0 a 1) è un unico controllo che sposta insieme tutte le impostazioni del compressore. Sia il detector RMS sia quello di picco ricevono il sidechain filtrato passa-alto a 70 Hz (Butterworth 12 dB/oct), miscelati al 0.5 ciascuno; il link stereo prende il canale più forte. Sotto 0.001 il compressore è escluso.
 
 $$
-\mathrm{thr} = -6 - 9.5\,a\ \mathrm{dB} \quad R = 1.3 + 3.3\,a \quad W = 5 + 5\,a\ \mathrm{dB} \quad \mathrm{makeup} = 5.4\,a\ \mathrm{dB}
+\mathrm{thr} = -6 - 9.5\,a\ \mathrm{dB} \quad R = 1.3 + 3.3\,a \quad W = 5 + 5\,a\ \mathrm{dB} \quad \mathrm{makeup} = 0\ \mathrm{dB}
 $$
 
 $$
-o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o\,(1 - 1/R) & o > W/2 \\ \dfrac{(o + W/2)^2}{2W}\,(1 - 1/R) & |o| \le W/2 \\ 0 & \text{otherwise} \end{cases} \qquad g = 10^{\,(\mathrm{makeup}\cdot\min(1,\,\mathrm{GR}/6) - \mathrm{GR})/20}
+o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o\,(1 - 1/R) & o > W/2 \\ \dfrac{(o + W/2)^2}{2W}\,(1 - 1/R) & |o| \le W/2 \\ 0 & \text{otherwise} \end{cases} \qquad g = 10^{\,(\mathrm{makeup} - \mathrm{GR})/20}
 $$
 
-Anche i tempi seguono $a$: attacco $10 - 6\,a$ ms, rilascio $180 - 60\,a$ ms, finestra RMS $26 - 10\,a$ ms. $E_{dB}$ è il livello del detector in dB e $W$ l'ampiezza del knee. Con $a = 1$ la soglia è -15.5 dB con rapporto 4.6:1.
-
-Il makeup cresce con la riduzione fino a 6 dB di essa, quindi ne restituisce il 45 % con $a = 0.5$ e il 90 % con $a = 1$. Il meter accanto a `GLUE` mostra quanto perde il segnale dopo il makeup, $-20\log_{10} g$, non $\mathrm{GR}$.
+Anche i tempi seguono $a$: attacco $10 - 5\,a$ ms, rilascio $160 - 50\,a$ ms, finestra RMS $26 - 10\,a$ ms. $E_{dB}$ è il livello del detector in dB e $W$ l'ampiezza del knee. Con $a = 1$ la soglia è -15.5 dB con rapporto 4.6:1. Il meter accanto a `GLUE` mostra la riduzione di guadagno effettivamente applicata (incluso il mix parallelo `NY` `master_comp_mix`).
 
 ## 7.6 Mono-maker e TIGHT
 
-`mono_sub` (`MONO <120`) elimina il contenuto stereo laterale sotto 120 Hz: il segnale side è filtrato passa-alto con un filtro Linkwitz-Riley a 24 dB/oct (due biquad in cascata), il mid non è toccato. `tight` miscela un taglio dei bassi a un polo a 40 Hz con 85 % di wet e stringe il crossover per voce, il feedback del delay e la dimensione del riverbero come indicato nelle rispettive sezioni.
+`mono_sub` (`MONO <120`) elimina il contenuto stereo laterale sotto 120 Hz: il segnale side è filtrato passa-alto con un filtro Linkwitz-Riley a 24 dB/oct (due biquad Butterworth in cascata), mentre sia il Mid sia il riferimento Side dry attraversano un all-pass del 2° ordine allineato in fase (`AP2` a 120 Hz), mantenendo Mid e Side coerenti in fase al crossover senza notch di cancellazione. `tight` miscela un taglio dei bassi a un polo a 40 Hz con 85 % di wet e stringe il crossover per voce, il feedback del delay e la dimensione del riverbero come indicato nelle rispettive sezioni.
 
 $$
-M = \tfrac{1}{2}(L + R),\ S = \tfrac{1}{2}(L - R) \qquad S' = S + \sigma\,(\mathrm{HP}_{LR4}(S) - S) \qquad L' = M + S',\ R' = M - S'
+M' = \mathrm{AP}_2(M),\ S_a = \mathrm{AP}_2(S) \qquad S' = S_a + \sigma\,\big(\mathrm{HP}_{LR4}(S) - S_a\big) \qquad L' = M' + S',\ R' = M' - S'
 $$
 
 $\sigma$ sale da 0 a 1 quando `mono_sub` viene attivato.
@@ -497,7 +497,7 @@ Il pad ha quattro modalità. X e Y hanno significati diversi in ciascuna. Il pad
 | `CRUSH` | `CRUSH` | `LPF` |
 | `GATE` | `RATE` | `DRIVE` |
 
-Target esclusivi: `MASTER`, `DRUMS`, `303 GRP`, `CHAOS`, `KICK`, `SNARE`, `HATS`, `TOM`, `PERC1`, `PERC2`, `BASS`, `ACID`.
+Target esclusivi: `MASTER`, `DRUMS`, `303 GRP`, `SMPL A`, `SMPL B`, `KICK`, `SNARE`, `HATS`, `TOM`, `PERC1`, `PERC2`, `BASS`, `ACID`.
 
 $$
 \text{FILT: } f_{LP} = 60\cdot 300^{\,\min(1,\,2x)},\ \ f_{HP} = 35\cdot 300^{\,\mathrm{clamp}(2x - 1)},\ \ \text{damping } k = \max(0.22,\ 1.38 - 1.12\,y)
@@ -523,19 +523,19 @@ $$
 
 *Figura 7. Taglio del DJ wash in funzione della posizione.*
 
-$w$ è `dj_filter` (da -1 a +1). L'host mostra `BYPASS` per $|w| \le 0.012$; il passa-alto arriva al massimo a 7525 Hz. Il segnale wet entra nel primo 8.3 % della corsa, così lasciare il centro non produce click.
+$w$ è `dj_filter` (da -1 a +1). L'host mostra `BYPASS` per $|w| \le 0.006$; il passa-alto arriva al massimo a 7525 Hz. Il segnale wet entra nel primo 8.3 % della corsa, così lasciare il centro non produce click.
 
-`KILL SUB` (tasto `K`, momentaneo) fa un crossfade verso un passa-alto a 120 Hz costruito con due sezioni a un polo (12 dB/oct), con costante di tempo di 12 ms.
+`KILL SUB` (tasto `K`, momentaneo) fa un crossfade verso un passa-alto Linkwitz-Riley (`LR4`, due biquad Butterworth in cascata) a 24 dB/oct a 120 Hz, con costante di tempo di 12 ms.
 
-## 7.9 Fader di uscita, limiter e meter
+## 7.9 Fader di uscita, clipper, limiter, controlli master e meter
 
-Il fader `OUT` (`master_vol`, da 0 a 1.25) scala il segnale prima del limiter. Il limiter ha un lookahead di 1.5 ms e legge i picchi inter-campione con un rilevatore di true peak sovracampionato 4x, il metodo di ITU-R BS.1770 Allegato 2: un filtro polifase a sinc finestrato con 64 coefficienti per fase (finestra di Kaiser, beta 6) e un affinamento parabolico di ogni massimo locale. Applica un pre-guadagno fisso di -1.5 dB e una soglia di -0.92 dB, e usa due stadi di rilascio (veloce 35 ms per i transienti, lento 140 ms per i bassi sostenuti; vince il maggiore dei due inviluppi). Una saturazione morbida tiene l'uscita sotto il tetto. `master_output_probe` vi spinge i segnali di true peak di EBU Tech 3341, seni e rumore bianco a +6 dBTP a 44.1, 48 e 96 kHz e verifica che l'uscita resti a -0.30 dBTP o sotto.
+La barra superiore del Master offre cinque utilità live: `BYP` (`master_fx_bypass`, bypass A/B a latenza allineata della catena FX master), `LIM` (`master_lim_on`, bypass del limiter a latenza costante; clic destro per tetto e trim), `MONO` (`master_mono_check`, controllo mono a banda intera), `DIM` (`master_dim`, attenuazione monitor -18 dB) e `PNC` (Panic: azzera tutte le code di riverbero, delay, Spiral, Chaosillator, isolator e sampler). Il fader `OUT` (`master_vol`, da 0 a 1.25) scala il segnale verso un soft-clipper di transienti sovracampionato 2x pre-limiter (`CLP` / `master_clip`, trasparente a 0) e poi nel limiter true-peak. Il limiter ha un lookahead di 1.5 ms e legge i picchi inter-campione con un rilevatore true-peak sovracampionato 4x (ITU-R BS.1770 Allegato 2: filtro polifase sinc finestrato con 64 coefficienti per fase, finestra di Kaiser beta 6, più affinamento parabolico). Combina un headroom nominale di -1.5 dB con un input trim configurabile (`master_lim_trim`, da -6 a +6 dB), un tetto configurabile (`master_lim_ceil`, da -3 a -0.3 dBTP, predefinito -0.3 dBTP), una soglia di -0.92 dB e un rilascio a due stadi (veloce 35 ms per i transienti, lento 140 ms per i bassi sostenuti; vince l'inviluppo maggiore). `master_output_probe` spinge i segnali true-peak EBU Tech 3341, seni e rumore bianco a +6 dBTP a 44.1, 48 e 96 kHz e verifica che l'uscita resti a -0.30 dBTP o sotto.
 
 $$
-o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o & o > 1.5 \\ \dfrac{(o + 1.5)^2}{2\cdot 3} & |o| \le 1.5 \\ 0 & \text{otherwise} \end{cases} \qquad \text{ceiling} = 0.966\ (-0.3\ \mathrm{dB})
+o = E_{dB} - \mathrm{thr} \qquad \mathrm{GR} = \begin{cases} o & o > 1.5 \\ \dfrac{(o + 1.5)^2}{2\cdot 3} & |o| \le 1.5 \\ 0 & \text{otherwise} \end{cases} \qquad \text{ceiling} \in [-3,\,-0.3]\ \mathrm{dBTP}
 $$
 
-L'analizzatore alimenta i meter di picco e RMS L/R, il meter di gain reduction, l'oscilloscopio, uno spettro a 8 bande e le letture di loudness, che seguono EBU Tech 3341. La loudness a breve termine (`LUFS`) è la potenza pesata K dei due canali su una finestra rettangolare scorrevole di 3 s, fatta di 300 sotto-blocchi da 10 ms e aggiornata a ogni sotto-blocco, senza gating. Il true peak (`dBTP`) è letto dallo stesso rilevatore 4x del limiter. La barra di telemetria mostra la loudness a breve termine e il true peak più alto degli ultimi 3 s; l'intestazione dell'oscilloscopio aggiunge `PSR`, quel true peak meno la loudness a breve termine; il meter master mostra la loudness a breve termine. `master_output_probe` verifica i casi EBU 1, 2, 9 e 11 (entro 0.1 LU) e da 15 a 23 (entro +0.2/-0.4 dB) a 44.1, 48 e 96 kHz.
+L'analizzatore alimenta meter L/R logaritmici (-48..0 dB) con hold di 500 ms, meter GR dedicati per Glue e Limiter, una lettura loudness cliccabile che cicla tra `LUFS-S`, `LUFS-M`, `LUFS-I` e `dBTP max` (clic destro azzera), un LED `CLIP` con latch, correlazione di fase full-band e sub (`<120 Hz`), uno spettro a 8 bande e un oscilloscopio agganciato al kick. La loudness a breve termine (`LUFS-S`) è la potenza pesata K su 3 s (300 sotto-blocchi da 10 ms, senza gating); la momentanea (`LUFS-M`) usa 400 ms; l'integrata (`LUFS-I`) accumula dall'avvio o dal reset manuale. `master_output_probe` verifica i casi EBU Tech 3341 1, 2, 9 e 11 (entro 0.1 LU) e da 15 a 23 (entro +0.2/-0.4 dB) a 44.1, 48 e 96 kHz.
 
 $$
 \mathrm{LUFS}_{S} = \mathrm{clamp}\Big(-0.691 + 10\log_{10} \frac{1}{N M}\sum_{j=1}^{N} P_j,\ -60,\ +6\Big)\qquad N = 300,\ M = 10\ \mathrm{ms}\cdot f_s
@@ -600,11 +600,11 @@ I 12 preset di fabbrica sono livellati alla stessa loudness, -14 LUFS (misurata 
 |----------------|------------|------------|
 | `SP23 Tribe 170` | -3.0 | 0.708 |
 | `Mental Tekno 175` | -2.5 | 0.750 |
-| `Acidcore 180` | -3.7 | 0.653 |
-| `Hardtek 185` | -2.8 | 0.724 |
-| `Tribecore 190` | -4.5 | 0.596 |
+| `Acidcore 180` | -2.4 | 0.759 |
+| `Hardtek 185` | -1.6 | 0.832 |
+| `Tribecore 190` | -2.0 | 0.794 |
 | `Jungletek / Raggatek` | -0.3 | 0.966 |
-| `Teknival Dub Wall` | +1.2 | 1.148 |
+| `Teknival Dub Wall` | +0.2 | 1.023 |
 | `Detroit Techno` | +4.7 | 1.718 |
 | `Acid House` | +0.6 | 1.072 |
 | `UK Garage` | +5.5 | 1.884 |
@@ -652,16 +652,17 @@ Temi integrati (18): `OBSIDIAN`, `TR-909`, `ACID 303`, `CRT-98`, `SPIRAL`, `PIAN
 
 # 10. Automazione host e unità dei parametri
 
-Tutti i 91 parametri sono esposti all'host come lane di automazione normalizzate. Il testo che l'host mostra accanto a una lane viene da `ParamText.h` e dipende dal tipo di parametro. Il valore memorizzato (raw) è quello delle tabelle di riferimento: Hz per intonazioni e cutoff, secondi per i decadimenti, e da 0 a 1 (o da -1 a +1 per `dj_filter`) per guadagni, pan, drive e quantità.
+Tutti i 120 parametri sono esposti all'host come lane di automazione normalizzate. Il testo che l'host mostra accanto a una lane viene da `ParamText.h` e dipende dal tipo di parametro. Il valore memorizzato (raw) è quello delle tabelle di riferimento: Hz per intonazioni e cutoff, secondi per i decadimenti, e da 0 a 1 (o da -1 a +1 per `dj_filter`) per guadagni, pan, drive e quantità.
 
 ## 10.1 Tipi di visualizzazione
 
 | Tipo | Mostra | Esempio | Parametri |
 |--------|----------------|------------|--------------------|
-| `Hz` | frequenza con il nome della nota più vicina | 60.0 Hz (B1) | `kick_tune`, `snare_tune`, `tom_tune`, `perc1_tune`, `perc2_tune` |
+| `Hz` | frequenza con il nome della nota più vicina | 60.0 Hz (B1) | `kick_tune`, `snare_tune`, `tom_tune`, `perc1_tune`, `perc2_tune`, `sc_shelf_hz` |
 | `Cutoff` | frequenza, Hz sotto 1 kHz e kHz sopra | 450 Hz, 8.00 kHz | `bass1_cutoff`, `bass2_cutoff` |
-| `Seconds` | tempo, ms sotto 1 s e s sopra | 450 ms, 2.00 s | `kick_decay`, `snare_decay`, `hats_decay`, `tom_decay`, `perc1_decay`, `perc2_decay`, `bass1_decay`, `bass2_decay`, `sc_release`, `delay_time` |
+| `Seconds` | tempo, ms sotto 1 s e s sopra | 450 ms, 2.00 s | `kick_decay`, `snare_decay`, `hats_decay`, `tom_decay`, `perc1_decay`, `perc2_decay`, `bass1_decay`, `bass2_decay`, `sc_release`, `sc_hold`, `delay_time` |
 | `Gain` | guadagno lineare in dB, `-inf dB` a 0.0001 o meno | -1.9 dB, +1.9 dB | `chaos_vol`, `chaos_b_vol`, `master_vol`, `vol_0..7` |
+| `Db` | valore diretto in decibel (tetto e trim del limiter) | -0.3 dB, +3.0 dB | `master_lim_ceil`, `master_lim_trim` |
 | `Pan` | sinistra, centro, destra in percentuale | L 60%, C | `pan_0..7` |
 | `DjFilter` | `BYPASS`, oppure LP / HP con il taglio | BYPASS, LP 160 Hz, HP 513 Hz | `dj_filter` |
 | `Drive` (pendenza 5) | guadagno pre-shaper in dB, `Off` sotto 0.005 | +18.6 dB, Off | `perc1_drive` |
@@ -792,6 +793,16 @@ Intervallo e valore predefinito sono mostrati come li visualizza l'host (sezione
 | SC Bass1 Amt | `sc_bass1` | Float | 0% .. 100% | `50%` | % |
 | SC Bass2 Amt | `sc_bass2` | Float | 0% .. 100% | `30%` | % |
 | SC Release | `sc_release` | Float | 10 ms .. 500 ms | `150 ms` | s / ms |
+| SC Hold | `sc_hold` | Float | 0 ms .. 80 ms | `0 ms` | s / ms |
+| SC Curve | `sc_curve` | Int | 0 .. 3 | `0` | indice |
+| SC Sync | `sc_sync` | Int | 0 .. 5 | `0` | indice |
+| SC Ghost Kick | `sc_ghost` | Bool | Off / On | `On` | Off / On |
+| SC Bass1 Low-Band | `sc_bass1_lowband` | Bool | Off / On | `On` | Off / On |
+| SC Bass2 Low-Band | `sc_bass2_lowband` | Bool | Off / On | `Off` | Off / On |
+| SC Shelf Hz | `sc_shelf_hz` | Float | 80 Hz (D#2) .. 320 Hz (D#4) | `150 Hz (D3)` | Hz (nota) |
+| SC FX Depth | `sc_fx_depth` | Float | 0% .. 100% | `45%` | % |
+| SC Sampler Depth | `sc_sampler_depth` | Float | 0% .. 100% | `45%` | % |
+| SC Tom/Perc Depth | `sc_tom_depth` | Float | 0% .. 100% | `0%` | % |
 
 ### Globali e timing
 
@@ -821,6 +832,15 @@ Intervallo e valore predefinito sono mostrati come li visualizza l'host (sezione
 | Kill Mid | `iso_kill_mid` | Bool | Off / On | `Off` | Off / On |
 | Kill High | `iso_kill_high` | Bool | Off / On | `Off` | Off / On |
 | Master Volume | `master_vol` | Float | -inf dB .. +1.9 dB | `0.0 dB` | dB |
+| Master Pre-Clip | `master_clip` | Float | 0% .. 100% | `0%` | % |
+| Master Limiter | `master_lim_on` | Bool | Off / On | `On` | Off / On |
+| Master Ceiling | `master_lim_ceil` | Float | -3.0 dB .. -0.3 dB | `-0.3 dB` | dB |
+| Master Lim Trim | `master_lim_trim` | Float | -6.0 dB .. +6.0 dB | `0.0 dB` | dB |
+| Glue NY Mix | `master_comp_mix` | Float | 0% .. 100% | `100%` | % |
+| Drive Post-FX | `master_drive_post` | Bool | Off / On | `Off` | Off / On |
+| Master FX Bypass | `master_fx_bypass` | Bool | Off / On | `Off` | Off / On |
+| Master Mono Check | `master_mono_check` | Bool | Off / On | `Off` | Off / On |
+| Master Dim -18dB | `master_dim` | Bool | Off / On | `Off` | Off / On |
 
 `delay_sync` è un indice nelle suddivisioni della sezione 7.3: `0` = libero, `1` = `1/4`, `2` = `1/8`, `3` = `1/8d`, `4` = `1/16`, `5` = `1/16d`, `6` = `1/32`.
 
@@ -841,8 +861,10 @@ Intervallo e valore predefinito sono mostrati come li visualizza l'host (sezione
 | Chaos Density | `chaos_density` | Float | 0% .. 100% | `45%` | % |
 | Chaos Gate | `chaos_gate` | Float | 0% .. 100% | `50%` | % |
 | Chaos Grit | `chaos_grit` | Float | 0% .. 100% | `45%` | % |
-| Chaos Pitch | `chaos_pitch` | Float | 0% .. 100% | `40%` | % |
+| Chaos Pitch | `chaos_pitch` | Float | 0% .. 100% | `35%` | % |
 | Chaos Volume | `chaos_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
+| Sampler A Clean | `chaos_clean` | Bool | Off / On | `Off` | Off / On |
+| Sampler A Duck | `chaos_duck` | Bool | Off / On | `On` | Off / On |
 
 Indice del banco: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` = `ACID_GLITCH`, `4` = `IND_CLANG`, `5` = `LASER_8B`, `6` = `TRAIN_HRN`, `7` = `METAL_SCRP`, `8` = `CUSTOM_WAV`.
 
@@ -855,10 +877,23 @@ Indice del banco: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` =
 | Sampler B Density | `chaos_b_density` | Float | 0% .. 100% | `40%` | % |
 | Sampler B Gate | `chaos_b_gate` | Float | 0% .. 100% | `50%` | % |
 | Sampler B Grit | `chaos_b_grit` | Float | 0% .. 100% | `35%` | % |
-| Sampler B Pitch | `chaos_b_pitch` | Float | 0% .. 100% | `45%` | % |
+| Sampler B Pitch | `chaos_b_pitch` | Float | 0% .. 100% | `35%` | % |
 | Sampler B Volume | `chaos_b_vol` | Float | -inf dB .. 0.0 dB | `-3.7 dB` | dB |
+| Sampler B Clean | `chaos_b_clean` | Bool | Off / On | `Off` | Off / On |
+| Sampler B Duck | `chaos_b_duck` | Bool | Off / On | `On` | Off / On |
 
 Indice del banco: `0` = `WHISTLE_98`, `1` = `SIREN_23`, `2` = `RADIO_VOX`, `3` = `ACID_GLITCH`, `4` = `IND_CLANG`, `5` = `LASER_8B`, `6` = `TRAIN_HRN`, `7` = `METAL_SCRP`, `8` = `CUSTOM_WAV`.
+
+### Pad XY Chaosillator
+
+| Parametro | ID | Tipo | Intervallo | Predefinito | Unità |
+|------------|------------|--------|--------------------|------------|--------|
+| XY Pad X | `xy_x` | Float | 0% .. 100% | `50%` | % |
+| XY Pad Y | `xy_y` | Float | 0% .. 100% | `50%` | % |
+| XY Pad Mix | `xy_mix` | Float | 0% .. 100% | `100%` | % |
+| XY Mode | `xy_mode` | Int | 0 .. 3 | `0` | indice |
+| XY Target | `xy_target` | Int | 0 .. 12 | `0` | indice |
+| XY Hold | `xy_hold` | Bool | Off / On | `Off` | Off / On |
 
 ## 11.2 Preset CC dei controller MIDI
 
@@ -1078,14 +1113,14 @@ File e simbolo del sorgente C++ per ogni formula di questo manuale. In fase di g
 | 16 | Parametri di SpiralFx | `src/core/SpiralFx.h, SpiralFx::process (delay time, driveGain, fbAmt)` |
 | 17 | Tempo del delay sincronizzato | `src/PluginProcessor.cpp, processBlock (delayTimeSec, divMul)` |
 | 18 | Saturazione del feedback e ritorno wet del delay | `src/PluginProcessor.cpp, processBlock (delay feedback write, wet return)` |
-| 19 | Decadimento, smorzamento e mix del riverbero | `src/core/PlateReverb.h, setParams; src/PluginProcessor.cpp, processBlock (plateReverb.setParams, cachedRevWetBase)` |
+| 19 | Decadimento, smorzamento e send parallelo del riverbero | `src/core/PlateReverb.h, prepare/setParams; src/PluginProcessor.cpp, processBlock (sendAmt, wetGain)` |
 | 20 | Impostazioni del compressore glue | `src/core/GlueCompressor.h, updateCoeffs (thresholdDb, ratio, kneeDb, makeupDb)` |
-| 21 | Calcolo del guadagno del compressore glue | `src/core/GlueCompressor.h, GlueCompressor::process (soft knee, makeupScale, gain)` |
-| 22 | Mono-maker | `src/PluginProcessor.cpp, processBlock (M/S mono-maker, sideOut)` |
+| 21 | Calcolo del guadagno del compressore glue | `src/core/GlueCompressor.h, GlueCompressor::process (soft knee, gain)` |
+| 22 | Mono-maker (AP2/LR4 allineato in fase) | `src/PluginProcessor.cpp, processBlock (M/S mono-maker, midAligned, sideAligned, sideOut)` |
 | 23 | Chaosillator, modalità FILT | `src/core/Chaosillator.h, processBlock (FILT mode: lpFc, hpFc, k)` |
 | 24 | Chaosillator, modalità DUB, CRUSH e GATE | `src/core/Chaosillator.h, processBlock (DUB, CRUSH, GATE modes)` |
 | 25 | Taglio, smorzamento e mix del DJ wash | `src/PluginProcessor.cpp, processBlock (cachedDjK, cachedDjMix, fc); src/core/ParamText.h (djCutoffHz)` |
-| 26 | Gain reduction e tetto del limiter | `src/core/MasterLimiter.h, process (soft knee, softCeil); src/PluginProcessor.cpp (setThreshold, setCeiling)` |
+| 26 | Gain reduction e tetto del limiter | `src/core/MasterLimiter.h, process (soft knee, softCeil); src/PluginProcessor.cpp (setCeilingDb, setHeadroomDb)` |
 | 27 | Lettura della loudness a breve termine | `src/core/OutputAnalyzer.h, closeSubBlock (P_j: sum of the K-weighted L^2 + R^2 of sub-block j)` |
 | 28 | Correzione di loudness dei preset | `src/core/FactoryPresets.h, applyLoudnessTrim` |
 | 29 | Conversioni del testo host | `src/core/ParamText.h (Gain, Drive, djCutoffHz)` |

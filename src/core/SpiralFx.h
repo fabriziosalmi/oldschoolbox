@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cmath>
 #include <vector>
+#include "HalfBand2x.h"
 #include "../voices/DspConstants.h"
 
 // Spiral Tribe / Freetekno performance FX for PERC 1 + PERC 2 + CHAOS Samples:
@@ -45,6 +46,12 @@ public:
 
     void resetStates()
     {
+        std::fill(flangeL.begin(), flangeL.end(), 0.0f);
+        std::fill(flangeR.begin(), flangeR.end(), 0.0f);
+        std::fill(delayL.begin(), delayL.end(), 0.0f);
+        std::fill(delayR.begin(), delayR.end(), 0.0f);
+        flangeWrite = 0;
+        delayWrite  = 0;
         hp1L = hp1PrevL = hp2L = hp2PrevL = 0.0f;
         hp1R = hp1PrevR = hp2R = hp2PrevR = 0.0f;
         fbHpL = fbHpPrevL = fbHpR = fbHpPrevR = 0.0f;
@@ -52,8 +59,17 @@ public:
         dcPrevL = dcOutL = dcPrevR = dcOutR = 0.0f;
         sendEnv = 0.0f;
         gateEnv = 1.0f;
+        smDrive = 0.0f;
         tailEnergy = 0.0f;
+        contentHold = 0;
         throwSamplesLeft = 0;
+        latched.store(false, std::memory_order_release);
+        throwRequested.store(false, std::memory_order_release);
+        activeVisual.store(false, std::memory_order_relaxed);
+        gritUpL.reset(); gritUpR.reset();
+        gritDnL.reset(); gritDnR.reset();
+        gritU1L = gritU1R = 0.0;
+        gritF1L = gritF1R = fastTanhIntegral(0.0);
     }
 
     // UI thread: 1-click momentary Throw (captures 2 beats, then spirals down in volume)
@@ -74,6 +90,8 @@ public:
         latched.store(next, std::memory_order_release);
     }
 
+    void setLatched(bool on) { latched.store(on, std::memory_order_release); }
+
     bool isLatched() const { return latched.load(std::memory_order_relaxed); }
     bool isActive()  const { return activeVisual.load(std::memory_order_relaxed); }
 
@@ -92,7 +110,7 @@ public:
         const bool isLatch = latched.load(std::memory_order_acquire);
         const bool wantSend = isLatch || (throwSamplesLeft > 0);
 
-        if (!wantSend && tailEnergy < 1.0e-5f)
+        if (!wantSend && tailEnergy < 1.0e-5f && contentHold <= 0)
         {
             activeVisual.store(false, std::memory_order_relaxed);
             return;
@@ -102,11 +120,13 @@ public:
         const float targetDelay = std::clamp(static_cast<float>(beatSec * 0.375 * sampleRate),
                                              16.0f, static_cast<float>(delaySize - 3));
         const double ppqPerSample = static_cast<double>(safeBpm) / (60.0 * sampleRate);
-        const float drv = std::clamp(driveAmt, 0.0f, 1.0f);
-        const float driveGain = 1.0f + drv * 7.5f;         // up to ~8.5x saturation
-        const float driveComp = 1.0f / (1.0f + drv * 0.58f); // balanced loudness across 0..100%
-        const float driveBias = drv * 0.08f;
-        const float driveBiasTanh = (drv > 0.002f) ? std::tanh(driveBias) : 0.0f;
+        const float targetDrv = std::clamp(driveAmt, 0.0f, 1.0f);
+
+        auto posMod1 = [](double x) noexcept {
+            double f = std::fmod(x, 1.0);
+            if (f < 0.0) f += 1.0;
+            return static_cast<float>(f);
+        };
 
         float blockPeak = 0.0f;
 
@@ -117,10 +137,13 @@ public:
 
             const float targetSend = sending ? 1.0f : 0.0f;
             sendEnv += sendAlpha * (targetSend - sendEnv);
+            smDrive += sendAlpha * (targetDrv  - smDrive);
 
-            // 1. 12 dB/oct HPF @ 300 Hz on Percs+Samples send
-            const float rawL = inL[i] * sendEnv;
-            const float rawR = inR[i] * sendEnv;
+            // 1. 12 dB/oct HPF @ 300 Hz on Percs+Samples send (NaN/Inf safe)
+            const float sInL = std::isfinite(inL[i]) ? inL[i] : 0.0f;
+            const float sInR = std::isfinite(inR[i]) ? inR[i] : 0.0f;
+            const float rawL = sInL * sendEnv;
+            const float rawR = sInR * sendEnv;
             hp1L = hpAlpha * (hp1L + rawL - hp1PrevL); hp1PrevL = rawL;
             hp2L = hpAlpha * (hp2L + hp1L - hp2PrevL); hp2PrevL = hp1L;
             hp1R = hpAlpha * (hp1R + rawR - hp1PrevR); hp1PrevR = rawR;
@@ -128,10 +151,10 @@ public:
 
             // 2. Beat-synced Jet Flanger (2-bar sweep, 0.6 - 6.2 ms, stereo phase offset)
             const double curPpq = startPpq + static_cast<double>(i) * ppqPerSample;
-            const float flPhaseL = static_cast<float>(std::fmod(curPpq * 0.125, 1.0)); // 1 cycle per 2 bars (8 beats)
-            const float flPhaseR = static_cast<float>(std::fmod(curPpq * 0.125 + 0.18, 1.0));
-            const float lfoL = 0.5f - 0.5f * std::cos(flPhaseL * Dsp::TWO_PI_F);
-            const float lfoR = 0.5f - 0.5f * std::cos(flPhaseR * Dsp::TWO_PI_F);
+            const float flPhaseL = posMod1(curPpq * 0.125); // 1 cycle per 2 bars (8 beats)
+            const float flPhaseR = posMod1(curPpq * 0.125 + 0.18);
+            const float lfoL = 0.5f - 0.5f * fastSin(Dsp::HALF_PI_F - flPhaseL * Dsp::TWO_PI_F);
+            const float lfoR = 0.5f - 0.5f * fastSin(Dsp::HALF_PI_F - flPhaseR * Dsp::TWO_PI_F);
 
             const float flDelL = (0.0006f + lfoL * 0.0056f) * static_cast<float>(sampleRate);
             const float flDelR = (0.0006f + lfoR * 0.0056f) * static_cast<float>(sampleRate);
@@ -167,13 +190,25 @@ public:
             float fL = (hp2L + flTapL * 0.85f) * 0.65f;
             float fR = (hp2R + flTapR * 0.85f) * 0.65f;
 
-            // 3. Distortion / Grit range (0..100%, asymmetric analog clip)
-            if (drv > 0.002f)
+            // 3. 2x Oversampled + ADAA Distortion / Grit range (0..100%, smoothed & phase-matched inside 2x)
+            if (smDrive > 0.001f)
             {
-                const float bL = fL * driveGain + driveBias;
-                const float bR = fR * driveGain + driveBias;
-                fL = (fastTanh(bL) - driveBiasTanh) * driveComp;
-                fR = (fastTanh(bR) - driveBiasTanh) * driveComp;
+                const float drv = smDrive;
+                const float gritEngage = std::min(1.0f, drv * 25.0f);
+                const double driveGain = 1.0 + static_cast<double>(drv) * 7.5; // up to ~8.5x saturation
+                const float driveComp = 1.0f / (1.0f + drv * 0.58f);           // balanced loudness across 0..100%
+                const double driveBias = static_cast<double>(drv) * 0.08;
+                const float driveBiasTanh = fastTanh(static_cast<float>(driveBias));
+
+                float u0L = 0.0f, u1L = 0.0f, u0R = 0.0f, u1R = 0.0f;
+                gritUpL.upsample(fL, u0L, u1L);
+                gritUpR.upsample(fR, u0R, u1R);
+                const float s0L = (fastTanhAdaa(static_cast<double>(u0L) * driveGain + driveBias, gritU1L, gritF1L) - driveBiasTanh) * driveComp;
+                const float s1L = (fastTanhAdaa(static_cast<double>(u1L) * driveGain + driveBias, gritU1L, gritF1L) - driveBiasTanh) * driveComp;
+                const float s0R = (fastTanhAdaa(static_cast<double>(u0R) * driveGain + driveBias, gritU1R, gritF1R) - driveBiasTanh) * driveComp;
+                const float s1R = (fastTanhAdaa(static_cast<double>(u1R) * driveGain + driveBias, gritU1R, gritF1R) - driveBiasTanh) * driveComp;
+                fL = gritDnL.downsample(u0L + gritEngage * (s0L - u0L), u1L + gritEngage * (s1L - u1L));
+                fR = gritDnR.downsample(u0R + gritEngage * (s0R - u0R), u1R + gritEngage * (s1R - u1R));
             }
 
             // 4. Beat-synced 3/16 Decaying Dub Delay with 300 Hz HPF + 5.8 kHz LP damping in feedback
@@ -196,8 +231,14 @@ public:
             delayR[static_cast<size_t>(delayWrite)] = std::isfinite(dlWrR) ? dlWrR : 0.0f;
             if (++delayWrite >= delaySize) delayWrite = 0;
 
+            // Keep delay line alive while written echoes travel through the 3/16 buffer
+            if (std::max(std::abs(dlWrL), std::abs(dlWrR)) > 1.0e-4f)
+                contentHold = static_cast<int>(smoothedDelay) + 8;
+            else if (contentHold > 0)
+                --contentHold;
+
             // 5. Beat-synced 1/16 Rhythmic Gate on the decaying spiral wet return (anti-click smoothed)
-            const float gatePhase = static_cast<float>(std::fmod(curPpq * 4.0, 1.0)); // 16th-note pulse
+            const float gatePhase = posMod1(curPpq * 4.0); // 16th-note pulse (pre-roll safe)
             const float targetGate = (gatePhase < 0.56f) ? 1.0f : 0.08f; // deep rhythmic chop (leaves tiny air)
             gateEnv += gateAlpha * (targetGate - gateEnv);
 
@@ -246,8 +287,14 @@ private:
 
     float sendEnv = 0.0f;
     float gateEnv = 1.0f;
+    float smDrive = 0.0f;
     float tailEnergy = 0.0f;
+    int   contentHold = 0;
     int   throwSamplesLeft = 0;
+
+    HalfBand2x gritUpL {}, gritUpR {}, gritDnL {}, gritDnR {};
+    double gritU1L = 0.0, gritF1L = fastTanhIntegral(0.0);
+    double gritU1R = 0.0, gritF1R = fastTanhIntegral(0.0);
 
     std::atomic<bool> throwRequested { false };
     std::atomic<bool> latched        { false };

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include "DspConstants.h"
+#include "../core/HalfBand2x.h"
 
 // State-of-the-art metallic percussion: ring modulation between two
 // inharmonic oscillators, pitch sweep, BP filtering, output saturation.
@@ -24,13 +25,12 @@ public:
         const double sr2 = sr * 2.0;
         bpHpAlpha2x = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 800.0 / sr2));
         bpLpAlpha2x = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 12000.0 / sr2));
-        outLpAlpha  = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 13500.0 / sr));
+        outLpAlpha  = voicedOnePoleLp(13500.0, sr);
         dcCoeff     = static_cast<float>(std::exp(-Dsp::TWO_PI * 30.0 / sr));
         dcX1 = dcY1 = 0.0f;
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
         declickTail = lastOut = 0.0f;
-        decA.reset();
-        decB.reset();
+        dec2x.reset();
     }
 
     void setParams(const Params& p)
@@ -55,8 +55,7 @@ public:
         bpHpState = bpLpState = 0.0f;
         outLpState = 0.0f;
         dcX1 = dcY1 = 0.0f;
-        decA.reset();
-        decB.reset();
+        dec2x.reset();
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
 
@@ -109,12 +108,10 @@ public:
             return s;
         };
 
-        // 2x polyphase half-band IIR decimation (replaces 2-tap boxcar for cleaner ring-mod highs)
+        // True 4-coef HIIR 2x polyphase half-band IIR decimation (-53 to -74 dB stopband)
         const float y0 = evalSub();
         const float y1 = evalSub();
-        const float d0 = decB.tick(y0, 0.28382934f);
-        const float d1 = decA.tick(y1, 0.07986643f);
-        float sig = 0.5f * (d0 + d1);
+        float sig = dec2x.downsample(y0, y1);
         outLpState += outLpAlpha * (sig - outLpState);
         float out = outLpState * 0.75f;
 
@@ -150,11 +147,6 @@ private:
     float  outLpState = 0.0f, outLpAlpha = 0.1f;
     float  dcCoeff = 0.996f, dcX1 = 0.0f, dcY1 = 0.0f;
     float  declickCoeff = 0.985f, declickTail = 0.0f, lastOut = 0.0f;
-    struct Ap1 {
-        float x1 = 0.0f, y1 = 0.0f;
-        inline float tick(float x, float c) noexcept { const float y = c * (x - y1) + x1; x1 = x; y1 = y; return y; }
-        void reset() noexcept { x1 = y1 = 0.0f; }
-    };
-    Ap1    decA {}, decB {};
+    HalfBand2x dec2x {};
     int    attackSamples = 22, attackCounter = 22;
 };

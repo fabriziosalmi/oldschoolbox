@@ -27,8 +27,8 @@ public:
         upR = {};
         dnL = {};
         dnR = {};
-        adaaPrevXL = adaaPrevAd1L = 0.0f;
-        adaaPrevXR = adaaPrevAd1R = 0.0f;
+        chL = {};
+        chR = {};
         wasActive = false;
     }
 
@@ -45,43 +45,64 @@ public:
         }
         wasActive = true;
 
-        L = processOversampled(L, upL, dnL, dcPrevL, dcOutL, adaaPrevXL, adaaPrevAd1L, amount);
-        R = processOversampled(R, upR, dnR, dcPrevR, dcOutR, adaaPrevXR, adaaPrevAd1R, amount);
+        const float outL = processOversampled(L, upL, dnL, dcPrevL, dcOutL, chL, amount);
+        const float outR = processOversampled(R, upR, dnR, dcPrevR, dcOutR, chR, amount);
+        // Smooth 0..1 crossfade across [0, 0.05] prevents phase-step click when leaving bypass,
+        // while keeping dry/wet blending 100% inside the 2x domain for amount >= 0.05 (zero HF comb notches).
+        const float engage = std::min(1.0f, amount * 20.0f);
+        L = L + engage * (outL - L);
+        R = R + engage * (outR - R);
     }
 
 private:
-    // Overflow-safe 1st antiderivative of tanh(x): AD1(x) = ln(cosh(x)) = |x| + ln(1 + e^(-2|x|)) - ln(2)
-    static inline float ad1Tanh(float x) noexcept
+    struct ShaperState
     {
-        const float ax = std::abs(x);
-        return ax + std::log1p(std::exp(-2.0f * ax)) - 0.69314718f;
+        double prevX = 0.0;
+        double prevAd1 = 0.0;
+        double prevRawX = 0.0;
+        double biteU1 = 0.0;
+        double biteF1 = fastTanhIntegral(0.0);
+    };
+
+    // Double-precision overflow-safe 1st antiderivative of tanh(x): AD1(x) = ln(cosh(x))
+    static inline double ad1Tanh(double x) noexcept
+    {
+        const double ax = std::abs(x);
+        return ax + std::log1p(std::exp(-2.0 * ax)) - 0.6931471805599453;
     }
 
-    // 1st-order Antiderivative Antialiasing (Parker/Zavalishin/Chowdhury, DAFx-16) for tanh(x)
-    static inline float adaaTanh(float x, float& prevX, float& prevAd1) noexcept
+    // 1st-order Antiderivative Antialiasing in double precision (eliminates float32 -65 dB floor)
+    static inline float adaaTanh(double x, double& prevX, double& prevAd1) noexcept
     {
-        const float ad1 = ad1Tanh(x);
-        const float dx  = x - prevX;
-        const float y   = (std::abs(dx) > 1.0e-4f)
+        const double ad1 = ad1Tanh(x);
+        const double dx  = x - prevX;
+        const double y   = (std::abs(dx) > 1.0e-5)
             ? ((ad1 - prevAd1) / dx)
-            : fastTanh(0.5f * (x + prevX));
+            : std::tanh(0.5 * (x + prevX));
         prevX   = x;
         prevAd1 = ad1;
-        return y;
+        return static_cast<float>(y);
     }
 
-    static float saturateMackie(float x, float amount, float& prevX, float& prevAd1) noexcept
+    static float saturateMackie(float x, float amount, ShaperState& st) noexcept
     {
         // Smooth 0..1 engagement across amount in [0, 0.05] so engaging drive from 0 never jumps to 20% wet
         const float engage = std::min(1.0f, amount * 20.0f);
-        const float driveGain = 1.0f + amount * 7.5f;
+        const double driveGain = 1.0 + static_cast<double>(amount) * 7.5;
         const float wet = (0.20f + amount * 0.68f) * engage;
-        const float bias = amount * 0.065f;
-        const float pre = x + x * x * amount * 0.055f + bias;
-        const float shaped = adaaTanh(pre * driveGain, prevX, prevAd1) - fastTanh(bias * driveGain);
-        const float bite = fastTanh((shaped - x) * (1.4f + amount * 3.2f));
+        const double bias = static_cast<double>(amount) * 0.065;
+        const double xd = static_cast<double>(x);
+        const double pre = xd + xd * xd * static_cast<double>(amount) * 0.055 + bias;
+        const float shaped = adaaTanh(pre * driveGain, st.prevX, st.prevAd1)
+                           - static_cast<float>(std::tanh(bias * driveGain));
+        // Align 0.5-sample ADAA group delay before forming the parallel bite difference,
+        // and antialias the bite shaper with first-order ADAA as well.
+        const double xMid = 0.5 * (xd + st.prevRawX);
+        st.prevRawX = xd;
+        const double biteIn = (static_cast<double>(shaped) - xMid) * (1.4 + static_cast<double>(amount) * 3.2);
+        const float bite = fastTanhAdaa(biteIn, st.biteU1, st.biteF1);
 
-        float y = x * (1.0f - wet * 0.50f)
+        float y = static_cast<float>(xMid) * (1.0f - wet * 0.50f)
                 + shaped * wet * 0.78f
                 + bite * amount * 0.14f;
 
@@ -91,28 +112,31 @@ private:
 
     float processOversampled(float x, HalfBand2x& up, HalfBand2x& dn,
                              float& dcPrev, float& dcOut,
-                             float& prevX, float& prevAd1, float amount) noexcept
+                             ShaperState& st, float amount) noexcept
     {
+        const float engage = std::min(1.0f, amount * 20.0f);
         float u0 = 0.0f, u1 = 0.0f;
         up.upsample(x, u0, u1);
 
-        const float y0 = saturateMackie(u0, amount, prevX, prevAd1);
-        const float y1 = saturateMackie(u1, amount, prevX, prevAd1);
+        // Blend dry and saturated INSIDE the 2x HalfBand2x domain so both paths share
+        // identical allpass phase (eliminates HF comb notches at low drive amounts).
+        const float s0 = saturateMackie(u0, amount, st);
+        const float s1 = saturateMackie(u1, amount, st);
+        const float y0 = u0 + engage * (s0 - u0);
+        const float y1 = u1 + engage * (s1 - u1);
         const float y  = dn.downsample(y0, y1);
 
         // Post-saturation DC blocker (~14 Hz)
         dcOut = (y - dcPrev) + dcAlpha * dcOut;
         dcPrev = y;
-        const float engage = std::min(1.0f, amount * 20.0f);
-        return x + engage * (dcOut - x);
+        return dcOut;
     }
 
     double sampleRate = 44100.0;
     float dcAlpha = 0.998f;
     float dcPrevL = 0.0f, dcPrevR = 0.0f;
     float dcOutL = 0.0f, dcOutR = 0.0f;
-    float adaaPrevXL = 0.0f, adaaPrevAd1L = 0.0f;
-    float adaaPrevXR = 0.0f, adaaPrevAd1R = 0.0f;
+    ShaperState chL {}, chR {};
     HalfBand2x upL {}, upR {};
     HalfBand2x dnL {}, dnR {};
     bool wasActive = false;

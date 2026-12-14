@@ -31,6 +31,15 @@ public:
             dl.writePos = 0;
         };
 
+        // 18 ms pre-delay preserves dry drum/303 attack transients before plate onset
+        {
+            const int pdBase = std::max(4, static_cast<int>(std::round(0.018 * sampleRate)));
+            preDelay.baseLen  = pdBase;
+            preDelay.size     = pdBase + 4;
+            preDelay.buf.assign(static_cast<size_t>(preDelay.size), 0.0f);
+            preDelay.writePos = 0;
+        }
+
         // 4 input diffuser allpasses
         alloc(inAp[0], 142, scale);
         alloc(inAp[1], 107, scale);
@@ -69,15 +78,19 @@ public:
         inHpAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 160.0 / sampleRate));
         inBwAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 8500.0 / sampleRate));
         dcAlpha   = static_cast<float>(std::exp(-Dsp::TWO_PI * 18.0 / sampleRate));
+        paramSmooth = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate)));
         lfoIncL   = static_cast<float>(Dsp::TWO_PI * 0.55 / sampleRate);
         lfoIncR   = static_cast<float>(Dsp::TWO_PI * 0.73 / sampleRate);
 
         setParams(lastSize, lastDamp);
+        smDecay = decay;
+        smDampAlpha = dampAlpha;
         reset();
     }
 
     void reset()
     {
+        preDelay.clear();
         for (auto& ap : inAp) ap.clear();
         tankModApL.clear(); tankModApR.clear();
         tankDel1L.clear();  tankDel1R.clear();
@@ -113,8 +126,8 @@ public:
         inHpPrev  = monoIn;
         inBwState += inBwAlpha * (inHpState - inBwState);
 
-        // 2. 4 series input diffusers (g = 0.75, 0.75, 0.625, 0.625)
-        float x = inBwState;
+        // 2. 18 ms pre-delay + 4 series input diffusers (g = 0.75, 0.75, 0.625, 0.625)
+        float x = tickDelay(preDelay, inBwState);
         x = tickAllpass(inAp[0], x, 0.75f);
         x = tickAllpass(inAp[1], x, 0.75f);
         x = tickAllpass(inAp[2], x, 0.625f);
@@ -126,22 +139,25 @@ public:
         const float modL = fastSin(lfoPhaseL) * modExcursion;
         const float modR = fastSin(lfoPhaseR) * modExcursion;
 
-        // 4. Figure-8 Cross-Coupled Stereo Plate Tank
+        // 4. Figure-8 Cross-Coupled Stereo Plate Tank (smoothed decay & damping)
+        smDecay     += paramSmooth * (decay     - smDecay);
+        smDampAlpha += paramSmooth * (dampAlpha - smDampAlpha);
+
         // Left tank fed by diffused input + Right tank output
-        float sL = fastTanh(x + tankOutR * decay);
+        float sL = fastTanh(x + tankOutR * smDecay);
         sL = tickModAllpass(tankModApL, sL, -0.70f, modL);
         const float d1L = tickDelay(tankDel1L, sL);
-        dampStateL += dampAlpha * (d1L - dampStateL);
-        float sL2 = dampStateL * decay;
+        dampStateL += smDampAlpha * (d1L - dampStateL);
+        float sL2 = dampStateL * smDecay;
         sL2 = tickAllpass(tankDecApL, sL2, 0.50f);
         tankOutL = tickDelay(tankDel2L, sL2);
 
         // Right tank fed by diffused input + Left tank output
-        float sR = fastTanh(x + tankOutL * decay);
+        float sR = fastTanh(x + tankOutL * smDecay);
         sR = tickModAllpass(tankModApR, sR, -0.70f, modR);
         const float d1R = tickDelay(tankDel1R, sR);
-        dampStateR += dampAlpha * (d1R - dampStateR);
-        float sR2 = dampStateR * decay;
+        dampStateR += smDampAlpha * (d1R - dampStateR);
+        float sR2 = dampStateR * smDecay;
         sR2 = tickAllpass(tankDecApR, sR2, 0.50f);
         tankOutR = tickDelay(tankDel2R, sR2);
 
@@ -195,11 +211,22 @@ private:
 
         inline float readFrac(float delaySamples) const noexcept
         {
+            // 4-point Hermite cubic interpolation (avoids linear HF dulling drift at 44.1 vs 96/192 kHz)
             const int di = static_cast<int>(delaySamples);
             const float f = delaySamples - static_cast<float>(di);
-            int i0 = writePos - di; if (i0 < 0) i0 += size;
-            int i1 = i0 - 1;        if (i1 < 0) i1 += size;
-            return buf[static_cast<size_t>(i0)] * (1.0f - f) + buf[static_cast<size_t>(i1)] * f;
+            int i1 = writePos - di; if (i1 < 0)    i1 += size;
+            int i0 = i1 + 1;        if (i0 >= size) i0 -= size;
+            int i2 = i1 - 1;        if (i2 < 0)    i2 += size;
+            int i3 = i2 - 1;        if (i3 < 0)    i3 += size;
+            const float y0 = buf[static_cast<size_t>(i0)];
+            const float y1 = buf[static_cast<size_t>(i1)];
+            const float y2 = buf[static_cast<size_t>(i2)];
+            const float y3 = buf[static_cast<size_t>(i3)];
+            const float c0 = y1;
+            const float c1 = 0.5f * (y2 - y0);
+            const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+            const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+            return ((c3 * f + c2) * f + c1) * f + c0;
         }
 
         inline void write(float v) noexcept
@@ -239,6 +266,9 @@ private:
     float  lastDamp     = 0.35f;
     float  decay        = 0.65f;
     float  dampAlpha    = 0.35f;
+    float  smDecay      = 0.65f;
+    float  smDampAlpha  = 0.35f;
+    float  paramSmooth  = 0.0045f;
     float  inHpAlpha    = 0.977f;
     float  inBwAlpha    = 0.70f;
     float  dcAlpha      = 0.997f;
@@ -251,6 +281,7 @@ private:
     float  tankOutL = 0.0f, tankOutR = 0.0f;
     float  dcPrevL = 0.0f, dcOutL = 0.0f, dcPrevR = 0.0f, dcOutR = 0.0f;
 
+    DelayLine preDelay {};
     std::array<DelayLine, 4> inAp {};
     DelayLine tankModApL {}, tankModApR {};
     DelayLine tankDel1L  {}, tankDel1R  {};

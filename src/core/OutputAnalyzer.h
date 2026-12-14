@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cmath>
+#include "../voices/DspConstants.h"
 #include "TruePeak.h"
 
 // Output meter (peak + RMS, atomic for UI) + 8-band spectrum analyzer.
@@ -35,7 +36,7 @@ public:
         {
             const auto idx = bandIndex(b);
             const float f = bandFreqs[idx];
-            svfG[idx] = 2.0f * std::sin(static_cast<float>(M_PI) * f / static_cast<float>(sr));
+            svfG[idx] = 2.0f * std::sin(Dsp::PI_F * f / static_cast<float>(sr));
             svfDamp[idx] = 1.0f / 1.5f;   // Q = 1.5
             svfLp[idx] = 0.0f;
             svfBp[idx] = 0.0f;
@@ -58,15 +59,21 @@ public:
         chaosBPeakLocal = 0.0f;
         chaosBPeakOut.store(0.0f, std::memory_order_relaxed);
         compGrDbOut.store(0.0f, std::memory_order_relaxed);
+        limGrDbOut.store(0.0f, std::memory_order_relaxed);
+        clipActOut.store(0.0f, std::memory_order_relaxed);
         corrNum = corrDenL = corrDenR = 0.0f;
         phaseCorrOut.store(1.0f, std::memory_order_relaxed);
+        lowLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 120.0 / std::max(8000.0, sr)));
+        lowLpL = lowLpR = 0.0f;
+        lowCorrNum = lowCorrDenL = lowCorrDenR = 0.0f;
+        lowPhaseCorrOut.store(1.0f, std::memory_order_relaxed);
 
         // ITU-R BS.1770 K-weighting biquads (Stage 1: +4 dB high-shelf @ 1681.97 Hz; Stage 2: RLB HPF @ 38.135 Hz)
         {
             const double fs = std::max(8000.0, sr);
             // Stage 1: pre-filter high-shelf (+4 dB, f0=1681.97445 Hz, Q=0.707175237)
             const double G = std::pow(10.0, 4.0 / 20.0);
-            const double K1 = std::tan(M_PI * 1681.974450955533 / fs);
+            const double K1 = std::tan(Dsp::PI * 1681.974450955533 / fs);
             const double Vh = G;
             const double Vb = std::pow(G, 0.4996667741545416);
             const double Q1 = 0.7071752369554196;
@@ -78,7 +85,7 @@ public:
             k1A2 = static_cast<float>((1.0 - K1 / Q1 + K1 * K1) / a0_1);
 
             // Stage 2: RLB high-pass (f0=38.13547 Hz, Q=0.500327037)
-            const double K2 = std::tan(M_PI * 38.13547087602444 / fs);
+            const double K2 = std::tan(Dsp::PI * 38.13547087602444 / fs);
             const double Q2 = 0.5003270373238773;
             const double a0_2 = 1.0 + K2 / Q2 + K2 * K2;
             k2B0 = static_cast<float>(1.0 / a0_2);
@@ -96,10 +103,16 @@ public:
             tpRing.fill(0.0f);
             ringPos = 0;
             shortTermLocal = -60.0f;
+            momentaryLocal = -60.0f;
+            integratedLocal = -60.0f;
+            intPowSum = 0.0;
+            intBlockCount = 0;
             tp3sLocal = tpMaxLocal = 0.0f;
             tpL.reset();
             tpR.reset();
             shortTermLufsOut.store(-60.0f, std::memory_order_relaxed);
+            momentaryLufsOut.store(-60.0f, std::memory_order_relaxed);
+            integratedLufsOut.store(-60.0f, std::memory_order_relaxed);
             truePeakOut.store(0.0f, std::memory_order_relaxed);
             truePeakMaxOut.store(0.0f, std::memory_order_relaxed);
         }
@@ -111,6 +124,13 @@ public:
         scopeWrite = 0;
         scopeDiv   = 0;
         scopeHead.store(0, std::memory_order_relaxed);
+        kickScopeDecim = std::max(1, static_cast<int>(std::lround(0.032 * std::max(8000.0, sr) / SCOPE_SIZE)));
+        kickScopeCapturing = false;
+        kickScopeIdx = 0;
+        kickScopeDiv = 0;
+        kickScopeLocal.fill(0.0f);
+        for (auto& s : kickScopeOut) s.store(0.0f, std::memory_order_relaxed);
+        kickScopeReady.store(false, std::memory_order_relaxed);
     }
 
     // Audio thread: decay all per-voice & chaos peaks once per block before feeding active voices
@@ -149,10 +169,25 @@ public:
         if (a > chaosBPeakLocal) chaosBPeakLocal = a;
     }
 
-    // Audio thread: store Glue Compressor Gain Reduction (dB)
+    // Audio thread: store Glue Compressor & Master Limiter Gain Reduction (dB) + Clipper activity
     void setCompGrDb(float grDb)
     {
         compGrDbOut.store(std::max(0.0f, grDb), std::memory_order_relaxed);
+    }
+    void setLimGrDb(float grDb)
+    {
+        limGrDbOut.store(std::max(0.0f, grDb), std::memory_order_relaxed);
+    }
+    void setClipActivity(float act)
+    {
+        clipActOut.store(std::clamp(act, 0.0f, 1.0f), std::memory_order_relaxed);
+    }
+    // Audio thread: arm kick-synced 32 ms scope capture for Kick+Sub phase inspection
+    void notifyKickTrigger()
+    {
+        kickScopeCapturing = true;
+        kickScopeIdx = 0;
+        kickScopeDiv = 0;
     }
 
     // Process one stereo sample (post all FX, NaN/Inf sanitized).
@@ -168,10 +203,15 @@ public:
         rmsLLocal += rmsCoef * (L * L - rmsLLocal);
         rmsRLocal += rmsCoef * (R * R - rmsRLocal);
 
-        // L/R Phase Correlation (-1..+1)
+        // L/R Phase Correlation (-1..+1), full-band + low-end (<120 Hz club sub check)
         corrNum  += corrCoef * (L * R - corrNum);
         corrDenL += corrCoef * (L * L - corrDenL);
         corrDenR += corrCoef * (R * R - corrDenR);
+        lowLpL += lowLpAlpha * (L - lowLpL);
+        lowLpR += lowLpAlpha * (R - lowLpR);
+        lowCorrNum  += corrCoef * (lowLpL * lowLpR - lowCorrNum);
+        lowCorrDenL += corrCoef * (lowLpL * lowLpL - lowCorrDenL);
+        lowCorrDenR += corrCoef * (lowLpR * lowLpR - lowCorrDenR);
 
         // ITU-R BS.1770 K-weighted power, summed per 10 ms sub-block
         auto runBq = [](float x, Bq& st, float b0, float b1, float b2, float a1, float a2) -> float {
@@ -193,6 +233,20 @@ public:
         {
             scopeLocal[static_cast<std::size_t>(scopeWrite)] = mono;
             scopeWrite = (scopeWrite + 1) & (SCOPE_SIZE - 1);
+        }
+        if (kickScopeCapturing)
+        {
+            if (kickScopeDiv == 0)
+            {
+                kickScopeLocal[static_cast<std::size_t>(kickScopeIdx)] = mono;
+                if (++kickScopeIdx >= SCOPE_SIZE)
+                {
+                    kickScopeCapturing = false;
+                    kickScopeDirty = true;
+                }
+            }
+            if (++kickScopeDiv >= kickScopeDecim)
+                kickScopeDiv = 0;
         }
         for (int b = 0; b < NUM_BANDS; ++b)
         {
@@ -220,8 +274,13 @@ public:
         const float denom = std::sqrt(std::max(1.0e-12f, corrDenL * corrDenR));
         const float corr = (corrDenL + corrDenR > 1.0e-7f) ? std::clamp(corrNum / denom, -1.0f, 1.0f) : 1.0f;
         phaseCorrOut.store(corr, std::memory_order_relaxed);
+        const float lowDenom = std::sqrt(std::max(1.0e-12f, lowCorrDenL * lowCorrDenR));
+        const float lowCorr = (lowCorrDenL + lowCorrDenR > 1.0e-7f) ? std::clamp(lowCorrNum / lowDenom, -1.0f, 1.0f) : 1.0f;
+        lowPhaseCorrOut.store(lowCorr, std::memory_order_relaxed);
 
         shortTermLufsOut.store(shortTermLocal, std::memory_order_relaxed);
+        momentaryLufsOut.store(momentaryLocal, std::memory_order_relaxed);
+        integratedLufsOut.store(integratedLocal, std::memory_order_relaxed);
         truePeakOut.store(tp3sLocal, std::memory_order_relaxed);
         truePeakMaxOut.store(tpMaxLocal, std::memory_order_relaxed);
 
@@ -233,6 +292,13 @@ public:
         for (int i = 0; i < SCOPE_SIZE; ++i)
             scopeOut[static_cast<std::size_t>(i)].store(scopeLocal[static_cast<std::size_t>(i)], std::memory_order_relaxed);
         scopeHead.store(scopeWrite, std::memory_order_release);
+        if (kickScopeDirty)
+        {
+            for (int i = 0; i < SCOPE_SIZE; ++i)
+                kickScopeOut[static_cast<std::size_t>(i)].store(kickScopeLocal[static_cast<std::size_t>(i)], std::memory_order_relaxed);
+            kickScopeReady.store(true, std::memory_order_release);
+            kickScopeDirty = false;
+        }
     }
 
     // ── UI thread getters ──
@@ -247,16 +313,27 @@ public:
     float getChaosPeak()  const { return chaosPeakOut.load(std::memory_order_relaxed); }
     float getChaosBPeak() const { return chaosBPeakOut.load(std::memory_order_relaxed); }
     float getCompGrDb()  const { return compGrDbOut.load(std::memory_order_relaxed); }
+    float getLimGrDb()   const { return limGrDbOut.load(std::memory_order_relaxed); }
+    float getClipActivity() const { return clipActOut.load(std::memory_order_relaxed); }
     float getPhaseCorr() const { return phaseCorrOut.load(std::memory_order_relaxed); }
-    // Short-term loudness in LUFS (EBU Tech 3341 'S'); -60 means silence.
-    float getShortTermLufs() const { return shortTermLufsOut.load(std::memory_order_relaxed); }
+    float getLowPhaseCorr() const { return lowPhaseCorrOut.load(std::memory_order_relaxed); }
+    // Short-term (3 s), Momentary (400 ms) and gated Integrated loudness in LUFS; -60 means silence.
+    float getShortTermLufs() const  { return shortTermLufsOut.load(std::memory_order_relaxed); }
+    float getMomentaryLufs() const  { return momentaryLufsOut.load(std::memory_order_relaxed); }
+    float getIntegratedLufs() const { return integratedLufsOut.load(std::memory_order_relaxed); }
     // Highest true peak of the last 3 s, and since the last reset, in dBTP.
     float getTruePeakDb() const    { return toDb(truePeakOut.load(std::memory_order_relaxed)); }
     float getTruePeakMaxDb() const { return toDb(truePeakMaxOut.load(std::memory_order_relaxed)); }
     // Peak to short-term loudness ratio in dB; meaningful only while getShortTermLufs() > -60.
     float getPsrDb() const { return getTruePeakDb() - getShortTermLufs(); }
-    // UI thread: the audio thread clears the true-peak maximum at its next 10 ms sub-block.
+    // UI thread: clears true-peak max and integrated loudness accumulator at next 10 ms sub-block.
     void resetTruePeakMax() { tpMaxResetRequest.store(true, std::memory_order_relaxed); }
+    void resetIntegratedLufs() { intResetRequest.store(true, std::memory_order_relaxed); }
+    bool hasKickScope() const { return kickScopeReady.load(std::memory_order_acquire); }
+    float getKickScopeSample(int i) const
+    {
+        return kickScopeOut[static_cast<std::size_t>(std::clamp(i, 0, SCOPE_SIZE - 1))].load(std::memory_order_relaxed);
+    }
     float getBand(int b) const
     {
         return b >= 0 && b < NUM_BANDS
@@ -282,6 +359,12 @@ private:
         ringPos = (ringPos + 1) % kSubBlocks;
         if (tpMaxResetRequest.exchange(false, std::memory_order_relaxed))
             tpMaxLocal = 0.0f;
+        if (intResetRequest.exchange(false, std::memory_order_relaxed))
+        {
+            intPowSum = 0.0;
+            intBlockCount = 0;
+            integratedLocal = -60.0f;
+        }
         tpMaxLocal = std::max(tpMaxLocal, subTp);
         subPow = 0.0;
         subTp = 0.0f;
@@ -299,6 +382,28 @@ private:
             ? static_cast<float>(std::clamp(-0.691 + 10.0 * std::log10(meanPow), -60.0, 6.0))
             : -60.0f;
         tp3sLocal = tp;
+
+        // Momentary loudness (400 ms = most recent 40 sub-blocks of 10 ms)
+        constexpr int kMomBlocks = 40;
+        double momSum = 0.0;
+        for (int k = 1; k <= kMomBlocks; ++k)
+        {
+            int idx = ringPos - k;
+            if (idx < 0) idx += kSubBlocks;
+            momSum += powRing[static_cast<std::size_t>(idx)];
+        }
+        const double momMean = momSum / (static_cast<double>(kMomBlocks) * subLen);
+        momentaryLocal = momMean > 1.0e-10
+            ? static_cast<float>(std::clamp(-0.691 + 10.0 * std::log10(momMean), -60.0, 6.0))
+            : -60.0f;
+        // Gated Integrated loudness (-70 LUFS absolute gate, updated every 100 ms / 10 sub-blocks)
+        if ((ringPos % 10) == 0 && momMean > 1.17e-7) // > -70 LUFS
+        {
+            intPowSum += momMean;
+            ++intBlockCount;
+            const double intMean = intPowSum / static_cast<double>(intBlockCount);
+            integratedLocal = static_cast<float>(std::clamp(-0.691 + 10.0 * std::log10(intMean), -60.0, 6.0));
+        }
     }
 
     double sampleRate     = 44100.0;
@@ -313,6 +418,8 @@ private:
     std::array<float, NUM_VOICES> voicePeakLocal {};
     float chaosPeakLocal = 0.0f, chaosBPeakLocal = 0.0f;
     float corrNum = 0.0f, corrDenL = 0.0f, corrDenR = 0.0f;
+    float lowLpAlpha = 0.017f, lowLpL = 0.0f, lowLpR = 0.0f;
+    float lowCorrNum = 0.0f, lowCorrDenL = 0.0f, lowCorrDenR = 0.0f;
     float svfLp[NUM_BANDS] {}, svfBp[NUM_BANDS] {};
     float svfG[NUM_BANDS]  {}, svfDamp[NUM_BANDS] {};
     float bandEnvLocal[NUM_BANDS] {};
@@ -325,24 +432,37 @@ private:
     std::atomic<float> chaosPeakOut  { 0.0f };
     std::atomic<float> chaosBPeakOut { 0.0f };
     std::atomic<float> compGrDbOut  { 0.0f };
+    std::atomic<float> limGrDbOut   { 0.0f };
+    std::atomic<float> clipActOut   { 0.0f };
     std::atomic<float> phaseCorrOut { 1.0f };
+    std::atomic<float> lowPhaseCorrOut { 1.0f };
     std::atomic<float> shortTermLufsOut { -60.0f };
+    std::atomic<float> momentaryLufsOut { -60.0f };
+    std::atomic<float> integratedLufsOut { -60.0f };
     struct Bq { float z1 = 0.0f, z2 = 0.0f; };
     float k1B0 = 1.0f, k1B1 = 0.0f, k1B2 = 0.0f, k1A1 = 0.0f, k1A2 = 0.0f;
     float k2B0 = 1.0f, k2B1 = 0.0f, k2B2 = 0.0f, k2A1 = 0.0f, k2A2 = 0.0f;
     Bq    k1L {}, k1R {}, k2L {}, k2R {};
     int subLen = 441, subCount = 0, ringPos = 0;
-    double subPow = 0.0;
-    float subTp = 0.0f, shortTermLocal = -60.0f, tp3sLocal = 0.0f, tpMaxLocal = 0.0f;
+    double subPow = 0.0, intPowSum = 0.0;
+    int intBlockCount = 0;
+    float subTp = 0.0f, shortTermLocal = -60.0f, momentaryLocal = -60.0f, integratedLocal = -60.0f;
+    float tp3sLocal = 0.0f, tpMaxLocal = 0.0f;
     std::array<double, kSubBlocks> powRing {};
     std::array<float, kSubBlocks> tpRing {};
     TruePeakDetector tpL, tpR;
     std::atomic<float> truePeakOut { 0.0f }, truePeakMaxOut { 0.0f };
     std::atomic<bool> tpMaxResetRequest { false };
+    std::atomic<bool> intResetRequest { false };
     std::array<std::atomic<float>, NUM_BANDS> bandEnv;
     std::array<float, SCOPE_SIZE> scopeLocal {};
     std::array<std::atomic<float>, SCOPE_SIZE> scopeOut {};
     int scopeWrite = 0;
     int scopeDiv   = 0;
     std::atomic<int> scopeHead { 0 };
+    std::array<float, SCOPE_SIZE> kickScopeLocal {};
+    std::array<std::atomic<float>, SCOPE_SIZE> kickScopeOut {};
+    int  kickScopeDecim = 11, kickScopeIdx = 0, kickScopeDiv = 0;
+    bool kickScopeCapturing = false, kickScopeDirty = false;
+    std::atomic<bool> kickScopeReady { false };
 };

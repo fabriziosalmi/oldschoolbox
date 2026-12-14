@@ -161,7 +161,9 @@ struct MidiLearnManager
         {
             const int sep = pair.indexOfChar(':');
             if (sep <= 0) continue;
-            const int cc = pair.substring(0, sep).getIntValue();
+            const juce::String ccTok = pair.substring(0, sep).trim();
+            if (ccTok.isEmpty() || !ccTok.containsOnly("0123456789")) continue;
+            const int cc = ccTok.getIntValue();
             const juce::String pid = pair.substring(sep + 1);
             const int pIdx = findParamIndex(pid);
             if (cc >= 0 && cc < MAX_CC && pIdx >= 0)

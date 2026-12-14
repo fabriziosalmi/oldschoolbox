@@ -9,6 +9,7 @@
 #include "core/PlateReverb.h"
 #include "core/GlueCompressor.h"
 #include "core/MasterDrive.h"
+#include "core/MasterClipper.h"
 #include "core/MasterLimiter.h"
 #include "core/OutputAnalyzer.h"
 #include "core/VisualState.h"
@@ -20,6 +21,7 @@
 #include "core/BandIsolator.h"
 #include "core/Chaosillator.h"
 #include "core/ChannelInsertFx.h"
+#include "core/SlotOneShotFx.h"
 #include "core/MidiLearn.h"
 #include "core/ChannelPatternPresets.h"
 #include "Sequencer.h"
@@ -61,6 +63,7 @@ public:
     std::atomic<bool>  hostPlaying { false };  // true when DAW transport is driving playback
 
     // Scene snapshots (4 slots) + companion APVTS parameter snapshots (for Snap-Back / REVERT)
+    mutable juce::SpinLock                      sceneDataLock;
     std::array<Scenes::Snapshot, Scenes::COUNT> scenes;
     std::array<juce::ValueTree, Scenes::COUNT>  sceneParams;
     Scenes::Snapshot                            preFillSnapshot;
@@ -77,12 +80,14 @@ public:
 
     // Per-channel 8x2 toggleable insert FX (header icon buttons before LFO)
     ChannelInsertFx  channelFx;
+    // 10-channel Assignable & One-Shot Per-Slot FX (Ch 0..7 + Sampler A/B, Step-Lock / Momentary / Latch)
+    SlotOneShotFx    slotFx;
 
     // Live Standalone DJ BPM pitch-bend nudge (-6.0% .. +6.0%, momentary spring-back to 0)
     std::atomic<float> bpmNudgePercent { 0.0f };
 
     // Lock-free audio-thread parameter snapshot for sample-accurate quantized scene switching
-    static constexpr size_t MAX_SCENE_PARAMS = 160;
+    static constexpr size_t MAX_SCENE_PARAMS = 256;
     struct SceneParamEntry
     {
         juce::RangedAudioParameter* param = nullptr;
@@ -116,13 +121,88 @@ public:
             vt.removeChild(oldSeq, nullptr);
     }
 
+    void captureSamplerToScene(int slot) noexcept
+    {
+        if (slot < 0 || slot >= Scenes::COUNT) return;
+        auto& sc = scenes[idx(slot)];
+        auto capDeck = [&](int d, const ChaosSampleBus& bus) {
+            auto& dst = sc.samplers[d];
+            dst.loopMode       = static_cast<uint8_t>(std::clamp(bus.loopMode.load(std::memory_order_relaxed), 0, 4));
+            dst.userReverse    = bus.userReverse.load(std::memory_order_relaxed) ? 1 : 0;
+            dst.deckMute       = samplerMute[static_cast<size_t>(d)].load(std::memory_order_relaxed) ? 1 : 0;
+            dst.deckSolo       = samplerSolo[static_cast<size_t>(d)].load(std::memory_order_relaxed) ? 1 : 0;
+            dst.sliceStartNorm = bus.sliceStartNorm.load(std::memory_order_relaxed);
+            for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+            {
+                const auto& sp = bus.pads[static_cast<size_t>(p)];
+                auto& dp = dst.pads[p];
+                dp.bankIdx     = static_cast<uint8_t>(std::clamp(sp.bankIdx.load(std::memory_order_relaxed), 0, ChaosSampleBus::CUSTOM_BANK_IDX));
+                dp.loopEnabled = sp.loopEnabled.load(std::memory_order_relaxed) ? 1 : 0;
+                dp.reverse     = sp.reverse.load(std::memory_order_relaxed) ? 1 : 0;
+                dp.muted       = sp.muted.load(std::memory_order_relaxed) ? 1 : 0;
+                dp.chokeGroup  = static_cast<uint8_t>(std::clamp(sp.chokeGroup.load(std::memory_order_relaxed), 0, 2));
+                dp.gain        = sp.gain.load(std::memory_order_relaxed);
+                dp.pitchSemis  = sp.pitchSemis.load(std::memory_order_relaxed);
+                dp.pan         = sp.pan.load(std::memory_order_relaxed);
+                dp.sliceStart  = sp.sliceStart.load(std::memory_order_relaxed);
+                dp.sliceEnd    = sp.sliceEnd.load(std::memory_order_relaxed);
+                dp.attackMs    = sp.attackMs.load(std::memory_order_relaxed);
+                dp.decayNorm   = sp.decayNorm.load(std::memory_order_relaxed);
+                dp.seqPattern  = sp.seqPattern.load(std::memory_order_relaxed);
+            }
+        };
+        capDeck(0, chaosBus);
+        capDeck(1, chaosBusB);
+        sc.hasSamplerState = true;
+    }
+
+    void applySamplerFromScene(int slot) noexcept
+    {
+        if (slot < 0 || slot >= Scenes::COUNT) return;
+        const auto& sc = scenes[idx(slot)];
+        if (!sc.hasSamplerState) return;
+        auto appDeck = [&](int d, ChaosSampleBus& bus) {
+            const auto& src = sc.samplers[d];
+            bus.loopMode.store(std::clamp<int>(src.loopMode, 0, 4), std::memory_order_relaxed);
+            bus.userReverse.store(src.userReverse != 0, std::memory_order_relaxed);
+            samplerMute[static_cast<size_t>(d)].store(src.deckMute != 0, std::memory_order_relaxed);
+            samplerSolo[static_cast<size_t>(d)].store(src.deckSolo != 0, std::memory_order_relaxed);
+            bus.sliceStartNorm.store(std::clamp(src.sliceStartNorm, 0.0f, 0.95f), std::memory_order_relaxed);
+            for (int p = 0; p < ChaosSampleBus::NUM_PADS; ++p)
+            {
+                const auto& sp = src.pads[p];
+                auto& dp = bus.pads[static_cast<size_t>(p)];
+                dp.bankIdx.store(std::clamp<int>(sp.bankIdx, 0, ChaosSampleBus::CUSTOM_BANK_IDX), std::memory_order_release);
+                dp.loopEnabled.store(sp.loopEnabled != 0, std::memory_order_release);
+                dp.reverse.store(sp.reverse != 0, std::memory_order_release);
+                dp.muted.store(sp.muted != 0, std::memory_order_release);
+                dp.chokeGroup.store(std::clamp<int>(sp.chokeGroup, 0, 2), std::memory_order_release);
+                dp.gain.store(std::clamp(sp.gain, 0.0f, 1.2f), std::memory_order_release);
+                dp.pitchSemis.store(std::clamp(sp.pitchSemis, -12.0f, 12.0f), std::memory_order_release);
+                dp.pan.store(std::clamp(sp.pan, 0.0f, 1.0f), std::memory_order_release);
+                dp.sliceStart.store(std::clamp(sp.sliceStart, 0.0f, 0.94f), std::memory_order_release);
+                dp.sliceEnd.store(std::clamp(sp.sliceEnd, 0.05f, 1.0f), std::memory_order_release);
+                dp.attackMs.store(std::clamp(sp.attackMs, 1.5f, 250.0f), std::memory_order_release);
+                dp.decayNorm.store(std::clamp(sp.decayNorm, 0.02f, 1.0f), std::memory_order_release);
+                dp.seqPattern.store(sp.seqPattern, std::memory_order_release);
+            }
+        };
+        appDeck(0, chaosBus);
+        appDeck(1, chaosBusB);
+    }
+
     void captureSceneParams(int slot)
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
+        {
+            const juce::SpinLock::ScopedLockType sl(sceneDataLock);
+            captureSamplerToScene(slot);
+        }
         auto cleanState = apvts.copyState();
         stripSeqChildren(cleanState);
         sceneParams[idx(slot)] = std::move(cleanState);
         auto& snap = sceneParamSnapshots[idx(slot)];
+        snap.valid.store(false, std::memory_order_release);
         const size_t n = sceneParamEntries.size();
         for (size_t i = 0; i < n; ++i)
         {
@@ -133,10 +213,47 @@ public:
         snap.valid.store(true, std::memory_order_release);
     }
 
+    // Rebuilds audio-thread SceneParamSnapshot from the stored sceneParams[slot] ValueTree
+    // (must run after setStateInformation so quantized Scene switch / REVERT recalls loaded params).
+    void rebuildSceneParamSnapshotFromTree(int slot)
+    {
+        if (slot < 0 || slot >= Scenes::COUNT) return;
+        auto& snap = sceneParamSnapshots[idx(slot)];
+        snap.valid.store(false, std::memory_order_release);
+        const auto& vt = sceneParams[idx(slot)];
+        const size_t n = sceneParamEntries.size();
+        for (size_t i = 0; i < n; ++i)
+        {
+            auto* rp = sceneParamEntries[i].param;
+            float normVal = rp->getValue();
+            float rawVal  = (sceneParamEntries[i].raw != nullptr)
+                ? sceneParamEntries[i].raw->load(std::memory_order_relaxed)
+                : rp->convertFrom0to1(normVal);
+            if (vt.isValid())
+            {
+                const auto pid = rp->getParameterID();
+                for (int c = 0; c < vt.getNumChildren(); ++c)
+                {
+                    const auto child = vt.getChild(c);
+                    if (child.getProperty("id").toString() == pid && child.hasProperty("value"))
+                    {
+                        rawVal  = static_cast<float>(static_cast<double>(child.getProperty("value")));
+                        normVal = std::clamp(rp->convertTo0to1(rawVal), 0.0f, 1.0f);
+                        break;
+                    }
+                }
+            }
+            snap.normValues[i].store(normVal, std::memory_order_relaxed);
+            snap.rawValues[i].store(rawVal, std::memory_order_relaxed);
+        }
+        snap.valid.store(true, std::memory_order_release);
+    }
+
     // Audio-thread RT-safe (zero allocs, zero locks) scene parameter apply on bar boundary
     void applySceneParamsAudioThread(int slot) noexcept
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
+        applySamplerFromScene(slot);
         const auto& snap = sceneParamSnapshots[idx(slot)];
         if (!snap.valid.load(std::memory_order_acquire)) return;
         const size_t n = sceneParamEntries.size();
@@ -152,12 +269,17 @@ public:
     void applySceneParams(int slot)
     {
         if (slot < 0 || slot >= Scenes::COUNT) return;
+        {
+            const juce::SpinLock::ScopedLockType sl(sceneDataLock);
+            applySamplerFromScene(slot);
+        }
         if (sceneParams[idx(slot)].isValid())
         {
             auto cleanState = sceneParams[idx(slot)].createCopy();
             stripSeqChildren(cleanState);
             apvts.replaceState(cleanState);
             auto& snap = sceneParamSnapshots[idx(slot)];
+            snap.valid.store(false, std::memory_order_release);
             const size_t n = sceneParamEntries.size();
             for (size_t i = 0; i < n; ++i)
             {
@@ -220,6 +342,7 @@ public:
     // Master FX + analyzer (audio thread only, except analyzer which exposes atomic state)
     PlateReverb     plateReverb;
     MasterDrive     masterDrive;
+    MasterClipper   masterClipper;
     GlueCompressor  glueComp;
     MasterLimiter   masterLimiter;
     OutputAnalyzer  analyzer;
@@ -235,6 +358,26 @@ public:
     std::atomic<bool> dubThrowHeld { false };
     std::atomic<bool> killSubHeld  { false };
     std::atomic<bool> masterClipping { false };
+    std::atomic<bool> panicRequest { false };
+    void requestPanic() { panicRequest.store(true, std::memory_order_release); }
+
+    static constexpr int TOTAL_AUX_BUSES = OsbBus::COUNT + 2; // 8 voices + Sampler A (bus 9) + Sampler B (bus 10)
+
+    // Per-deck Sampler A / B Mute & Solo (anti-click 5 ms ramp in audio thread)
+    std::array<std::atomic<bool>, 2> samplerMute { { false, false } };
+    std::array<std::atomic<bool>, 2> samplerSolo { { false, false } };
+    bool anySamplerSolo() const noexcept
+    {
+        return samplerSolo[0].load(std::memory_order_relaxed)
+            || samplerSolo[1].load(std::memory_order_relaxed);
+    }
+    bool isSamplerAudible(int deck) const noexcept
+    {
+        if (deck < 0 || deck > 1) return false;
+        const bool s = samplerSolo[static_cast<size_t>(deck)].load(std::memory_order_relaxed);
+        if (anySamplerSolo()) return s;
+        return !samplerMute[static_cast<size_t>(deck)].load(std::memory_order_relaxed);
+    }
 
 private:
     static std::size_t idx(int i) { return static_cast<std::size_t>(i); }
@@ -246,6 +389,7 @@ private:
     float  lastHostBpm = -1.0f;
     uint32_t audioRng = 0xC0FFEE42u;  // audio-thread RNG for probability/humanise
     std::array<int, Sequencer::NUM_CHANNELS> pendingMidiNotes;  // currently-on out-MIDI notes per channel
+    std::array<int, 2> midiHeldBassNotes { -1, -1 };            // currently-held incoming MIDI bass notes (legato-safe)
     juce::MidiBuffer outMidiBuffer;                             // pre-allocated in prepareToPlay, zero RT allocs
 
     // Mono crossover: LP filter states per bus, per channel (L/R)
@@ -268,10 +412,18 @@ private:
     float masterDcPrevL = 0.0f, masterDcOutL = 0.0f;
     float masterDcPrevR = 0.0f, masterDcOutR = 0.0f;
 
-    // Master Linkwitz-Riley LR4 (24 dB/oct) Elliptical M/S Mono-Maker @ 120 Hz on Side channel
+    // Master Linkwitz-Riley LR4 (24 dB/oct) Elliptical M/S Mono-Maker @ 120 Hz.
+    // Phase-coherent: AP2(120 Hz) runs on Mid and dry Side so Mid & Side stay 0-deg phase-locked
+    // across 80-300 Hz and zero cancellation notches occur during the 5 ms toggle ramp.
     struct BiquadState { float z1 = 0.0f, z2 = 0.0f; };
     float lr4B0 = 1.0f, lr4B1 = 0.0f, lr4B2 = 0.0f, lr4A1 = 0.0f, lr4A2 = 0.0f;
     BiquadState sideLr4A {}, sideLr4B {};
+    BiquadState midAp2 {}, sideAp2 {};
+    // Phase- and DC-aligned reference path for click-free, zero-notch MASTER_FX_BYPASS A/B
+    float bypDcPrevL = 0.0f, bypDcOutL = 0.0f;
+    float bypDcPrevR = 0.0f, bypDcOutR = 0.0f;
+    BiquadState bypAp2L {}, bypAp2R {};
+    BandIsolator bypBandIsolator;
 
     // Master Reverb wet HPF @ 250 Hz + Master Delay smooth 12 dB/oct HPF @ 300 Hz & 6 kHz damping
     float delHp1L = 0.0f, delHp1PrevL = 0.0f, delHp2L = 0.0f, delHp2PrevL = 0.0f;
@@ -280,10 +432,12 @@ private:
     float delHpAlpha = 0.95f, delLpAlpha = 0.45f;
     float revWetHpL = 0.0f, revWetHpR = 0.0f, revWetPrevL = 0.0f, revWetPrevR = 0.0f;
     float fxWetHpAlpha = 0.96f;
+    int   reverbContentHold = 0;
 
     // Per-sample parameter smoothing (~10 ms, eliminates zipper noise on live automation, #28)
     float paramSmoothAlpha = 0.002f;
     float smDrive = 0.0f, smDelayMix = 0.0f, smReverbMix = 0.0f, smCompAmt = 0.0f;
+    float smClipAmt = 0.0f;
     float smDjFilter = 0.0f;
     float smMasterVol = 1.0f;
     std::array<float, OsbBus::COUNT> smVol {};
@@ -296,10 +450,15 @@ private:
     // Click-free on/off: linear ~5 ms gain ramps for channel mute/solo and the
     // TIGHT / MONO<120 master switches (filters always run so their state is warm).
     std::array<float, OsbBus::COUNT> smAudible {};
+    std::array<float, 2> smSamplerAudible { 1.0f, 1.0f };
     float smTight = 0.0f, smMonoSub = 0.0f;
+    float smMasterFxBypass = 0.0f, smMonoCheck = 0.0f, smDim = 0.0f;
     float toggleRampStep = 1.0f / 220.0f;
+    // Last-seen APVTS values for bidirectional DAW-automation <-> XY pad sync (0 RT allocs)
+    float lastApvtsXyX = 0.5f, lastApvtsXyY = 0.5f, lastApvtsXyMix = 1.0f;
+    int   lastApvtsXyMode = 0, lastApvtsXyTarget = 0, lastActiveXyTarget = 0;
+    bool  lastApvtsXyHold = false;
     float delaySmoothCoeff = 0.0004f, delayThrowAlpha = 0.0045f;
-    float cachedRevMix = -1.0f, cachedRevWetBase = 0.0f, cachedRevDry = 1.0f;
 
     // Master Bipolar DJ Isolator ("WASH") — 2-pole SVF per channel (LP < 0, bypass 0, HP > 0)
     struct DjSvf { float ic1 = 0.0f, ic2 = 0.0f; };
@@ -307,11 +466,37 @@ private:
     float cachedDjVal = 0.0f, cachedDjA1 = 0.0f, cachedDjA2 = 0.0f, cachedDjA3 = 0.0f;
     float cachedDjK = 1.0f, cachedDjMix = 0.0f;
     bool  cachedDjIsHp = false, cachedDjValid = false;
-    // Momentary KILL SUB (24 dB/oct HPF @ 120 Hz with 12 ms clickless wet/dry crossfade!)
-    float killHp1L = 0.0f, killHp1PrevL = 0.0f, killHp2L = 0.0f, killHp2PrevL = 0.0f;
-    float killHp1R = 0.0f, killHp1PrevR = 0.0f, killHp2R = 0.0f, killHp2PrevR = 0.0f;
-    float killHpAlpha = 0.97f;
+    // Momentary KILL SUB (true LR4 24 dB/oct HPF @ 120 Hz with 12 ms clickless crossfade)
+    BiquadState killLr4LA {}, killLr4LB {}, killLr4RA {}, killLr4RB {};
     float smKillSub = 0.0f, killFadeAlpha = 0.002f;
+
+    // Sample-accurate latency alignment for DAW Multi-Out Aux Buses 1..8 (matches MasterLimiter lookahead)
+    struct AuxDelayLine
+    {
+        std::vector<float> bufL, bufR;
+        int pos = 0;
+        int delaySamples = 0;
+        void prepare(int d)
+        {
+            delaySamples = std::max(0, d);
+            const int sz = std::max(1, delaySamples);
+            bufL.assign(static_cast<size_t>(sz), 0.0f);
+            bufR.assign(static_cast<size_t>(sz), 0.0f);
+            pos = 0;
+        }
+        inline void process(float& L, float& R) noexcept
+        {
+            if (delaySamples <= 0) return;
+            const float outL = bufL[static_cast<size_t>(pos)];
+            const float outR = bufR[static_cast<size_t>(pos)];
+            bufL[static_cast<size_t>(pos)] = L;
+            bufR[static_cast<size_t>(pos)] = R;
+            if (++pos >= delaySamples) pos = 0;
+            L = outL;
+            R = outR;
+        }
+    };
+    std::array<AuxDelayLine, TOTAL_AUX_BUSES> auxLatency {};
 
     // Master stereo delay line, allocated in prepareToPlay for 2 seconds at
     // the host sample rate (4-point Hermite cubic interpolation + authentic Dub Throw send gate).
@@ -319,9 +504,10 @@ private:
         std::vector<float> bufL, bufR;
         int writePos = 0;
         int size = 1;
-        float smoothedDelay = 0.0f;   // 55 ms tape-style smoothed delay time in samples
-        float throwSendEnv  = 0.0f;   // 5 ms clickless Dub Throw input send gate
-        float tailEnergy    = 0.0f;   // tracks current delay line peak to keep tails audible
+        float smoothedDelay = -1.0f;   // 55 ms tape-style smoothed delay time (<0 snaps on first use)
+        float throwSendEnv  = 0.0f;    // 5 ms clickless Dub Throw input send gate
+        float tailEnergy    = 0.0f;    // tracks current delay line peak to keep tails audible
+        int   contentHold   = 0;       // samples remaining while written echoes travel through delay line
         bool  throwTailActive = false; // true only while a DUB THROW tail is still decaying
     };
     DelayState delay {};

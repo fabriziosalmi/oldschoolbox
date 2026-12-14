@@ -29,9 +29,9 @@ jobs:
         run: >
           cmake --build build --config Release -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_AU OldSchoolBox_Standalone
-          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe ref303_probe
+          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe ref303_probe quality_audit_probe p0_quality_probe perf_bench malloc_count
 
-      - name: Run Verification Probes
+      - name: Run Verification Probes & RT Perf Gate
         run: |
           ./build/state_probe
           ./build/toggle_click_probe
@@ -42,6 +42,16 @@ jobs:
           ./build/aa_probe
           ./build/master_output_probe
           ./build/ref303_probe
+          ./build/quality_audit_probe
+          ./build/p0_quality_probe
+          PERF_OUT=$(DYLD_INSERT_LIBRARIES=build/libmalloc_count.dylib ./build/perf_bench 2 512 44100 0)
+          echo "$PERF_OUT"
+          echo "$PERF_OUT" | grep -q "allocations inside processBlock: 0"
+          echo "$PERF_OUT" | grep -q "malloc/calloc/realloc inside processBlock: 0"
+          python3 scripts/sync_citation.py --check
+          python3 scripts/test_sync_citation.py
+          python3 scripts/generate_manuals.py
+          git diff --exit-code docs/manual/
 
       - name: Validate Audio Unit (auval)
         run: |
@@ -121,12 +131,12 @@ jobs:
         run: >
           cmake --build build --config Release -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_Standalone
-          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe
+          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe quality_audit_probe p0_quality_probe
 
       - name: Run Verification Probes
         shell: pwsh
         run: |
-          $probes = 'state_probe','toggle_click_probe','live_timing_probe','acid303_probe','kick_probe','hats_probe','aa_probe','master_output_probe'
+          $probes = 'state_probe','toggle_click_probe','live_timing_probe','acid303_probe','kick_probe','hats_probe','aa_probe','master_output_probe','quality_audit_probe','p0_quality_probe'
           foreach ($p in $probes) {
             Write-Host "== $p"
             & ".\build\Release\$p.exe"
@@ -203,7 +213,7 @@ jobs:
         run: >
           cmake --build build -j4 --target
           OldSchoolBox_VST3 OldSchoolBox_Standalone
-          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe ref303_probe
+          state_probe toggle_click_probe live_timing_probe acid303_probe kick_probe hats_probe aa_probe master_output_probe ref303_probe quality_audit_probe p0_quality_probe
 
       - name: Run Verification Probes
         run: |
@@ -216,6 +226,8 @@ jobs:
           ./build/aa_probe
           ./build/master_output_probe
           ./build/ref303_probe
+          xvfb-run -a ./build/quality_audit_probe
+          xvfb-run -a ./build/p0_quality_probe
 
       - name: Package Linux ${{ matrix.arch }}
         run: |

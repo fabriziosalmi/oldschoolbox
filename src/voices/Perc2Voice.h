@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include "DspConstants.h"
+#include "../core/HalfBand2x.h"
 
 // State-of-the-art Perc2: pitched noise percussion with
 // dual-stage pitch sweep, band-passed noise, LP-filtered body,
@@ -24,21 +25,22 @@ public:
         noiseGen.setSampleRate(sr);
         pitchFastCoeff = static_cast<float>(std::exp(-1.0 / (0.008 * sr)));
         pitchSlowCoeff = static_cast<float>(std::exp(-1.0 / (0.040 * sr)));
-        // BP noise: HP@1kHz + LP@8kHz
-        noiseHpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 1000.0 / sr));
-        noiseLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 8000.0 / sr));
-        // Body LP @ 10kHz
-        bodyLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 10000.0 / sr));
+        // BP noise: voiced HP@1kHz + LP@8kHz
+        const auto noiseHpV = voicedOnePoleHp(1000.0, sr);
+        noiseHpAlpha = noiseHpV.alpha;
+        noiseHpGain  = noiseHpV.gain;
+        noiseLpAlpha = voicedOnePoleLp(8000.0, sr);
+        // Body LP @ 10kHz (voiced at 44.1 kHz across all host rates)
+        bodyLpAlpha = voicedOnePoleLp(10000.0, sr);
         // Output LP @ 13.5kHz + 28 Hz DC blocker
-        outLpAlpha = 1.0f - static_cast<float>(std::exp(-Dsp::TWO_PI * 13500.0 / sr));
+        outLpAlpha = voicedOnePoleLp(13500.0, sr);
         dcCoeff = static_cast<float>(std::exp(-Dsp::TWO_PI * 28.0 / sr));
         dcX1 = dcY1 = 0.0f;
         // 1.8 ms retrigger de-click
         declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * sr)));
         declickTail = lastOut = 0.0f;
-        prevPreSat = 0.0f;
-        decA.reset();
-        decB.reset();
+        up2x.reset();
+        dn2x.reset();
     }
 
     void setParams(const Params& p)
@@ -62,9 +64,8 @@ public:
         noiseGen.reset(31337u ^ (++hitCounter * 2654435761u));
         noiseHpState = noiseHpState2 = noiseLpState = bodyLpState = outLpState = 0.0f;
         dcX1 = dcY1 = 0.0f;
-        prevPreSat = 0.0f;
-        decA.reset();
-        decB.reset();
+        up2x.reset();
+        dn2x.reset();
         attackSamples = static_cast<int>(sampleRate * 0.0003);
         attackCounter = 0;
 
@@ -105,22 +106,20 @@ public:
         bodyLpState += bodyLpAlpha * (tone - bodyLpState);
         tone = bodyLpState;
 
-        // 2-pole (12 dB/oct) HP@1kHz + LP@8kHz band-passed noise (tighter clave/rimshot snap)
+        // 2-pole (12 dB/oct) voiced HP@1kHz + LP@8kHz band-passed noise (tighter clave/rimshot snap)
         float raw = noiseGen.tick();
         noiseHpState  += noiseHpAlpha * (raw - noiseHpState);
-        const float hp1 = raw - noiseHpState;
+        const float hp1 = (raw - noiseHpState) * noiseHpGain;
         noiseHpState2 += noiseHpAlpha * (hp1 - noiseHpState2);
-        const float hp = hp1 - noiseHpState2;
+        const float hp = (hp1 - noiseHpState2) * noiseHpGain;
         noiseLpState  += noiseLpAlpha * (hp - noiseLpState);
         float n = noiseLpState * params.noise * noiseEnvState * velAmp;
 
-        // Mix + 2x oversampled polyphase half-band saturation + out LP + 28 Hz DC blocker
+        // Mix + true 4-coef HIIR 2x oversampled saturation + out LP + 28 Hz DC blocker
         const float preSat = tone + n;
-        const float midSat = 0.5f * (prevPreSat + preSat);
-        prevPreSat = preSat;
-        const float s0 = fastTanh(midSat * 1.3f);
-        const float s1 = fastTanh(preSat * 1.3f);
-        float out = 0.5f * (decB.tick(s0, 0.28382934f) + decA.tick(s1, 0.07986643f)) * 0.8f;
+        float u0 = 0.0f, u1 = 0.0f;
+        up2x.upsample(preSat, u0, u1);
+        float out = dn2x.downsample(fastTanh(u0 * 1.3f), fastTanh(u1 * 1.3f)) * 0.8f;
         outLpState += outLpAlpha * (out - outLpState);
         out = outLpState;
         dcY1 = out - dcX1 + dcCoeff * dcY1;
@@ -151,19 +150,13 @@ private:
     float    pitchSlow = 1.0f, pitchSlowCoeff = 0.9999f;
     float    envCoeff = 0.999f, envState = 1.0f;
     float    noiseEnvCoeff = 0.999f, noiseEnvState = 1.0f;
-    float    noiseHpState = 0.0f, noiseHpState2 = 0.0f, noiseHpAlpha = 0.1f;
+    float    noiseHpState = 0.0f, noiseHpState2 = 0.0f, noiseHpAlpha = 0.1f, noiseHpGain = 1.0f;
     float    noiseLpState = 0.0f, noiseLpAlpha = 0.1f;
     float    bodyLpState = 0.0f, bodyLpAlpha = 0.1f;
     float    outLpState = 0.0f, outLpAlpha = 0.1f;
     float    dcCoeff = 0.996f, dcX1 = 0.0f, dcY1 = 0.0f;
     float    declickCoeff = 0.985f, declickTail = 0.0f, lastOut = 0.0f;
-    float    prevPreSat = 0.0f;
-    struct Ap1 {
-        float x1 = 0.0f, y1 = 0.0f;
-        inline float tick(float x, float c) noexcept { const float y = c * (x - y1) + x1; x1 = x; y1 = y; return y; }
-        void reset() noexcept { x1 = y1 = 0.0f; }
-    };
-    Ap1      decA {}, decB {};
+    HalfBand2x up2x {}, dn2x {};
     NoiseGen noiseGen { 31337 };
     uint32_t hitCounter = 0;
     int      attackSamples = 22, attackCounter = 22;

@@ -13,6 +13,7 @@
 #include "SpaceLookAndFeel.h"
 #include "../core/BeatLfo.h"
 #include "../core/ChannelInsertFx.h"
+#include "../core/SlotOneShotFx.h"
 #include "../core/ChannelPatternPresets.h"
 #include "ParamPanel.h"
 #include "DjKnob.h"
@@ -37,11 +38,13 @@ public:
              QuickSlotBank& quickSlotsRef,
              std::array<int, Sequencer::NUM_CHANNELS>& activeQuickSlotRef,
              MidiLearnManager* midiLearn = nullptr,
-             ChannelInsertFx* channelFx = nullptr);
+             ChannelInsertFx* channelFx = nullptr,
+             SlotOneShotFx* slotFx = nullptr);
     ~StepGrid() override;
 
     void triggerMuteToggle(int ch);
     void setBpmNudgePtr(std::atomic<float>* p) { bpmNudgePtr = p; }
+    void setSceneLock(juce::SpinLock* lock) noexcept { sceneLockPtr = lock; }
     void recordTapTempo();
     void syncGhosts(juce::AudioProcessorValueTreeState& apvts, const juce::ValueTree& savedState);
 
@@ -125,7 +128,7 @@ private:
     // Core Screen Tabs (SEQ | MATRX | MIX | LFO | SMPL | CHAOS | SCOPE) + PRO + Page + Copy/Paste + Acid
     juce::TextButton tabSeqBtn, tabMatrixBtn, tabMixBtn, tabLfoBtn, tabChaosBtn, tabChaosXyBtn, tabScopeBtn;
     juce::TextButton proHudBtn;
-    juce::TextButton xyTargetBtn, xyModeBtn, xyHoldBtn;
+    juce::TextButton xyTargetBtn, xyModeBtn, xyHoldBtn, xyMixBtn, xyResetBtn;
     juce::TextButton smplDeckBtn;
     bool xyDragging = false;
     juce::TextButton hubVarBtn, hubRotLBtn, hubRotRBtn, hubEucBtn, hubRndBtn, hubClrBtn;
@@ -138,8 +141,9 @@ private:
     std::unique_ptr<DjKnob> swingKnob;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> swingAttachment;
 
-    // Per-channel strip controls: Vertical VOL Fader + M/S + VAR/H/LEN/SELECT + 4x 54px Knobs!
-    std::array<juce::TextButton, NUM_CH> selectButtons;
+    // Per-channel strip controls: Vertical VOL Fader + M/S + FX1/FX2/LFO/VAR/H/LEN/RND/C + 4x 54px Knobs!
+    std::array<juce::TextButton, NUM_CH> stripRndButtons;
+    std::array<juce::TextButton, NUM_CH> stripClrButtons;
     std::array<juce::TextButton, NUM_CH> muteButtons;
     std::array<juce::TextButton, NUM_CH> soloButtons;
     std::array<juce::TextButton, NUM_CH> varButtons;
@@ -171,6 +175,7 @@ private:
     static constexpr int SCOPE_HIST = 4;
     std::array<std::array<float, OutputAnalyzer::SCOPE_SIZE>, SCOPE_HIST> scopeHistory {};
     int scopeHistWrite = 0;
+    bool lastScopeWasKick = false;
 
     // Per-channel optical trigger meter + 500ms Peak-Hold (#16)
     std::array<std::array<float, VISIBLE_STEPS>, NUM_CH> stepLedGlow {};
@@ -190,12 +195,19 @@ private:
     DragMode dragMode     = DragMode::None;
     int      dragCh       = -1;
     int      dragStep     = -1;
+    int      dragStartX   = 0;
     int      dragStartY   = 0;
     int      dragStartVal = 0;
+    bool     dragStepInitiallyOn = false;
     float    dragStartBpm = 155.0f;
+    juce::SpinLock*  sceneLockPtr = nullptr;
     ChannelInsertFx* channelFxPtr = nullptr;
+    SlotOneShotFx*   slotFxPtr    = nullptr;
+    std::array<int, NUM_CH> lastSlotFxType;
     std::array<juce::TextButton, NUM_CH> fx1Buttons;
     std::array<juce::TextButton, NUM_CH> fx2Buttons;
+    std::array<juce::TextButton, NUM_CH> oneShotButtons;
+    void showSlotFxMenu(int ch);
 
     // Standalone Tap Tempo + momentary BPM Nudge (±1.5%)
     std::atomic<float>* bpmNudgePtr = nullptr;

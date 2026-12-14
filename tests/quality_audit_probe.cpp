@@ -221,7 +221,7 @@ double integratedLufs(const Render& r)
     return cnt == 0 ? -200.0 : loud(sum / cnt);
 }
 
-Metrics measure(const Render& r)
+Metrics measure(const Render& r, bool isLoop = false)
 {
     Metrics m;
     const size_t n = r.L.size();
@@ -257,9 +257,18 @@ Metrics measure(const Render& r)
     size_t pk = 0;
     for (size_t i = 0; i < env.size(); ++i) if (env[i] > env[pk]) pk = i;
     if (env.empty() || env[pk] < 1.0e-6) return m;
-    const double near = env[pk] * std::pow(10.0, -kAnchorDb / 20.0);
     size_t on = 0;
-    while (env[on] < near) ++on;
+    if (isLoop)
+    {
+        // For multi-beat loops (full mix), anchor on the first beat onset rather than the
+        // loudest beat (avoids Beat 1 vs Beat 2 coin-toss) and analyze the full loop spectrum.
+        on = onset / hop;
+    }
+    else
+    {
+        const double near = env[pk] * std::pow(10.0, -kAnchorDb / 20.0);
+        while (env[on] < near) ++on;
+    }
     const double thr = env[pk] * std::pow(10.0, -40.0 / 20.0);
     size_t last = on;
     for (size_t i = on; i < env.size(); ++i) if (env[i] > thr) last = i;
@@ -291,12 +300,14 @@ Metrics measure(const Render& r)
             }
     }
 
-    // Spectral centroid and audible-band energy below 16 kHz over the same 180 ms of
-    // signal at every sample rate (Hann over exactly that duration, zero-padded FFT).
-    const int seg = static_cast<int>(0.18 * r.sr);
+    // Spectral centroid and audible-band energy below 16 kHz over the same duration at every
+    // sample rate (180 ms for single hits, 3.5 s for full multi-beat loops).
+    const int seg = static_cast<int>((isLoop ? 3.5 : 0.18) * r.sr);
     int fft = 1;
     while (fft < seg) fft <<= 1;
-    const long off = static_cast<long>(s0 + on * hop) - static_cast<long>(0.002 * r.sr);
+    const long off = isLoop
+        ? static_cast<long>(onset)
+        : (static_cast<long>(s0 + on * hop) - static_cast<long>(0.002 * r.sr));
     std::vector<std::complex<double>> bins(static_cast<size_t>(fft), { 0.0, 0.0 });
     for (int i = 0; i < seg; ++i)
     {
@@ -326,6 +337,7 @@ struct Scenario
     double seconds = 1.5;
     bool quantizer = false;   // bit crusher: a tail under one LSB drops to zero by design
     double minDecayMs = 0.0;  // an echo effect must ring past the dry voice
+    bool isLoop = false;      // multi-beat loop: measure full loop spectrum anchored on Beat 1
 };
 
 // Known sample-rate residuals, measured and explained but not fixed yet. They are printed as
@@ -333,13 +345,13 @@ struct Scenario
 // says so, and its entry must be removed here so the gate covers it again.
 struct KnownIssue { const char* name; const char* why; };
 constexpr KnownIssue kKnownIssues[] = {
-    { "sampler B pad4",   "tone 0.86 at 96 kHz, cause not traced yet" },
+    { nullptr, nullptr },
 };
 
 const char* knownIssue(const std::string& name)
 {
     for (const auto& k : kKnownIssues)
-        if (name == k.name) return k.why;
+        if (k.name != nullptr && name == k.name) return k.why;
     return nullptr;
 }
 
@@ -483,7 +495,7 @@ int main(int argc, char** argv)
                               p.chaosillator.hold.store(true);
                               p.chaosillator.engaged.store(true);
                           }), 1.5, true });
-    scenarios.push_back({ "full mix",           busyMix(), 4.0 });
+    scenarios.push_back({ "full mix",           busyMix(), 4.0, false, 0.0, true });
 
     int failures = 0;
     std::printf("%-22s %8s %8s %8s %8s | %7s %7s %7s  %s\n",
@@ -492,7 +504,7 @@ int main(int argc, char** argv)
     {
         const auto r44 = render(sc.setup, 44100.0, sc.seconds);
         const auto r96 = render(sc.setup, 96000.0, sc.seconds);
-        const auto a = measure(r44), b = measure(r96);
+        const auto a = measure(r44, sc.isLoop), b = measure(r96, sc.isLoop);
         // A pure delay must move no metric (a latency change of the master chain is not a change of
         // sound): render-start silence is prepended to each render and every metric compared.
         bool delayVariant = false;
@@ -502,7 +514,7 @@ int main(int argc, char** argv)
                 Render dl = *rr;
                 dl.L.insert(dl.L.begin(), d, 0.0f);
                 dl.R.insert(dl.R.begin(), d, 0.0f);
-                const auto md = measure(dl);
+                const auto md = measure(dl, sc.isLoop);
                 const auto& m0 = rr == &r44 ? a : b;
                 if (std::abs(md.bandDb - m0.bandDb) > 1.0e-9 || std::abs(md.centroidHz - m0.centroidHz) > 1.0e-9
                     || std::abs(md.decayMs - m0.decayMs) > 1.0e-9)

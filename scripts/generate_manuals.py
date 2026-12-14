@@ -120,13 +120,17 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("del_throw_fb", PP, r"std::max\(baseDelayFb, " + NUM + r"f\)", 1),
     ("del_throw_mix", PP, r"std::max\(delayMix, " + NUM + r"f\)", 1),
     ("del_wet_gain", PP, r"smDelayMix \* fxDuckBuf\[i\] \* " + NUM + r"f", 1),
+    ("del_sat", PP, r"fastTanh\(delLpL \* " + NUM + r"f\) \* " + NUM + r"f", 2),
     ("del_side", PP, r"wetSide = 0\.5f \* \(dL - dR\) \* " + NUM + r"f", 1),
     ("del_max_s", PP, r"delay\.size = std::max\(2, static_cast<int>\(std::ceil\(sampleRate \* " + NUM, 1),
-    ("kill_hz", PP, r"killHpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("rev_wet_gain", PP, r"const float wetGain = " + NUM + r"f \* fxDuckBuf\[i\];", 1),
+    ("rev_predelay_s", "src/core/PlateReverb.h", r"pdBase = std::max\(4, static_cast<int>\(std::round\(" + NUM + r" \* sampleRate\)\)\)", 1),
     ("kill_fade_s", PP, r"killFadeAlpha\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
     ("lim_thr", PP, r"masterLimiter\.setThreshold\(" + NUM + r"f\)", 1),
     ("lim_ceil", PP, r"masterLimiter\.setCeiling\(" + NUM + r"f\)", 1),
     ("lim_head_db", PP, r"masterLimiter\.setHeadroomDb\(" + NUM + r"f\)", 1),
+    ("lim_ceil_range", "src/core/ParamLayout.cpp", r'MASTER_LIM_CEIL,\s*"Master Ceiling",\s*' + NUM + r"f,\s*" + NUM + r"f,\s*" + NUM + r"f,\s*" + NUM + r"f\)", 4),
+    ("lim_trim_range", "src/core/ParamLayout.cpp", r'MASTER_LIM_TRIM,\s*"Master Lim Trim",\s*' + NUM + r"f,\s*" + NUM + r"f,\s*" + NUM + r"f,\s*" + NUM + r"f\)", 4),
     ("bpm_min", PP, r"baseBpm\s*=\s*std::clamp\(currentBpm\.load\(std::memory_order_relaxed\), " + NUM + r"f, " + NUM + r"f\)", 2),
     ("nudge_max", PP, r"std::clamp\(bpmNudgePercent\.load\(std::memory_order_relaxed\), " + NUM + r"f, " + NUM + r"f\)", 2),
     ("wash_lp_top", PP, r"\(" + NUM + r"f \* std::pow\(" + NUM + r"f / " + NUM + r"f, amt\)\)", 3),
@@ -140,12 +144,12 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("pt_silent", PT, r"kSilentGain\s*=\s*" + NUM + r"e-4f", 1),
     ("pt_drive_off", PT, r"kDriveOff\s*=\s*" + NUM + r"f", 1),
     # Master drive (MasterDrive.h)
-    ("md_gain", "src/core/MasterDrive.h", r"driveGain = 1\.0f \+ amount \* " + NUM + r"f", 1),
+    ("md_gain", "src/core/MasterDrive.h", r"driveGain = 1\.0 \+ static_cast<double>\(amount\) \* " + NUM, 1),
     ("md_engage", "src/core/MasterDrive.h", r"engage = std::min\(1\.0f, amount \* " + NUM + r"f\)", 1),
     ("md_wet", "src/core/MasterDrive.h", r"wet = \(" + NUM + r"f \+ amount \* " + NUM + r"f\) \* engage", 2),
-    ("md_bias", "src/core/MasterDrive.h", r"bias = amount \* " + NUM + r"f", 1),
-    ("md_even", "src/core/MasterDrive.h", r"x \* x \* amount \* " + NUM + r"f", 1),
-    ("md_bite", "src/core/MasterDrive.h", r"bite = fastTanh\(\(shaped - x\) \* \(" + NUM + r"f \+ amount \* " + NUM + r"f\)\)", 2),
+    ("md_bias", "src/core/MasterDrive.h", r"bias = static_cast<double>\(amount\) \* " + NUM, 1),
+    ("md_even", "src/core/MasterDrive.h", r"xd \* xd \* static_cast<double>\(amount\) \* " + NUM, 1),
+    ("md_bite", "src/core/MasterDrive.h", r"biteIn = \(static_cast<double>\(shaped\) - xMid\) \* \(" + NUM + r" \+ static_cast<double>\(amount\) \* " + NUM + r"\)", 2),
     ("md_mix", "src/core/MasterDrive.h", r"\* \(1\.0f - wet \* " + NUM + r"f\)\s*\+ shaped \* wet \* " + NUM + r"f\s*\+ bite \* amount \* " + NUM + r"f", 3),
     ("md_comp", "src/core/MasterDrive.h", r"y \*= 1\.0f / \(1\.0f \+ amount \* " + NUM + r"f\)", 1),
     ("md_dc_hz", "src/core/MasterDrive.h", r"dcAlpha = .*?TWO_PI \* " + NUM, 1),
@@ -157,9 +161,8 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("gc_thr", "src/core/GlueCompressor.h", r"thresholdDb = " + NUM + r"f - amount \* " + NUM + r"f", 2),
     ("gc_ratio", "src/core/GlueCompressor.h", r"const float ratio = " + NUM + r"f \+ amount \* " + NUM + r"f", 2),
     ("gc_knee", "src/core/GlueCompressor.h", r"kneeDb\s*=\s*" + NUM + r"f \+ amount \* " + NUM + r"f", 2),
-    ("gc_makeup", "src/core/GlueCompressor.h", r"makeupDb\s*=\s*amount \* " + NUM + r"f", 1),
-    ("gc_makeup_ref", "src/core/GlueCompressor.h", r"makeupScale = std::clamp\(reductionDb / " + NUM + r"f", 1),
-    ("gc_det", "src/core/GlueCompressor.h", r"detector = rms \* " + NUM + r"f \+ rawPeak \* " + NUM + r"f", 2),
+    ("gc_makeup", "src/core/GlueCompressor.h", r"makeupDb\s*=\s*" + NUM + r"f", 1),
+    ("gc_det", "src/core/GlueCompressor.h", r"detector = rms \* " + NUM + r"f \+ hpPeak \* " + NUM + r"f", 2),
     # Limiter (MasterLimiter.h)
     ("lim_look_s", "src/core/MasterLimiter.h", r"effectiveLookahead = std::clamp\(static_cast<int>\(std::round\(" + NUM + r" \* sampleRate\)\)", 1),
     ("tp_det", "src/core/TruePeak.h", r"using TruePeakDetector = TruePeakDetectorT<" + NUM + r", " + NUM + r">;", 2),
@@ -167,7 +170,7 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("lim_slow_atk_s", "src/core/MasterLimiter.h", r"slowAtkCoef\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
     ("lim_slow_rel_s", "src/core/MasterLimiter.h", r"slowRelCoef\s*=.*?\(" + NUM + r" \* sampleRate\)", 1),
     ("lim_knee", "src/core/MasterLimiter.h", r"constexpr float kKneeDb\s*=\s*" + NUM + r"f", 1),
-    ("lim_soft", "src/core/MasterLimiter.h", r"ax <= ceiling \* " + NUM + r"f", 1),
+    ("lim_soft", "src/core/MasterLimiter.h", r"ax <= smCeiling \* " + NUM + r"f", 1),
     # Isolator (BandIsolator.h)
     ("iso_lo_hz", "src/core/BandIsolator.h", r"calcButterworthLP\(" + NUM + r",\s*lp1\)", 1),
     ("iso_hi_hz", "src/core/BandIsolator.h", r"calcButterworthLP\(" + NUM + r",\s*lp2\)", 1),
@@ -176,11 +179,11 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("sp_hp_hz", "src/core/SpiralFx.h", r"hpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
     ("sp_lp_hz", "src/core/SpiralFx.h", r"lpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
     ("sp_fl_min", "src/core/SpiralFx.h", r"flDelL = \(" + NUM + r"f \+ lfoL \* " + NUM + r"f\)", 2),
-    ("sp_fl_cycle", "src/core/SpiralFx.h", r"flPhaseL = static_cast<float>\(std::fmod\(curPpq \* " + NUM, 1),
+    ("sp_fl_cycle", "src/core/SpiralFx.h", r"flPhaseL = posMod1\(curPpq \* " + NUM, 1),
     ("sp_delay_beats", "src/core/SpiralFx.h", r"beatSec \* " + NUM + r" \* sampleRate\)", 1),
     ("sp_fb", "src/core/SpiralFx.h", r"fbAmt = isLatch \? " + NUM + r"f : " + NUM + r"f", 2),
     ("sp_gate", "src/core/SpiralFx.h", r"\(gatePhase < " + NUM + r"f\) \? 1\.0f : " + NUM + r"f", 2),
-    ("sp_drive_gain", "src/core/SpiralFx.h", r"driveGain = 1\.0f \+ drv \* " + NUM + r"f", 1),
+    ("sp_drive_gain", "src/core/SpiralFx.h", r"driveGain = 1\.0 \+ static_cast<double>\(drv\) \* " + NUM, 1),
     ("sp_drive_comp", "src/core/SpiralFx.h", r"driveComp = 1\.0f / \(1\.0f \+ drv \* " + NUM + r"f\)", 1),
     ("sp_throw_beats", "src/core/SpiralFx.h", r"beatSec \* " + NUM + r" \* sampleRate\)\); // 2-beat", 1),
     ("sp_ret", "src/core/SpiralFx.h", r"\(fL \* " + NUM + r"f \+ dL \* " + NUM + r"f\) \* gateEnv", 2),
@@ -190,19 +193,19 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("rev_decay", "src/core/PlateReverb.h", r"decay\s*=\s*" + NUM + r"f \+ lastSize \* " + NUM + r"f", 2),
     ("rev_damp", "src/core/PlateReverb.h", r"dampHz = " + NUM + r"f \* std::pow\(" + NUM + r"f / " + NUM + r"f, lastDamp\)", 3),
     # Sidechain and FX ducking (VoiceBank)
-    ("sc_attack_s", "src/core/VoiceBank.h", r"attackCoeff = 1\.0f - .*?\(" + NUM + r" \* sr\)", 1),
+    ("sc_attack_s", "src/core/VoiceBank.h", r"attackCoeff = 1\.0f - .*?\(" + NUM + r" \* safeSr\)", 1),
     ("sc_cap", "src/core/VoiceBank.h", r"std::clamp\(amount, 0\.0f, " + NUM + r"f\)", 1),
     ("duck_shelf_hz", "src/core/VoiceBank.h", r"kDuckShelfHz = " + NUM + r";", 1),
-    ("fxduck_amt", "src/core/VoiceBank.cpp", r"fxDuck\.trigger\(" + NUM + r"f \* vel\)", 1),
-    ("fxduck_rel", "src/core/VoiceBank.cpp", r"fxDuck\.prepare\(sr, " + NUM + r"f\)", 1),
+    ("fxduck_amt", "src/core/ParamLayout.cpp", r"SC_FX_DEPTH.*?0\.01f,\s*" + NUM + r"f\)", 1),
+    ("fxduck_sync", "src/core/VoiceBank.cpp", r"fxDuck\.prepare\(sr, scRel\);", 0),
     ("tight_decay", "src/core/VoiceBank.cpp", r"\? " + NUM + r"f : 1\.0f;", 1),
     ("bass1_sub", "src/core/VoiceBank.cpp", r"bass\[0\]\.setSubMix\(" + NUM + r"f\)", 1),
     ("bass2_wave", "src/core/VoiceBank.cpp", r"bass\[1\]\.setWaveMix\(" + NUM + r"f\)", 1),
     ("bass2_hp", "src/core/VoiceBank.cpp", r"bass\[1\]\.setOutputHighPassHz\(" + NUM + r"f\)", 1),
     # Kick (KickVoice.h)
     ("k_split_hz", "src/voices/KickVoice.h", r"splitLpAlpha = .*?TWO_PI \* " + NUM, 1),
-    ("k_click_hz", "src/voices/KickVoice.h", r"clickHpAlpha = .*?TWO_PI \* " + NUM, 1),
-    ("k_out_hz", "src/voices/KickVoice.h", r"outLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("k_click_hz", "src/voices/KickVoice.h", r"clickHpV = voicedOnePoleHp\(" + NUM + r", sampleRate\)", 1),
+    ("k_out_hz", "src/voices/KickVoice.h", r"outLpAlpha = voicedOnePoleLp\(" + NUM + r", sampleRate\)", 1),
     ("k_dc_hz", "src/voices/KickVoice.h", r"dcBlockerAlpha = .*?TWO_PI \* " + NUM, 1),
     ("k_sub_floor", "src/voices/KickVoice.h", r"subFreq = std::max\(" + NUM, 1),
     ("k_sigh", "src/voices/KickVoice.h", r"\* \(1\.0 \+ " + NUM + r" \* static_cast<double>\(bodyEnv\)\)", 1),
@@ -211,10 +214,10 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("k_body_tau", "src/voices/KickVoice.h", r"bodyDecayCoeff = .*?\(params\.decay \* " + NUM + r" \* sampleRate", 1),
     ("k_sub_tau", "src/voices/KickVoice.h", r"subDecayCoeff\s*=.*?\(params\.decay \* " + NUM + r" \* sampleRate", 1),
     ("k_len", "src/voices/KickVoice.h", r"sampleRate \* \(params\.decay \* " + NUM + r" \+ extraRumbleSec\)", 1),
-    ("k_rumble_extra", "src/voices/KickVoice.h", r"\(0\.45 \+ params\.rumble \* " + NUM + r"\)", 1),
-    ("k_valve_a", "src/voices/KickVoice.h", r"valveAIn \* \(1\.0f \+ params\.drive \* " + NUM + r"f\)", 1),
-    ("k_valve_b", "src/voices/KickVoice.h", r"vBIn = valveA \* \(1\.0f \+ params\.drive \* " + NUM + r"f\)", 1),
-    ("k_clean", "src/voices/KickVoice.h", r"loClean = fastTanh\(lo \* \(1\.0f \+ params\.drive \* " + NUM + r"f\)\)", 1),
+    ("k_rumble_extra", "src/voices/KickVoice.h", r"\(" + NUM + r" \+ params\.rumble \* " + NUM + r"\)", 2),
+    ("k_valve_a", "src/voices/KickVoice.h", r"valveAIn \* \(1\.0f \+ drv \* " + NUM + r"f\)", 1),
+    ("k_valve_b", "src/voices/KickVoice.h", r"vBIn = valveA \* \(1\.0f \+ drv \* " + NUM + r"f\)", 1),
+    ("k_clean", "src/voices/KickVoice.h", r"loClean = fastTanh\(lo \* \(1\.0f \+ drv \* " + NUM + r"f\)\)", 1),
     ("k_velbody", "src/voices/KickVoice.h", r"velBody = " + NUM + r"f \+ " + NUM + r"f \* vel;", 2),
     ("k_mix", "src/voices/KickVoice.h", r"\(body \* " + NUM + r"f \+ subOsc \* " + NUM + r"f\) \* velBody \+ click \* " + NUM + r"f \+ beater \* " + NUM + r"f", 4),
     ("k_extra_pitch", "src/voices/KickVoice.h", r"extraPitch = params\.tune \* params\.pitchEnv \* \(" + NUM + r"f \+ params\.pitchEnv \* " + NUM + r"f\)", 2),
@@ -223,12 +226,12 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("k_rumble_lp", "src/voices/KickVoice.h", r"rumbleLpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
     ("k_rumble_hp", "src/voices/KickVoice.h", r"rumbleHpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
     ("k_rumble_swell", "src/voices/KickVoice.h", r"rumbleDuckRel\s*=.*?\(" + NUM + r" \* sampleRate", 1),
-    ("k_ceiling", "src/voices/KickVoice.h", r"fastTanh\(out \* \(" + NUM + r"f \+ params\.drive \* " + NUM + r"f\)\) \* \(" + NUM + r"f - params\.drive \* " + NUM + r"f\)", 4),
+    ("k_ceiling", "src/voices/KickVoice.h", r"ceilDrive = static_cast<double>\(" + NUM + r"f \+ drv \* " + NUM + r"f\);.*?ceilAdaaF1\) \* \(" + NUM + r"f - drv \* " + NUM + r"f\)", 4),
     ("declick_s", "src/voices/KickVoice.h", r"declickCoeff = .*?\(" + NUM + r" \* sampleRate", 1),
     # Snare, hats, tom, perc
     ("sn_noise_hp", "src/voices/SnareVoice.h", r"voicedOnePoleHp\(" + NUM + r", sr\)", 1),
-    ("sn_noise_lp", "src/voices/SnareVoice.h", r"noiseLpAlpha = .*?TWO_PI \* " + NUM, 1),
-    ("sn_out_lp", "src/voices/SnareVoice.h", r"outLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("sn_noise_lp", "src/voices/SnareVoice.h", r"noiseLpAlpha = voicedOnePoleLp\(" + NUM + r", sr\)", 1),
+    ("sn_out_lp", "src/voices/SnareVoice.h", r"outLpAlpha = voicedOnePoleLp\(" + NUM + r", sr\)", 1),
     ("sn_sweep_s", "src/voices/SnareVoice.h", r"pitchSweepCoeff = .*?\(" + NUM + r" \* sr\)", 1),
     ("sn_sweep_depth", "src/voices/SnareVoice.h", r"sweepFreq = params\.tune \* \(1\.0f \+ pitchSweepEnv \* " + NUM + r"f\)", 1),
     ("sn_partials", "src/voices/SnareVoice.h", r"sweepFreq \* " + NUM + r"f\) / sampleRate;\s*phase3 \+= Dsp::TWO_PI \* static_cast<double>\(sweepFreq \* " + NUM + r"f\)", 2),
@@ -242,20 +245,20 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("ha_env", "src/voices/HatsVoice.h", r"envCoeff\s*=\s*static_cast<float>\(std::exp\(-" + NUM + r" / \(params\.decay", 1),
     ("ha_ring", "src/voices/HatsVoice.h", r"ringCoeff\s*=\s*static_cast<float>\(std::exp\(-" + NUM + r" / \(params\.decay", 1),
     ("ha_noise_hp", "src/voices/HatsVoice.h", r"noiseHpV = voicedOnePoleHp\(" + NUM + r", sr\)", 1),
-    ("ha_noise_lp", "src/voices/HatsVoice.h", r"noiseLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("ha_noise_lp", "src/voices/HatsVoice.h", r"noiseLpAlpha = voicedOnePoleLp\(" + NUM + r", sr\)", 1),
     ("ha_hp_fixed", "src/voices/HatsVoice.h", r"const auto hpV = voicedOnePoleHp\(" + NUM + r", sr\)", 1),
     ("ha_hp_tone", "src/voices/HatsVoice.h", r"voicedOnePoleHp\(" + NUM + r" \+ params\.tone \* " + NUM + r", sampleRate\)", 2),
     ("tom_fast_s", "src/voices/TomVoice.h", r"pitchFastCoeff = .*?\(" + NUM + r" \* sr\)", 1),
     ("tom_slow_s", "src/voices/TomVoice.h", r"pitchSlowCoeff = .*?\(" + NUM + r" \* sr\)", 1),
-    ("tom_lp_hz", "src/voices/TomVoice.h", r"bodyLpAlpha = .*?TWO_PI \* " + NUM, 1),
-    ("tom_click_hz", "src/voices/TomVoice.h", r"clickHpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("tom_lp_hz", "src/voices/TomVoice.h", r"bodyLpAlpha = voicedOnePoleLp\(" + NUM + r", sr\)", 1),
+    ("tom_click_hz", "src/voices/TomVoice.h", r"clickHpV = voicedOnePoleHp\(" + NUM + r", sr\)", 1),
     ("tom_len", "src/voices/TomVoice.h", r"durationSamples\s*=\s*static_cast<int>\(sampleRate \* params\.decay \* " + NUM, 1),
     ("tom_tau", "src/voices/TomVoice.h", r"bodyEnvCoeff = .*?\(params\.decay \* " + NUM + r" \* sampleRate", 1),
     ("tom_extra", "src/voices/TomVoice.h", r"extraHz = params\.tune \* params\.pitchEnv \* " + NUM, 1),
     ("tom_over", "src/voices/TomVoice.h", r"phaseMem \+= .*?\(freq \* " + NUM + r"\)", 1),
     ("p1_bp_hp", "src/voices/Perc1Voice.h", r"bpHpAlpha2x = .*?TWO_PI \* " + NUM, 1),
     ("p1_bp_lp", "src/voices/Perc1Voice.h", r"bpLpAlpha2x = .*?TWO_PI \* " + NUM, 1),
-    ("p1_out_lp", "src/voices/Perc1Voice.h", r"outLpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
+    ("p1_out_lp", "src/voices/Perc1Voice.h", r"outLpAlpha\s*=\s*voicedOnePoleLp\(" + NUM + r", sr\)", 1),
     ("p1_sweep_s", "src/voices/Perc1Voice.h", r"pitchSweepCoeff = .*?\(" + NUM + r" \* sr\)", 1),
     ("p1_sweep_depth", "src/voices/Perc1Voice.h", r"sweepMul = 1\.0f \+ pitchSweepEnv \* " + NUM + r"f", 1),
     ("p1_ratio", "src/voices/Perc1Voice.h", r"ratio = 1\.0 \+ static_cast<double>\(params\.detune\) \* " + NUM, 1),
@@ -264,10 +267,10 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("p1_env", "src/voices/Perc1Voice.h", r"envCoeff = static_cast<float>\(std::exp\(-" + NUM + r" / \(safeDecay", 1),
     ("p2_fast_s", "src/voices/Perc2Voice.h", r"pitchFastCoeff = .*?\(" + NUM + r" \* sr\)", 1),
     ("p2_slow_s", "src/voices/Perc2Voice.h", r"pitchSlowCoeff = .*?\(" + NUM + r" \* sr\)", 1),
-    ("p2_noise_hp", "src/voices/Perc2Voice.h", r"noiseHpAlpha = .*?TWO_PI \* " + NUM, 1),
-    ("p2_noise_lp", "src/voices/Perc2Voice.h", r"noiseLpAlpha = .*?TWO_PI \* " + NUM, 1),
-    ("p2_body_lp", "src/voices/Perc2Voice.h", r"bodyLpAlpha = .*?TWO_PI \* " + NUM, 1),
-    ("p2_out_lp", "src/voices/Perc2Voice.h", r"outLpAlpha = .*?TWO_PI \* " + NUM, 1),
+    ("p2_noise_hp", "src/voices/Perc2Voice.h", r"noiseHpV = voicedOnePoleHp\(" + NUM + r", sr\)", 1),
+    ("p2_noise_lp", "src/voices/Perc2Voice.h", r"noiseLpAlpha = voicedOnePoleLp\(" + NUM + r", sr\)", 1),
+    ("p2_body_lp", "src/voices/Perc2Voice.h", r"bodyLpAlpha = voicedOnePoleLp\(" + NUM + r", sr\)", 1),
+    ("p2_out_lp", "src/voices/Perc2Voice.h", r"outLpAlpha = voicedOnePoleLp\(" + NUM + r", sr\)", 1),
     ("p2_pitch", "src/voices/Perc2Voice.h", r"params\.tune \* \(1\.0f \+ params\.pitch \* " + NUM + r"f \* sweep\)", 1),
     ("p2_pair", "src/voices/Perc2Voice.h", r"phase2 \+= .*?\(freq \* " + NUM + r"\)", 1),
     ("p2_len", "src/voices/Perc2Voice.h", r"durationSamples\s*=\s*static_cast<int>\(sampleRate \* params\.decay \* " + NUM, 1),
@@ -291,7 +294,7 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("b_accent_depth", "src/voices/BassVoice.h", r"accentDepth = " + NUM + r"f \+ std::clamp\(params\.accent, 0\.0f, 1\.0f\) \* " + NUM + r"f", 2),
     ("b_accent_decay", "src/voices/BassVoice.h", r"\(1\.0 - accentDrive \* " + NUM + r"\)", 1),
     ("b_amp_tau", "src/voices/BassVoice.h", r"std::max\(" + NUM + r", static_cast<double>\(params\.decay\) \* " + NUM + r"\)", 2),
-    ("b_fir_fc", "src/voices/AntiAlias.h", r"const double fc = " + NUM + r";", 1),
+    ("b_fir_fc", "src/voices/AntiAlias.h", r"const double fc = std::min\(" + NUM + r",", 1),
     ("b_fir_taps", "src/voices/AntiAlias.h", r"static constexpr int TAPS = " + NUM + r";", 1),
     ("b_os_lo", "src/voices/BassVoice.h", r"osFactor = sr < " + NUM + r" \? 4 : \(sr < " + NUM + r" \? 2 : 1\)", 2),
     # Sequencer and transport
@@ -307,16 +310,16 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("chaos_phrase", "src/core/ChaosSampleBus.h", r"barIn16 >= (\d+)\) prob \*= " + NUM + r"f", 2),
     ("chaos_off", "src/core/ChaosSampleBus.h", r"\(stepInBar & 3\) == 2\) prob \*= " + NUM + r"f", 1),
     ("chaos_cap", "src/core/ChaosSampleBus.h", r"r < std::min\(" + NUM + r"f, prob\)", 1),
-    ("smp_grit_rate", "src/core/ChaosSampleBus.h", r"std::pow\(" + NUM + r"f, std::clamp\(grit, 0\.0f, 1\.0f\)\)", 1),
-    ("smp_grit_mix", "src/core/ChaosSampleBus.h", r"s = s \* \(1\.0f - grit \* " + NUM + r"f\)", 1),
+    ("smp_grit_rate", "src/core/ChaosSampleBus.h", r"cachedSrStep = std::min\(1\.0f, std::pow\(" + NUM + r"f, clampedGrit\)", 1),
+    ("smp_grit_mix", "src/core/ChaosSampleBus.h", r"const float gritMix = grit \* " + NUM + r"f", 1),
     ("smp_hp_hz", "src/core/ChaosSampleBus.h", r"hpAlpha\s*=\s*static_cast<float>\(std::exp\(-Dsp::TWO_PI \* " + NUM, 1),
-    ("smp_bp", "src/core/ChaosSampleBus.h", r"bpFreq = " + NUM + r"f \+ grit \* " + NUM + r"f", 2),
+    ("smp_bp", "src/core/ChaosSampleBus.h", r"bpFreq = " + NUM + r"f \+ clampedGrit \* " + NUM + r"f", 2),
     ("smp_drv", "src/core/ChaosSampleBus.h", r"const float drv = 1\.0f \+ grit \* " + NUM + r"f", 1),
     ("smp_lp_hz", "src/core/ChaosSampleBus.h", r"outLpAlpha = .*?TWO_PI \* " + NUM, 1),
-    ("smp_duck", "src/core/ChaosSampleBus.h", r"duck = " + NUM + r"f \+ " + NUM + r"f \* kickDuckGain", 2),
+    ("smp_duck", "src/core/ParamLayout.cpp", r"SC_SAMPLER_DEPTH.*?0\.01f,\s*" + NUM + r"f\)", 1),
     ("smp_gain", "src/core/ChaosSampleBus.h", r"gateEnv \* duck \* vol \* " + NUM + r"f", 1),
     ("smp_fade_s", "src/core/ChaosSampleBus.h", r"attackInc = .*?\(" + NUM + r" \* sampleRate", 1),
-    ("smp_ptch", "src/core/ChaosSampleBus.h", r"deckPitchNorm, 0\.0f, 1\.0f\) - " + NUM + r"f\) \* " + NUM + r" / 12\.0", 2),
+    ("smp_ptch", "src/core/ChaosSampleBus.h", r"clampedDeckPitch - " + NUM + r"f\) \* " + NUM + r" / 12\.0", 2),
     ("smp_max_s", "src/core/ChaosSampleBus.h", r"maxSrcSamples = static_cast<int64_t>\(reader->sampleRate \* " + NUM, 1),
     # Chaosillator
     ("xy_lp", "src/core/Chaosillator.h", r"lpFc = std::clamp\(" + NUM + r"f \* std::pow\(" + NUM + r"f, lpNorm\)", 2),
@@ -325,7 +328,7 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("xy_dead", "src/core/Chaosillator.h", r"lpMix = std::clamp\(\(" + NUM + r"f - smX\) / " + NUM + r"f", 2),
     ("xy_dub_time", "src/core/Chaosillator.h", r"const float mul = " + NUM + r"f \* std::pow\(" + NUM + r"f, smX\)", 2),
     ("xy_dub_fb", "src/core/Chaosillator.h", r"const float fb = " + NUM + r"f \+ smY \* " + NUM + r"f", 2),
-    ("xy_dub_ret", "src/core/Chaosillator.h", r"const float wetReturn = " + NUM + r"f", 1),
+    ("xy_dub_ret", "src/core/Chaosillator.h", r"const float wRawL = dL \* " + NUM + r"f", 1),
     ("xy_dub_hp", "src/core/Chaosillator.h", r"dubHpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
     ("xy_dub_lp", "src/core/Chaosillator.h", r"dubLpAlpha\s*=.*?TWO_PI \* " + NUM, 1),
     ("xy_dub_glide", "src/core/Chaosillator.h", r"delSmoothAlpha = .*?\(" + NUM + r" \* sampleRate", 1),
@@ -334,7 +337,7 @@ CONSTANTS: list[tuple[str, str, str, int]] = [
     ("xy_crush_lp", "src/core/Chaosillator.h", r"fc = std::clamp\(" + NUM + r"f \* std::pow\(" + NUM + r"f, y\)", 2),
     ("xy_gate_open", "src/core/Chaosillator.h", r"targetG = \(ph < " + NUM + r"f\) \? 1\.0f : " + NUM + r"f", 2),
     ("xy_gate_edge", "src/core/Chaosillator.h", r"gateAlpha\s*=.*?\(" + NUM + r" \* sampleRate", 1),
-    ("xy_gate_drv", "src/core/Chaosillator.h", r"const float drv\s*=\s*1\.0f \+ smY \* " + NUM + r"f", 1),
+    ("xy_gate_drv", "src/core/Chaosillator.h", r"const double drv\s*=\s*static_cast<double>\(1\.0f \+ smY \* " + NUM + r"f\)", 1),
     ("xy_ramp_s", "src/core/Chaosillator.h", r"rampStep\s*=\s*static_cast<float>\(1\.0 / \(" + NUM + r" \* sampleRate", 1),
     ("xy_smooth_s", "src/core/Chaosillator.h", r"smAlpha\s*=\s*1\.0f - .*?\(" + NUM + r" \* sampleRate", 1),
     # LFO and AUTO
@@ -373,25 +376,28 @@ def run_guards() -> None:
     guard(PP,
           "cR = fastSin(pSm * Dsp::HALF_PI_F);",
           "cL = fastSin((1.0f - pSm) * Dsp::HALF_PI_F);",
-          "cachedRevWetBase = std::sqrt(clamped);",
-          "cachedRevDry = std::sqrt(1.0f - clamped);",
-          "const float wetGain = cachedRevWetBase * fxDuckBuf[i];",
+          "const float sendAmt = std::clamp(smReverbMix, 0.0f, 1.0f);",
+          "const float wetGain = 0.85f * fxDuckBuf[i];",
           "const float loMono = (cs.lpL + cs.lpR) * 0.5f;",
           "tmpL[i] = loMono + hiL;",
-          "const float s = tmpL[i] * vSm * gSm;",
-          "dl.bufL[static_cast<size_t>(dl.writePos)] = fastTanh(delLpL * 0.42f) * 2.38f;",
-          "const float sideOut = side + smMonoSub * (sideLr4 - side);",
+          "const float s = mono * vSm * gSm;",
+          "const float wrL = fastTanh(delLpL * 0.72f) * 1.38f;",
+          "const float midAligned  = runAp2(mid,  midAp2);",
+          "const float sideAligned = runAp2(side, sideAp2);",
+          "const float sideOut     = sideAligned + smMonoSub * (sideLr4 - sideAligned);",
+          "const float hpL = runKillHp2(runKillHp2(xL, killLr4LA), killLr4LB);",
           "mainL[offset + i] = mainL[offset + i] * (1.0f - mix) + wetL * mix;",
-          "mainL[offset + i] = xL * (1.0f - smKillSub) + killHp2L * smKillSub;",
+          "mainL[offset + i] = xL * (1.0f - smKillSub) + hpL * smKillSub;",
           "sL *= smMasterVol;",
           "plateReverb.setParams(tightMode ? (reverbSize * 0.72f) : reverbSize, 0.30f);",
           "delayTimeSec = beat * divMul[std::clamp(delaySyncDiv, 0, 6)];",
-          "const float beat = 60.0f / std::max(20.0f, currentBpm.load(std::memory_order_relaxed));",
+          "const float beat = 60.0f / std::max(20.0f, activeBpm);",
           "const float inSend = (delayMix > 0.001f) ? 1.0f : dl.throwSendEnv;",
-          "setLatencySamples(masterLimiter.getLatencySamples());")
+          "const int limLatency = masterLimiter.getLatencySamples();",
+          "setLatencySamples(limLatency);")
     guard("src/core/MasterDrive.h",
-          "const float pre = x + x * x * amount * 0.055f + bias;",
-          "const float shaped = adaaTanh(pre * driveGain, prevX, prevAd1) - fastTanh(bias * driveGain);")
+          "const double pre = xd + xd * xd * static_cast<double>(amount) * 0.055 + bias;",
+          "const float shaped = adaaTanh(pre * driveGain, st.prevX, st.prevAd1)")
     guard("src/voices/Perc1Voice.h", "const float driveScale = 1.0f + params.drive * 5.0f;")
     guard("src/voices/BassVoice.h",
           "const float preDrive    = 1.0f + accentAmt * 1.1f + modReso * 0.25f;",
@@ -402,29 +408,29 @@ def run_guards() -> None:
           "if (retrigger) filterEnv = 1.0f;",
           "accentResCoeff = accentSweepCoeff();")
     guard("src/voices/KickVoice.h",
-          "float valveA = fastTanh(valveAIn * (1.0f + params.drive * 11.0f));",
-          "const float valveAIn = hi + hi * hi * (0.12f * params.drive);",
+          "float valveA = fastTanh(valveAIn * (1.0f + drv * 11.0f));",
+          "const float valveAIn = hi + hi * hi * (0.12f * drv);",
           "const float pitchSweep = pitchEnvState * 0.7f + pitchEnvSlow * 0.3f;",
           "const double freq = static_cast<double>(std::clamp(params.tune + extraPitch * pitchSweep, 25.0f, 1300.0f)) * (1.0 + 0.08 * static_cast<double>(bodyEnv));",
           "const double subFreq = std::max(34.0, freq * 0.5);")
     guard("src/core/VoiceBank.h",
-          "targetEnv = std::clamp(amount, 0.0f, 0.98f);",
+          "const float clamped = std::clamp(amount, 0.0f, 0.98f);",
           "return 1.0f - env;")
     guard("src/core/VoiceBank.cpp",
-          "if (lowBand) s = duckShelf[sc].process(s, sidechain[sc].tick());",
-          "else if (isBass) s *= sidechain[sc].tick();")
+          "const float sLow  = duckShelf[sc].process(s, g);",
+          "const float sFull = s * g;")
     guard("src/core/VoiceBank.h", "std::array<bool, 2> lowBandDuck { true, false };")
     guard("src/core/DuckShelf.h",
-          "alpha = static_cast<float>(std::sin(w0) / 2.0 * std::sqrt(2.0));",
-          "const float A = std::sqrt(gain), sA = std::sqrt(A);",
-          "const float b0 = A * (ap - am * cosW + k) * inv;")
+          "alpha = std::sin(w0) / 2.0 * std::sqrt(2.0);",
+          "const double A = std::sqrt(std::max(1.0e-6, static_cast<double>(gain)));",
+          "const double b0 = A * (ap - am * cosW + k) * inv;")
     guard("src/core/GlueCompressor.h",
           "reductionDb = (kneePos * kneePos / (2.0f * kneeDb)) * ratioFactor;",
-          "ratioFactor = 1.0f - 1.0f / ratio;",
-          "const float gain = std::pow(10.0f, (makeupDb * makeupScale - reductionDb) / 20.0f);")
+          "ratioFactor = (1.0f - 1.0f / ratio) * engage;",
+          "const float netDb = makeupDb - reductionDb;")
     guard("src/core/MasterLimiter.h",
           "grDb = (x * x) / (2.0f * kKneeDb);",
-          "const float inL = L * headroomGain;",
+          "const float inL = L * smHeadroomGain;",
           "lookaheadSamples = effectiveLookahead + TruePeakDetector::kDelay;",
           "const float peak = std::max(tpL.process(inL), tpR.process(inR));")
     guard("src/core/TruePeak.h",
@@ -447,9 +453,9 @@ def run_guards() -> None:
     guard("src/core/BeatLfo.h", "const float offset = evalWave(wIdx, phase) * d;")
     guard("src/core/VoiceBank.cpp", "const float norm = std::clamp(p->convertTo0to1(raw(id)) + off, 0.0f, 1.0f);")
     guard("src/core/ChaosSampleBus.h",
-          "s = fastTanh(s * drv) / (1.0f + grit * 0.55f);",
+          "s = fastTanhAdaa(static_cast<double>(s) * static_cast<double>(drv), fx.adaaU1, fx.adaaF1) * drvComp;",
           "const double rate = std::pow(2.0, semis / 12.0);",
-          "s = s * (1.0f - grit * 0.65f) + srHold * (grit * 0.65f);")
+          "s = s * (1.0f - gritMix) + fx.srHold * gritMix;")
     guard("src/core/FactoryPresets.h",
           "float gain = std::pow(10.0f, trimDb / 20.0f);",
           "const float masterGain = std::min(gain, masterMax / masterNow);",
@@ -464,8 +470,8 @@ def run_guards() -> None:
     # processing order of the main bus (documented as the signal-flow diagram)
     guard_order(PP, [
         "channelFx.processSample(",
-        "chaosBus.process(cL, cR",
-        "chaosBusB.process(cL, cR",
+        "slotFx.processSample(",
+        "bus.process(cL, cR",
         "chaosillator.processBlock(xyBusL",
         "masterDrive.process(",
         "spiralFx.process(",
@@ -473,19 +479,21 @@ def run_guards() -> None:
         "plateReverb.process(",
         "masterDcOutL = (xL - masterDcPrevL)",
         "glueComp.process(",
-        "const float sideLr4 = runBiquad(",
+        "const float sideLr4     = runHp2(",
         "tightHpL = tightHpAlpha",
         "chaosillator.processBlock(mainL + offset",
         "bandIsolator.processBlock(",
         "cachedDjMix = std::min(",
-        "killHp1L = killHpAlpha",
+        "const float hpL = runKillHp2(",
         "sL *= smMasterVol;",
+        "masterClipper.process(",
         "masterLimiter.process(sL, sR);",
         "analyzer.process(sL, sR);",
     ])
     guard_order(PP, [
         "voiceBank.renderBus(voice, tmpL, tmpR",
-        "const float s = tmpL[i] * vSm * gSm;",
+        "channelFx.processPreFaderMono(voice, mono);",
+        "const float s = mono * vSm * gSm;",
         "const float loMono",
         "channelFx.processSample(",
         "auto auxBuf = getBusBuffer(buffer, false, auxIdx);",
@@ -590,7 +598,7 @@ def extract_params(id_map: dict[str, str], buses: list[str]) -> list[Param]:
         ("KICK_", "Kick"), ("SNARE_", "Snare"), ("HATS_", "Hats"), ("TOM_", "Tom"),
         ("PERC1_", "Perc 1"), ("PERC2_", "Perc 2"), ("BASS1_", "Bass"), ("BASS2_", "Acid"),
         ("SC_", "Sidechain"), ("SWING", "Global"), ("MIDI_OUT", "Global"),
-        ("AUTO_", "AUTO"), ("CHAOS_B_", "Sampler B"), ("CHAOS_", "Sampler A"),
+        ("AUTO_", "AUTO"), ("CHAOS_B_", "Sampler B"), ("CHAOS_", "Sampler A"), ("XY_", "Chaosillator"),
         ("MASTER_", "Master"), ("DELAY_", "Master"), ("REVERB_", "Master"), ("COMP_", "Master"),
         ("TIGHT", "Master"), ("DUB_THROW", "Master"), ("SPIRAL_", "Master"), ("MONO_SUB", "Master"),
         ("DJ_FILTER", "Master"), ("ISO_KILL_", "Master"),
@@ -735,6 +743,18 @@ def extract_channel_fx() -> list[tuple[str, str]]:
     return re.findall(r'\{\s*"([^"]+)",\s*"([^"]+)"\s*\}', m.group(1))
 
 
+def extract_slot_fx() -> dict[str, list[str]]:
+    txt = read_text("src/core/SlotOneShotFx.h")
+    tm = re.search(r"kNames\[TypeCount\]\s*=\s*\{(.*?)\};", txt, re.S)
+    mm = re.search(r"kModes\[ModeCount\]\s*=\s*\{(.*?)\};", txt, re.S)
+    if not (tm and mm):
+        raise SourceDrift("SlotOneShotFx.h: typeName or modeName table not found")
+    return {
+        "types": re.findall(r'"([^"]+)"', tm.group(1)),
+        "modes": re.findall(r'"([^"]+)"', mm.group(1)),
+    }
+
+
 def extract_release_date() -> str:
     txt = read_text("CHANGELOG.md")
     m = re.search(r"##\s+\[[0-9.]+\]\s*-\s*([0-9]{4}-[0-9]{2}-[0-9]{2})", txt)
@@ -864,11 +884,13 @@ class HostText:
             if v < self.drive_off:
                 return "Off"
             return self.db_text(20.0 * math.log10(1.0 + slope * v), 1)
+        if kind == "Db":
+            return self.db_text(v, 1)
         return f"{lround(v * 100.0)}%"
 
 
 UNIT_LABEL = {
-    "Hz": "Hz (note)", "Cutoff": "Hz (log)", "Seconds": "s", "Gain": "dB", "Pan": "L/C/R",
+    "Hz": "Hz (note)", "Cutoff": "Hz (log)", "Seconds": "s", "Gain": "dB", "Db": "dB", "Pan": "L/C/R",
     "DjFilter": "LP/HP Hz", "Drive": "dB", "Percent": "%", "int": "index", "bool": "Off/On",
 }
 
@@ -924,6 +946,7 @@ def build_data() -> dict:
         "presets": extract_factory_presets(),
         "scales": extract_acid_scales(),
         "channel_fx": extract_fx_names(ch_fx),
+        "slot_fx": extract_slot_fx(),
         "delay_sync": extract_delay_sync(),
         "mute_groups": extract_mute_groups(),
         "date": extract_release_date(),

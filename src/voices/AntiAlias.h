@@ -54,8 +54,9 @@ struct FirDecimator
 
     void prepare(double osRate)
     {
-        const double fc = 20500.0;                 // just below base Nyquist (22.05k @ 44.1k out)
-        const double wc = 2.0 * Dsp::PI * fc / osRate;
+        const double safeOs = std::max(16000.0, osRate);
+        const double fc = std::min(19200.0, safeOs * 0.109); // 19.2 kHz @ 176.4k+ (44.1k x 4), safe below Nyquist at <=32k
+        const double wc = 2.0 * Dsp::PI * fc / safeOs;
         const double m  = (TAPS - 1) / 2.0;
         double sum = 0.0;
         for (int i = 0; i < TAPS; ++i)

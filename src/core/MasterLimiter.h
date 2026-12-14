@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include "../voices/DspConstants.h"
 #include "TruePeak.h"
 
@@ -36,6 +37,8 @@ public:
         fastRelCoef   = static_cast<float>(std::exp(-1.0 / (0.035 * sampleRate))); // 35 ms transient recovery
         slowAtkCoef   = static_cast<float>(std::exp(-1.0 / (0.025 * sampleRate))); // 25 ms sustained-program detector
         slowRelCoef   = static_cast<float>(std::exp(-1.0 / (0.140 * sampleRate))); // 140 ms smooth sustained release
+        bypassStep    = static_cast<float>(1.0 / std::max(1.0, 0.005 * sampleRate)); // 5 ms click-free bypass ramp
+        paramSmooth   = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate))); // 5 ms trim/ceiling/thresh smoother
         reset();
     }
 
@@ -45,11 +48,15 @@ public:
         fastEnv   = 0.0f;
         slowEnv   = 0.0f;
         lastGrDb  = 0.0f;
-        holdPeak  = 0.0f;
-        holdTimer = 0;
         writePos  = 0;
         delayL.fill(0.0f);
         delayR.fill(0.0f);
+        dequeHead = dequeTail = 0;
+        sampleCounter = 0;
+        smHeadroomGain = headroomGain;
+        smThresholdDb  = thresholdDb;
+        smCeiling      = ceiling;
+        activeMix      = bypassed ? 0.0f : 1.0f;
         tpL.reset();
         tpR.reset();
     }
@@ -61,10 +68,19 @@ public:
         threshold = std::clamp(t, 0.5f, 1.0f);
         thresholdDb = 20.0f * std::log10(threshold);
     }
-    void setCeiling(float c) { ceiling = std::clamp(c, 0.80f, 0.966f); } // max -0.3 dBTP
+    void setCeiling(float c) { ceiling = std::clamp(c, 0.70f, 0.966f); } // -3.1..-0.3 dBTP
+    void setCeilingDb(float dB)
+    {
+        const float c = std::pow(10.0f, std::clamp(dB, -3.0f, -0.3f) / 20.0f);
+        setCeiling(c);
+        // Keep limiter knee/threshold tracking the user ceiling proportionally (default -0.3 dBTP -> 0.90)
+        setThreshold(std::clamp(c * (0.90f / 0.966f), 0.50f, 0.966f));
+    }
+    void setBypass(bool b) noexcept { bypassed = b; }
+    bool isBypassed() const noexcept { return bypassed; }
     void setHeadroomDb(float dB)
     {
-        headroomGain = std::pow(10.0f, dB / 20.0f);
+        headroomGain = std::pow(10.0f, std::clamp(dB, -18.0f, 18.0f) / 20.0f);
     }
 
     void process(float& L, float& R)
@@ -72,35 +88,46 @@ public:
         if (!std::isfinite(L)) L = 0.0f;
         if (!std::isfinite(R)) R = 0.0f;
 
-        // Pre-gain (headroom)
-        const float inL = L * headroomGain;
-        const float inR = R * headroomGain;
+        // Smooth live trim / ceiling / threshold changes (zero clicks)
+        smHeadroomGain += paramSmooth * (headroomGain - smHeadroomGain);
+        smThresholdDb  += paramSmooth * (thresholdDb  - smThresholdDb);
+        smCeiling      += paramSmooth * (ceiling      - smCeiling);
 
-        // Write incoming sample into lookahead delay line, read delayed sample
-        delayL[static_cast<size_t>(writePos)] = inL;
-        delayR[static_cast<size_t>(writePos)] = inR;
+        // Store raw unscaled audio in the lookahead delay line so bypass is bit-exact and immune
+        // to MASTER_LIM_TRIM automation spikes, while the detector inspects the trimmed input.
+        delayL[static_cast<size_t>(writePos)] = L;
+        delayR[static_cast<size_t>(writePos)] = R;
         const int readPos = (writePos - lookaheadSamples) & kMask;
-        float outL = delayL[static_cast<size_t>(readPos)];
-        float outR = delayR[static_cast<size_t>(readPos)];
+        const float dryDelL = delayL[static_cast<size_t>(readPos)];
+        const float dryDelR = delayR[static_cast<size_t>(readPos)];
         writePos = (writePos + 1) & kMask;
+
+        const float inL = L * smHeadroomGain;
+        const float inR = R * smHeadroomGain;
 
         // True peak of the incoming (lookahead) audio
         const float peak = std::max(tpL.process(inL), tpR.process(inR));
 
-        // Hold peak across the lookahead window so gain stays down until transient exits
-        if (peak >= holdPeak)
+        // O(1)-amortized monotonic sliding-window max over the exact lookaheadSamples window
+        // (eliminates secondary-peak under-hold of a single holdTimer).
+        const uint64_t curIdx = ++sampleCounter;
+        while (dequeHead != dequeTail)
         {
-            holdPeak  = peak;
-            holdTimer = lookaheadSamples;
+            const int prevTail = (dequeTail - 1) & kMask;
+            if (dequeVal[static_cast<size_t>(prevTail)] <= peak)
+                dequeTail = prevTail;
+            else
+                break;
         }
-        else if (holdTimer > 0)
+        dequeVal[static_cast<size_t>(dequeTail)] = peak;
+        dequeIdx[static_cast<size_t>(dequeTail)] = curIdx;
+        dequeTail = (dequeTail + 1) & kMask;
+        while (dequeHead != dequeTail
+               && (curIdx - dequeIdx[static_cast<size_t>(dequeHead)]) >= static_cast<uint64_t>(lookaheadSamples))
         {
-            --holdTimer;
+            dequeHead = (dequeHead + 1) & kMask;
         }
-        else
-        {
-            holdPeak = peak + (holdPeak - peak) * fastRelCoef;
-        }
+        const float holdPeak = (dequeHead != dequeTail) ? dequeVal[static_cast<size_t>(dequeHead)] : peak;
 
         // Dual-stage program-dependent release:
         // fastEnv recovers in 35 ms on short transients (zero 170 BPM pumping),
@@ -111,7 +138,7 @@ public:
         slowEnv = holdPeak + (slowEnv - holdPeak) * slowCoef;
         envelope = std::max(fastEnv, slowEnv);
 
-        // C1-continuous quadratic soft-knee (3.0 dB width centered on thresholdDb, ∞:1 above knee)
+        // C1-continuous quadratic soft-knee (3.0 dB width centered on smThresholdDb, inf:1 above knee)
         constexpr float kKneeDb     = 3.0f;
         constexpr float kHalfKneeDb = 1.5f;
         float gain = 1.0f;
@@ -119,7 +146,7 @@ public:
         if (envelope > 1.0e-6f)
         {
             const float envDb  = 20.0f * std::log10(envelope);
-            const float overDb = envDb - thresholdDb;
+            const float overDb = envDb - smThresholdDb;
             if (overDb > kHalfKneeDb)
             {
                 grDb = overDb;
@@ -134,11 +161,20 @@ public:
         }
         lastGrDb = grDb;
 
-        outL *= gain;
-        outR *= gain;
+        // Click-free bypass crossfade while preserving constant lookaheadSamples latency
+        const float activeTarget = bypassed ? 0.0f : 1.0f;
+        activeMix = (activeTarget > activeMix) ? std::min(activeTarget, activeMix + bypassStep)
+                                               : std::max(activeTarget, activeMix - bypassStep);
 
-        L = softCeil(outL);
-        R = softCeil(outR);
+        const float outL = dryDelL * smHeadroomGain * gain;
+        const float outR = dryDelR * smHeadroomGain * gain;
+
+        const float limL = softCeil(outL);
+        const float limR = softCeil(outR);
+        L = dryDelL + activeMix * (limL - dryDelL);
+        R = dryDelR + activeMix * (limR - dryDelR);
+        if (bypassed && activeMix <= 0.001f)
+            lastGrDb = 0.0f;
     }
 
     float getGainReductionDb() const
@@ -153,14 +189,14 @@ private:
     float softCeil(float x) const noexcept
     {
         const float ax = std::abs(x);
-        if (ax <= ceiling * 0.95f)
+        if (ax <= smCeiling * 0.95f)
             return x;
 
-        const float knee = ceiling * 0.95f;
+        const float knee = smCeiling * 0.95f;
         const float over = ax - knee;
-        const float span = std::max(1.0e-4f, ceiling - knee);
+        const float span = std::max(1.0e-4f, smCeiling - knee);
         const float shaped = knee + span * fastTanh(over / span);
-        return std::copysign(std::min(shaped, ceiling), x);
+        return std::copysign(std::min(shaped, smCeiling), x);
     }
 
     double sampleRate       = 44100.0;
@@ -169,18 +205,28 @@ private:
     float  fastRelCoef      = 0.999f;
     float  slowAtkCoef      = 0.999f;
     float  slowRelCoef      = 0.9998f;
+    float  paramSmooth      = 0.0045f;
     float  envelope         = 0.0f;
     float  fastEnv          = 0.0f;
     float  slowEnv          = 0.0f;
     float  lastGrDb         = 0.0f;
-    float  holdPeak         = 0.0f;
-    int    holdTimer        = 0;
     float  threshold        = 0.92f;
     float  thresholdDb      = -0.72424f; // 20 * log10(0.92)
+    float  smThresholdDb    = -0.72424f;
     float  ceiling          = 0.966f; // -0.3 dBTP
+    float  smCeiling        = 0.966f;
     float  headroomGain     = 1.0f;
+    float  smHeadroomGain   = 1.0f;
+    bool   bypassed         = false;
+    float  activeMix        = 1.0f;
+    float  bypassStep       = 0.0045f;
     int    writePos         = 0;
     std::array<float, kMaxLookahead> delayL {};
     std::array<float, kMaxLookahead> delayR {};
+    std::array<float, kMaxLookahead>    dequeVal {};
+    std::array<uint64_t, kMaxLookahead> dequeIdx {};
+    int      dequeHead     = 0;
+    int      dequeTail     = 0;
+    uint64_t sampleCounter = 0;
     TruePeakDetector tpL, tpR;
 };

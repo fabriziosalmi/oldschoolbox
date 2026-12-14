@@ -4,22 +4,22 @@
 
 // Stereo "glue" bus compressor.
 // Single AMOUNT knob maps to threshold/ratio/makeup with a soft knee.
-// Uses a 2-pole Butterworth 90 Hz sidechain HPF (12 dB/oct, SSL/API thrust style)
-// so sub-50/60 Hz kick fundamentals never pump hats/303, plus parallel NY wet/dry blend
-// to preserve punchy micro-transients.
+// Uses a 2-pole Butterworth 70 Hz sidechain HPF (12 dB/oct, SSL/API thrust style)
+// so sub-50 Hz rumble never pumps hats/303 while gluing 55-90 Hz kick punch, plus
+// parallel NY wet/dry blend to preserve punchy micro-transients.
 class GlueCompressor
 {
 public:
     void prepare(double sr)
     {
         sampleRate      = std::max(8000.0, sr);
-        envelope        = 0.0f;
-        rmsState        = 0.0f;
-        lastReductionDb = 0.0f;
-        lastAppliedDb   = 0.0f;
+        mixSmoothAlpha  = 1.0f - static_cast<float>(std::exp(-1.0 / (0.005 * sampleRate)));
+        smMix           = mix;
+        resetDetector();
 
-        // 2-pole Butterworth HPF @ 90 Hz (Q = 0.7071, 12 dB/oct) for RMS sidechain detector
-        const double w0    = 6.283185307179586 * 90.0 / sampleRate;
+        // 2-pole Butterworth HPF @ 70 Hz (Q = 0.7071, 12 dB/oct) for both RMS and Peak sidechain detectors
+        // Rejects <50 Hz sub-rumble while still gluing 55-90 Hz Tekno kick punch cleanly.
+        const double w0    = 6.283185307179586 * 70.0 / sampleRate;
         const double cosW  = std::cos(w0);
         const double sinW  = std::sin(w0);
         const double alpha = sinW / (2.0 * 0.7071067811865476);
@@ -29,8 +29,6 @@ public:
         scB2 = scB0;
         scA1 = static_cast<float>((-2.0 * cosW) / a0);
         scA2 = static_cast<float>((1.0 - alpha) / a0);
-        scL = {};
-        scR = {};
 
         updateCoeffs();
     }
@@ -38,7 +36,7 @@ public:
     void setAmount(float a)
     {
         const float clamped = std::clamp(a, 0.0f, 1.0f);
-        if (std::abs(clamped - amount) <= 1.0e-7f)
+        if (std::abs(clamped - amount) <= 1.0e-5f)
             return;
         amount = clamped;
         updateCoeffs();
@@ -52,57 +50,60 @@ public:
 
     void process(float& L, float& R)
     {
-        if (amount < 0.001f) return;
+        if (amount < 0.001f)
+        {
+            if (wasActive)
+            {
+                resetDetector();
+                wasActive = false;
+            }
+            return;
+        }
+        wasActive = true;
         if (!std::isfinite(L)) L = 0.0f;
         if (!std::isfinite(R)) R = 0.0f;
 
-        // 90 Hz 2-pole Butterworth Sidechain HPF on RMS body detector
+        // 70 Hz 2-pole Butterworth Sidechain HPF on BOTH RMS and Peak detectors
+        // (keeps <50 Hz sub-rumble from pumping hats/303 via peak bypass).
         const float hpL = tickScBiquad(L, scL);
         const float hpR = tickScBiquad(R, scR);
 
-        const float hpPeak  = std::max(std::abs(hpL), std::abs(hpR));
-        const float rawPeak = std::max(std::abs(L), std::abs(R));
+        const float hpPeak = std::max(std::abs(hpL), std::abs(hpR));
         rmsState = hpPeak * hpPeak + (rmsState - hpPeak * hpPeak) * rmsCoeff;
         const float rms = std::sqrt(std::max(0.0f, rmsState));
-        const float detector = rms * 0.50f + rawPeak * 0.50f;
+        const float detector = rms * 0.50f + hpPeak * 0.50f;
 
         const float coef = (detector > envelope) ? attackCoeff : releaseCoeff;
         envelope = detector + (envelope - detector) * coef;
 
-        // Fast-path: below knee onset, zero gain reduction -> skip log10/pow completely
-        if (envelope <= kneeLowLin)
-        {
-            lastReductionDb = 0.0f;
-            lastAppliedDb   = 0.0f;
-            return;
-        }
-
-        const float envDb = 20.0f * std::log10(std::max(envelope, 1.0e-6f));
-        const float overDb = envDb - thresholdDb;
+        // Static calibrated makeup (does NOT cancel instantaneous gain reduction).
         float reductionDb = 0.0f;
-
-        if (overDb > halfKnee)
+        if (envelope > kneeLowLin)
         {
-            reductionDb = overDb * ratioFactor;
-        }
-        else if (overDb > -halfKnee)
-        {
-            const float kneePos = overDb + halfKnee;
-            reductionDb = (kneePos * kneePos / (2.0f * kneeDb)) * ratioFactor;
+            const float envDb = 20.0f * std::log10(std::max(envelope, 1.0e-6f));
+            const float overDb = envDb - thresholdDb;
+            if (overDb > halfKnee)
+            {
+                reductionDb = overDb * ratioFactor;
+            }
+            else if (overDb > -halfKnee)
+            {
+                const float kneePos = overDb + halfKnee;
+                reductionDb = (kneePos * kneePos / (2.0f * kneeDb)) * ratioFactor;
+            }
         }
 
         lastReductionDb = reductionDb;
-        const float makeupScale = std::clamp(reductionDb / 6.0f, 0.0f, 1.0f);
-        const float gain = std::pow(10.0f, (makeupDb * makeupScale - reductionDb) / 20.0f);
+        const float netDb = makeupDb - reductionDb;
+        const float gain = std::pow(10.0f, netDb / 20.0f);
 
+        smMix += mixSmoothAlpha * (mix - smMix);
         const float wetL = L * gain;
         const float wetR = R * gain;
-        L = L + mix * (wetL - L);
-        R = R + mix * (wetR - R);
-        // What the signal actually loses: the makeup grows with the reduction (up to 6 dB of it),
-        // so at amount 1 it gives back 90 % of it and only 10 % reaches the output.
-        lastAppliedDb = (mix >= 1.0f) ? (reductionDb - makeupDb * makeupScale)
-                                      : -20.0f * std::log10(std::max(1.0e-6f, 1.0f + mix * (gain - 1.0f)));
+        L = L + smMix * (wetL - L);
+        R = R + smMix * (wetR - R);
+        lastAppliedDb = (smMix >= 0.9999f) ? (reductionDb - makeupDb)
+                                           : -20.0f * std::log10(std::max(1.0e-6f, 1.0f + smMix * (gain - 1.0f)));
     }
 
     // Reduction from the gain computer, before the makeup.
@@ -128,6 +129,16 @@ private:
         return y;
     }
 
+    void resetDetector() noexcept
+    {
+        envelope        = 0.0f;
+        rmsState        = 0.0f;
+        lastReductionDb = 0.0f;
+        lastAppliedDb   = 0.0f;
+        scL = {};
+        scR = {};
+    }
+
     double sampleRate      = 44100.0;
     float  envelope        = 0.0f;
     float  rmsState        = 0.0f;
@@ -136,6 +147,9 @@ private:
     float  rmsCoeff        = 0.999f;
     float  amount          = 0.0f;
     float  mix             = 1.0f;
+    float  smMix           = 1.0f;
+    float  mixSmoothAlpha  = 0.0045f;
+    bool   wasActive       = false;
     float  lastReductionDb = 0.0f;
     float  lastAppliedDb   = 0.0f;
     float  scB0 = 1.0f, scB1 = 0.0f, scB2 = 0.0f, scA1 = 0.0f, scA2 = 0.0f;
@@ -144,13 +158,13 @@ private:
     float  kneeDb          = 5.0f;
     float  halfKnee        = 2.5f;
     float  kneeLowLin      = 0.375f;
-    float  ratioFactor     = 1.0f - 1.0f / 1.30f;
+    float  ratioFactor     = 0.0f;
     float  makeupDb        = 0.0f;
 
     void updateCoeffs()
     {
-        const double attackMs = 0.010 - amount * 0.006;   // 10ms → 4ms
-        const double releaseMs = 0.180 - amount * 0.060;  // 180ms → 120ms
+        const double attackMs = 0.010 - amount * 0.005;   // 10ms → 5ms
+        const double releaseMs = 0.160 - amount * 0.050;  // 160ms → 110ms
         const double rmsMs = 0.026 - amount * 0.010;      // 26ms → 16ms
         attackCoeff = static_cast<float>(std::exp(-1.0 / (attackMs * sampleRate)));
         releaseCoeff = static_cast<float>(std::exp(-1.0 / (releaseMs * sampleRate)));
@@ -160,7 +174,9 @@ private:
         kneeDb      = 5.0f + amount * 5.0f;
         halfKnee    = kneeDb * 0.5f;
         kneeLowLin  = std::pow(10.0f, (thresholdDb - halfKnee) / 20.0f);
-        ratioFactor = 1.0f - 1.0f / ratio;
-        makeupDb    = amount * 5.4f;
+        // Smooth C1 engage over amount in [0, 0.05] eliminates the +1.4 dB step click crossing 0.001
+        const float engage = std::min(1.0f, amount * 20.0f);
+        ratioFactor = (1.0f - 1.0f / ratio) * engage;
+        makeupDb    = 0.0f; // unity makeup: 100% honest compression ratio, zero sub-peak boost
     }
 };

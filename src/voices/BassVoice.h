@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include "DspConstants.h"
 #include "AntiAlias.h"
 
@@ -62,6 +63,8 @@ struct BassVoice
         outHpPrev = outHpState = outHpPrev2 = outHpState2 = 0.0f;
         dcBlockerAlpha = static_cast<float>(std::exp(-Dsp::TWO_PI * 18.0 / std::max(8000.0, sr)));
         dcBlock = dcPrev = 0.0f;
+        declickCoeff = static_cast<float>(std::exp(-1.0 / (0.0018 * std::max(8000.0, sr))));
+        declickTail = lastOut = 0.0f;
         decimator.prepare(osRate);
         decimator.reset();
         cachedResoIn = -1.0f;
@@ -115,7 +118,11 @@ struct BassVoice
             accentResEnv = 0.0f;
         }
         updateEnvelopeCoeffs();
-        // Phase reset on retrigger when enabled (BASS1) for rock-solid sub consistency vs kick
+        // Phase reset on retrigger when enabled (BASS1) for rock-solid sub consistency vs kick.
+        // Preserve a 1.8 ms exponential de-click tail on non-slide retriggers while sounding so
+        // back-to-back 16ths never step abruptly to zero.
+        if (wasActive && retrigger && ampEnv > 1.0e-4f)
+            declickTail = std::clamp(declickTail + lastOut, -1.0f, 1.0f);
         if (!wasActive || (retrigger && phaseResetEnabled))
         {
             phase = 0.0;
@@ -284,9 +291,9 @@ struct BassVoice
             // Restore sub weight when resonance climbs high (prevents hollowing out the groove)
             y += subCompLpState * (modReso * 0.24f);
 
-            // Stompbox RAT-style asymmetric diode clip + subtle wavefolder (DC-compensated)
+            // Stompbox RAT-style asymmetric diode clip + C1-smooth wavefolder (DC-compensated)
             const float biased = y * shaperDrive + teknoBias;
-            const float folded = biased + teknoFold * fastSin(Dsp::PI_F * std::clamp(biased, -1.0f, 1.0f));
+            const float folded = biased + teknoFold * fastSin(Dsp::PI_F * fastTanh(biased));
             y = fastTanh(folded) - fastTanh(teknoBias);
             decimator.push(y);
         }
@@ -315,10 +322,22 @@ struct BassVoice
         float click = 0.0f;
         if (clickEnv > 0.001f) { click = clickEnv * 0.08f; clickEnv *= clickCoeff; }
 
-        // ── Dynamic makeup ──
+        // ── Dynamic makeup + 1.8 ms retrigger de-click tail ──
+        // Output trim 0.40 matches nominal factory-preset loudness after fixing fastSin polarity.
         const float makeup   = 1.0f + smoothReso * 0.15f + accResAmt * 0.25f;
         const float volBoost = (1.0f + accentAmt * 0.25f) * makeup;
-        return (filtered + click) * ampEnv * attackRamp * vel * volBoost * 0.50f;
+        float out = (filtered + click) * ampEnv * attackRamp * vel * volBoost * 0.40f;
+        if (std::abs(declickTail) > 1.0e-5f)
+        {
+            out = std::clamp(out + declickTail, -1.2f, 1.2f);
+            declickTail *= declickCoeff;
+        }
+        else
+        {
+            declickTail = 0.0f;
+        }
+        lastOut = out;
+        return out;
     }
 
     void setWaveMix(float w) { waveMix = w; }
@@ -370,6 +389,7 @@ private:
     float outHpPrev = 0.0f, outHpState = 0.0f;
     float outHpPrev2 = 0.0f, outHpState2 = 0.0f;
     float attackRamp = 1.0f, attackRampInc = 0.05f;
+    float declickCoeff = 0.985f, declickTail = 0.0f, lastOut = 0.0f;
     bool  phaseResetEnabled = false;
     FirDecimator decimator;   // 4× → 1× anti-alias decimation of the nonlinear chain
 

@@ -14,6 +14,33 @@ namespace Scenes
 {
     static constexpr int COUNT = 4;  // A, B, C, D
 
+    struct SamplerPadSnapshot
+    {
+        uint8_t  bankIdx     = 0;
+        uint8_t  loopEnabled = 0;
+        uint8_t  reverse     = 0;
+        uint8_t  muted       = 0;
+        uint8_t  chokeGroup  = 0;
+        float    gain        = 0.92f;
+        float    pitchSemis  = 0.0f;
+        float    pan         = 0.5f;
+        float    sliceStart  = 0.0f;
+        float    sliceEnd    = 1.0f;
+        float    attackMs    = 1.5f;
+        float    decayNorm   = 1.0f;
+        uint16_t seqPattern  = 0u;
+    };
+
+    struct SamplerDeckSnapshot
+    {
+        uint8_t loopMode       = 0;
+        uint8_t userReverse    = 0;
+        uint8_t deckMute       = 0;
+        uint8_t deckSolo       = 0;
+        float   sliceStartNorm = 0.0f;
+        SamplerPadSnapshot pads[4] {};
+    };
+
     struct Snapshot
     {
         uint64_t patterns       [Sequencer::NUM_CHANNELS] {};
@@ -27,6 +54,9 @@ namespace Scenes
         uint64_t bassOctUp      [2] {};
         uint64_t bassOctDown    [2] {};
         int8_t   bassNoteOffsets[2][Sequencer::MAX_STEPS] {};
+        uint64_t fxLockMask     [Sequencer::NUM_CHANNELS] {};
+        bool     hasSamplerState = false;
+        SamplerDeckSnapshot samplers[2] {};
     };
 
     // UI thread → snapshot current sequencer state into target
@@ -38,6 +68,7 @@ namespace Scenes
             s.patterns[ch]       = seq.getPattern(ch);
             s.patternLengths[ch] = static_cast<uint8_t>(seq.getPatternLength(ch));
             s.humanize[ch]       = seq.humanize[chIdx].load(std::memory_order_relaxed) ? 1 : 0;
+            s.fxLockMask[ch]     = seq.getFxLockPattern(ch);
             for (int st = 0; st < Sequencer::MAX_STEPS; ++st)
             {
                 s.velocities[ch][st]    = seq.getVelocity(ch, st);
@@ -65,6 +96,7 @@ namespace Scenes
             seq.setPattern(ch, s.patterns[ch]);
             seq.setPatternLength(ch, s.patternLengths[ch]);
             seq.humanize[chIdx].store(s.humanize[ch] != 0, std::memory_order_release);
+            seq.setFxLockPattern(ch, s.fxLockMask[ch]);
             for (int st = 0; st < Sequencer::MAX_STEPS; ++st)
             {
                 seq.setVelocity(ch, st, s.velocities[ch][st]);

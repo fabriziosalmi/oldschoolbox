@@ -268,15 +268,15 @@ static void testFactoryPresetsAndVersionedScenes()
 
 static void testMultiOutAndSampleAccurateMidi()
 {
-    // 1. Multi-out buses: Main + 8 aux stereo buses
+    // 1. Multi-out buses: Main + 8 voice aux + 2 sampler aux stereo buses (11 stereo buses total)
     auto procOwner = std::make_unique<OldSchoolBoxProcessor>(); // 600+ KB: heap, not the 1 MB Windows main stack
     auto& proc = *procOwner;
-    CHECK(proc.getBusCount(false) == 1 + OsbBus::COUNT);
+    CHECK(proc.getBusCount(false) == 1 + OldSchoolBoxProcessor::TOTAL_AUX_BUSES);
     CHECK(proc.enableAllBuses());
     proc.prepareToPlay(44100.0, 256);
 
     const int totalCh = proc.getTotalNumOutputChannels();
-    CHECK(totalCh == (1 + OsbBus::COUNT) * 2);
+    CHECK(totalCh == (1 + OldSchoolBoxProcessor::TOTAL_AUX_BUSES) * 2);
 
     juce::AudioBuffer<float> buf(totalCh, 256);
     juce::MidiBuffer midi;
